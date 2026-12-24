@@ -1,0 +1,174 @@
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(untagged)]
+pub enum Scalar {
+    String(String),
+    Bool(bool),
+    Number(serde_json::Number),
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Run {
+    pub name: String,
+    pub args: BTreeMap<String, Scalar>,
+    pub metrics: BTreeMap<String, serde_json::Number>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<BTreeMap<String, String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<serde_json::Value>,
+}
+
+pub(crate) fn text(s: &str, limit: usize) -> bool {
+    !s.trim().is_empty() && s.len() <= limit && !s.chars().any(char::is_control)
+}
+fn key(s: &str) -> bool {
+    text(s, 96)
+        && s.trim_start_matches("--")
+            .starts_with(|c: char| c.is_ascii_alphabetic())
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_.-/".contains(c))
+        && !matches!(
+            s,
+            "constructor" | "prototype" | "toString" | "valueOf" | "hasOwnProperty"
+        )
+}
+
+// Browser clients use binary64. Never silently round integer IDs during a share.
+fn displayable(number: &serde_json::Number) -> bool {
+    number
+        .as_f64()
+        .is_some_and(|v| v.abs() <= 9_007_199_254_740_991.0)
+}
+
+impl Run {
+    pub fn valid(&self) -> bool {
+        text(&self.name, 128)
+            && [&self.profile, &self.evidence].into_iter().all(|v| {
+                v.as_ref()
+                    .is_none_or(|v| v.is_object() && v.to_string().len() <= 4_194_304)
+            })
+            && self.args.len() <= 64
+            && self.metrics.len() <= 64
+            && !self.metrics.is_empty()
+            && self.args.keys().chain(self.metrics.keys()).all(|k| key(k))
+            && self.metrics.values().all(displayable)
+            && self.args.values().all(|v| match v {
+                Scalar::String(s) => s.len() <= 1024 && !s.chars().any(char::is_control),
+                Scalar::Number(n) => displayable(n),
+                Scalar::Bool(_) => true,
+            })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Batch {
+    pub project: String,
+    pub group: String,
+    pub runs: Vec<Run>,
+}
+impl Batch {
+    pub fn valid(&self) -> bool {
+        text(&self.project, 100)
+            && text(&self.group, 100)
+            && (1..=100).contains(&self.runs.len())
+            && self.runs.iter().all(Run::valid)
+    }
+}
+#[derive(Serialize)]
+pub struct SavedRun {
+    pub id: i64,
+    pub project: String,
+    pub group: String,
+    pub run: Run,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShareRequest {
+    pub title: String,
+    pub ttl_hours: u32,
+    #[serde(default)]
+    pub run_ids: Vec<i64>,
+    #[serde(default)]
+    pub runs: Vec<Run>,
+    pub metrics: BTreeSet<String>,
+    #[serde(default)]
+    pub args: BTreeSet<String>,
+    #[serde(default)]
+    pub include_names: bool,
+}
+
+// Public payloads deliberately have no access to input metadata, source, or the workspace.
+#[derive(Serialize, Deserialize)]
+pub struct PublicRun {
+    pub name: String,
+    pub args: BTreeMap<String, Scalar>,
+    pub metrics: BTreeMap<String, serde_json::Number>,
+}
+#[derive(Serialize, Deserialize)]
+pub struct Snapshot {
+    pub schema: u8,
+    pub title: String,
+    pub runs: Vec<PublicRun>,
+}
+impl ShareRequest {
+    pub fn valid(&self) -> bool {
+        text(&self.title, 160)
+            && (1..=720).contains(&self.ttl_hours)
+            && (self.runs.is_empty() != self.run_ids.is_empty())
+            && (1..=32).contains(&(self.run_ids.len() + self.runs.len()))
+            && self.runs.iter().all(Run::valid)
+            && self.run_ids.iter().collect::<BTreeSet<_>>().len() == self.run_ids.len()
+            && !self.metrics.is_empty()
+    }
+
+    pub fn project(&self, selected: Vec<Run>) -> Option<Snapshot> {
+        if self
+            .args
+            .iter()
+            .any(|key| !selected.iter().any(|r| r.args.contains_key(key)))
+            || self
+                .metrics
+                .iter()
+                .any(|key| !selected.iter().any(|r| r.metrics.contains_key(key)))
+        {
+            return None;
+        }
+        let mut runs = Vec::new();
+        for (i, record) in selected.into_iter().enumerate() {
+            let Run {
+                name,
+                mut args,
+                mut metrics,
+                ..
+            } = record;
+            args.retain(|k, _| self.args.contains(k));
+            metrics.retain(|k, _| self.metrics.contains(k));
+            if metrics.is_empty() {
+                return None;
+            }
+            runs.push(PublicRun {
+                name: if self.include_names {
+                    name
+                } else {
+                    format!("Run {}", i + 1)
+                },
+                args,
+                metrics,
+            });
+        }
+        Some(Snapshot {
+            schema: 1,
+            title: self.title.clone(),
+            runs,
+        })
+    }
+}

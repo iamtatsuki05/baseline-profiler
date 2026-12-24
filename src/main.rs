@@ -1,10 +1,18 @@
+mod api;
+mod assets;
 mod capture;
+mod commands;
 mod inspect;
+mod model;
 mod monitor;
 mod qa;
+mod store;
+#[cfg(test)]
+mod tests;
+mod v2;
 
 use clap::{Parser, Subcommand};
-use std::error::Error;
+use std::{error::Error, net::Ipv4Addr, path::PathBuf};
 
 #[derive(Parser)]
 #[command(
@@ -21,6 +29,25 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Command {
+    /// Start a loopback workspace. Use a TLS proxy for remote access.
+    Serve {
+        #[arg(long, default_value_t = 8787)]
+        port: u16,
+        #[arg(long, default_value = ".prof")]
+        data_dir: PathBuf,
+    },
+    /// Back up and migrate a stopped v1 workspace.
+    Migrate {
+        #[arg(long, default_value = ".prof")]
+        data_dir: PathBuf,
+    },
+    /// View a private Run file in the browser without registering it.
+    View {
+        #[arg(long)]
+        input: PathBuf,
+        #[arg(long, default_value_t = 0)]
+        port: u16,
+    },
     /// Capture a Python script. Put profiler options before the script path.
     Python(capture::CaptureArgs),
     /// Inspect recorded QA candidates.
@@ -28,6 +55,8 @@ enum Command {
         #[command(subcommand)]
         command: qa::QaCommand,
     },
+    #[command(flatten)]
+    Server(commands::ServerCommand),
     #[command(flatten)]
     Inspect(inspect::InspectCommand),
 }
@@ -46,7 +75,28 @@ async fn main() -> Result<(), Box<dyn Error>> {
             }
             Ok(())
         }
+        Command::Migrate { data_dir } => store::Store::migrate(&data_dir),
+        Command::View { input, port } => assets::view(input, port).await,
+        Command::Server(command) => commands::run(command).await,
         Command::Inspect(command) => inspect::run(command),
         Command::Qa { command } => qa::run(command),
+        Command::Serve { port, data_dir } => {
+            let db = store::Store::open(&data_dir)?;
+            let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
+            eprintln!(
+                "prof  http://{}\nAdmin key file  {}",
+                listener.local_addr()?,
+                data_dir.join("admin.key").display()
+            );
+            serve(listener, api::router(db)).await
+        }
     }
+}
+async fn serve(listener: tokio::net::TcpListener, app: axum::Router) -> Result<(), Box<dyn Error>> {
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await?;
+    Ok(())
 }
