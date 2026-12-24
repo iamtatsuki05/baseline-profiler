@@ -1,0 +1,137 @@
+.manage {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 24px;
+  background: #16181b;
+  border-bottom: 1px solid var(--line);
+}
+.manage select,
+.manage button,
+.manage input {
+  font-size: 13px;
+  padding: 6px 10px;
+}
+.manage button:hover,
+.modal button:hover {
+  border-color: var(--accent);
+}
+.modal {
+  background: #15171a;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: #eeeef0;
+  padding: 24px;
+  width: min(560px, 94vw);
+}
+.modal::backdrop {
+  background: #07090b99;
+}
+.modal h2 {
+  margin: 0 32px 15px 0;
+  font-size: 19px;
+}
+.modal .x {
+  position: absolute;
+  right: 14px;
+  top: 12px;
+  font-size: 19px;
+  border: none;
+  background: none;
+}
+.modal form {
+  display: grid;
+  gap: 13px;
+  min-width: 0;
+}
+.modal form > * {
+  min-width: 0;
+}
+.modal label {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.modal input:not([type='checkbox']),
+.modal select {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+}
+.modal input[type='checkbox'] {
+  accent-color: var(--accent);
+}
+.modal p,
+.public p {
+  font-size: 13px;
+  color: var(--quiet);
+}
+.modal .tags,
+.modal .link {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.modal .tags label {
+  background: #23272c;
+  padding: 5px 8px;
+  border-radius: 5px;
+}
+.modal .link {
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+  padding: 8px 0;
+}
+.modal button:disabled {
+  opacity: 0.45;
+}
+.scroll {
+  overflow: auto;
+}
+.scroll table {
+  border-collapse: collapse;
+  white-space: nowrap;
+  min-width: 100%;
+  font:
+    12px/1.6 ui-monospace,
+    monospace;
+}
+.scroll th,
+.scroll td {
+  text-align: right;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.scroll th:first-child,
+.scroll td:first-child {
+  text-align: left;
+}
+.public {
+  max-width: 1080px;
+  margin: 5vh auto;
+  padding: 0 20px;
+  overflow-wrap: anywhere;
+}
+.public .manage {
+  padding: 12px 0;
+  background: transparent;
+}
+.public .manage input {
+  flex: 1;
+}
+.meter {
+  width: 80px;
+  background: var(--line);
+  height: 4px;
+  display: inline-block;
+  margin-right: 16px;
+}
+.meter i {
+  background: var(--accent);
+  display: block;
+  height: 100%;
+}

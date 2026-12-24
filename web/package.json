@@ -1,0 +1,28 @@
+{
+  "name": "baseline-profiler-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun --bun vite",
+    "offline": "bun tools/offline.ts",
+    "build": "bun --bun vite build",
+    "typecheck": "bun --bun tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "preact": "^10.27.0",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@fontsource-variable/manrope": "5.3.2",
+    "@fontsource/ibm-plex-mono": "5.3.2",
+    "@types/node": "^24.0.0",
+    "playwright": "^1.66.1",
+    "prettier": "^3.10.3",
+    "typescript": "^5.9.2",
+    "vite": "^7.2.0",
+    "vitest": "^4.0.0"
+  },
+  "packageManager": "bun@1.5.0"
+}

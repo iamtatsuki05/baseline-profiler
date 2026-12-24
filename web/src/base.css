@@ -1,0 +1,127 @@
+* {
+  box-sizing: border-box;
+}
+:root {
+  background: #101113;
+  color: #eeeef0;
+  color-scheme: dark;
+  font:
+    14px/1.5 -apple-system,
+    BlinkMacSystemFont,
+    'Inter',
+    system-ui,
+    sans-serif;
+  --accent: #c2f66b;
+  --line: #303238;
+  --quiet: #a8aab2;
+}
+body {
+  margin: 0;
+}
+a {
+  color: var(--accent);
+}
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+  max-width: 100%;
+}
+button,
+select {
+  cursor: pointer;
+}
+.mast {
+  min-height: 53px;
+  background: #141517;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  border-bottom: 1px solid var(--line);
+  padding: 10px 24px;
+  flex-wrap: wrap;
+}
+.mast > a,
+.mast > button {
+  font: 500 13px system-ui;
+  color: #bdc1cb;
+  text-decoration: none;
+  background: none;
+  border: 0;
+  padding: 0;
+}
+.mast > a:hover,
+.mast > button:hover {
+  color: var(--accent);
+}
+.mast .logo {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  color: #fff;
+  letter-spacing: -1px;
+  font-weight: 680;
+  font-size: 22px;
+  margin-right: auto;
+}
+.mast svg {
+  color: var(--accent);
+}
+[role='alert'] {
+  color: #ffb67d;
+  margin: 1rem;
+  overflow-wrap: anywhere;
+}
+.gate {
+  padding: 24px;
+  max-width: 440px;
+  margin: 7vh auto;
+}
+.gate button,
+.manage button,
+.modal button {
+  border-radius: 6px;
+  background: #22252a;
+  border: 1px solid var(--line);
+  padding: 7px 12px;
+}
+.gate button,
+.manage button.primary,
+.modal button.primary {
+  color: #16200d;
+  background: var(--accent);
+}
+.gate p,
+.gate label,
+.modal label,
+.manage label,
+small {
+  color: var(--quiet);
+}
+.gate input,
+.manage input,
+.manage select,
+.modal input,
+.modal select,
+.modal textarea {
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: #18191e;
+  padding: 8px;
+}
+.gate input {
+  width: 100%;
+  margin: 9px 0 16px;
+}
+@media (max-width: 550px) {
+  .mast {
+    padding: 8px 12px;
+    gap: 10px;
+  }
+  .mast > a,
+  .mast > button {
+    font-size: 12px;
+  }
+}
