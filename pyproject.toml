@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools==84.2.1", "setuptools-rust==1.14.0", "wheel==0.48.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "baseline-profiler"
+version = "0.1.0"
+description = "Inspect Python execution, compare runs, and follow performance evidence into code"
+readme = "packaging/README.md"
+requires-python = ">=3.9"
+license = "MIT"
+license-files = ["LICENSE", "packaging/THIRD-PARTY-NOTICES.txt", "packaging/RUST-STDLIB-NOTICES.html"]
+authors = [{name = "Tatsuki Okada"}]
+keywords = ["profiling", "performance", "python", "observability"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Science/Research",
+  "Operating System :: POSIX :: Linux",
+  "Operating System :: MacOS",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Rust",
+  "Topic :: Software Development :: Testing",
+]
+
+[project.urls]
+Homepage = "https://iamtatsuki05.github.io/baseline-profiler/"
+Documentation = "https://iamtatsuki05.github.io/baseline-profiler/docs/"
+Repository = "https://github.com/iamtatsuki05/baseline-profiler"
+Issues = "https://github.com/iamtatsuki05/baseline-profiler/issues"
+Changelog = "https://github.com/iamtatsuki05/baseline-profiler/blob/main/CHANGELOG.md"
+
+[tool.setuptools]
+packages = ["baseline_profiler"]
+package-dir = {"" = "python"}
+include-package-data = false
+
+[[tool.setuptools-rust.bins]]
+target = "prof"
+path = "Cargo.toml"
+cargo-manifest-args = ["--locked"]
+debug = false

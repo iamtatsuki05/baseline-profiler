@@ -1,0 +1,9 @@
+include Cargo.toml Cargo.lock build.rs LICENSE
+include packaging/README.md
+include scripts/check-package.py
+include packaging/THIRD-PARTY-NOTICES.txt
+include packaging/RUST-STDLIB-NOTICES.html
+recursive-include src *.rs *.sql
+recursive-include python/baseline_profiler *.py
+recursive-include web/dist *.html *.js *.css
+global-exclude __pycache__ *.py[cod]
