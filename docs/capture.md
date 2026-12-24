@@ -1,0 +1,150 @@
+# Capture Python locally
+
+The Rust `prof` binary launches the requested interpreter and embeds the Python
+SDK. Capturing a script needs Python 3.9 or later and no SDK installation. The
+Python collector uses standard-library hooks; it is not a native PyO3 collector.
+No benchmark establishes a low-overhead guarantee.
+
+```sh
+prof python --output sample.json python/examples/workload.py
+prof --trace python --output trace.json python/examples/workload.py
+prof python --python .venv/bin/python --no-source --output private.json app.py --batch-size 8
+```
+
+Capture options precede the script. Arguments after the script belong to the
+application, including options such as `--output`. Select a script, not `-m`,
+`-c`, an interactive session, or interpreter flags. The current directory, stdin,
+stdout, stderr and inherited environment are retained. Script argv and sibling
+imports follow direct script execution. The launcher adds frames to exception
+tracebacks. The child exit code is returned, including `128 + signal` on Unix.
+The SDK's SIGTERM handler flushes then exits with 143; a program can replace it.
+SIGKILL, `os._exit`, interpreter crashes, or overwritten tracing hooks may prevent
+capture. Subprocesses are not instrumented automatically.
+
+An existing output file is rejected before execution. Files are created with
+owner-only permissions on Unix. Capture messages go to stderr. A failed save
+preserves a nonzero application exit; when the application succeeds, a failed
+save makes `prof` exit 1. No capture sends data to a server. It can be opened in
+the dashboard through local JSON import.
+
+## Sampling and tracing
+
+The default samples Python thread stacks using `sys._current_frames()` at a
+requested interval of 10 ms. `--interval-ms 2` changes that request. The sampler
+needs the GIL, so native code holding the GIL can delay or starve it. Actual
+observation timestamps are retained in `profile.sampling.timestamps_ns`. There
+is no interpolation across missing observations. Sample events have
+`kind: "sample"` and `duration_ns: 0`: they are stack observations, not calls or
+measured execution durations. Use observation counts for a sample flame graph.
+A short run may contain no observations.
+
+`--trace` uses `sys.setprofile` for Python call and return events, including
+threads started after capture begins. It rejects a pre-existing profile hook.
+It does not instrument C/native function interiors. Generator and coroutine
+resume/yield segments appear as separate intervals. Trace time includes profiling
+overhead and is not an unbiased performance comparison. Use a separate unprofiled
+run to judge speed changes. An application replacing the profile hook interrupts
+collection; existing third-party profiler integration is not provided.
+
+`--max-events` defaults to 20,000 and bounds retained events; later events are
+counted in `profile.dropped`. This is a bounded-prefix collector, not streaming
+recovery. Retained ancestors may have missing children after the cap; never infer
+precise self time when `dropped` is nonzero. Sampling timestamp retention and the
+total explicit metric point count are also bounded by this limit. Source lookup
+has an 8,192-entry cap; a file is at most 256 KiB and total source bodies are at
+most 2 MiB. Source failures and omissions are listed. These limits bound stored
+collections, not the application's own stack depth or memory use.
+
+The v2 server accepts a run only within its 4 MiB profile limit. CLI captures can
+be larger and remain usable locally; a large output produces a warning. Lower
+`--max-events` or use `--no-source` for an importable capture. A trace at the
+default event limit may exceed this upload limit.
+
+## Explicit spans and metrics
+
+The embedded SDK is available inside a script launched by `prof`. For standalone
+use, build the combined SDK and CLI distribution with `make dist` and install
+the wheel from `dist/` in your Python environment. Set `PYTHONPATH=python`
+when using only the SDK directly from this checkout.
+
+```python
+from baseline_profiler import configure, profile, span, metric, finish
+
+# Use configure only outside `prof`; a running CLI capture is already configured.
+configure(output="spans.json", mode="spans")
+
+@profile
+def evaluate():
+    with span("batch"):
+        result = sum(range(1000))
+    metric("score", result, unit="points")
+    return result
+
+evaluate()
+finish()
+```
+
+Without `configure`, the first decorator call, span, or metric starts a standalone
+spans capture in `prof-run.json`, flushed on normal interpreter shutdown. Call
+`finish(status="failed")` yourself when handling an application failure in
+standalone use. The CLI tracks exceptions and nonzero exits automatically.
+Repeated `finish()` calls are harmless. Async and generator functions are
+rejected by `@profile`. Nesting, recursive synchronous calls, thread IDs, and
+exceptions within measured regions are recorded. Explicit spans can coexist
+with sampling or tracing; when the active trace hook already records a decorated function, the decorator
+does not add a second interval for that call.
+
+`metric` accepts a finite numeric scalar in the JSON-safe range, a stable unit,
+and a device label. A name's latest value is saved in `run.metrics` and its
+observations in `profile.series`. There are at most 63 explicit metric names;
+`wall_time_s` is reserved for measured capture duration. Arguments, locals,
+environment values, request bodies and input datasets are never recorded
+implicitly. Use `from baseline_profiler import argument` and call, for example,
+`argument("workers", options.workers)` once after parsing. You can save up to
+64 distinct string, boolean or numeric settings. These values appear as
+comparison axes. Only opt in non-sensitive fields. Source snapshots can still
+contain literals, so use `--no-source` if those are private.
+
+## Sources and timing
+
+By default, observed project files under the current directory can be captured.
+`--no-source` omits all source bodies while keeping relative file labels and line
+numbers. `--include-dependencies` includes observed external Python frames and
+bounded source bodies under interpreter search paths. It is explicit because
+package source can contain private information. Without it, observed project
+calls still carry their callsite and their definition location. Files outside
+these roots, native implementations, and unresolved dynamic code have no source
+body. Snapshots are read at capture end, so modifying source during execution can
+make it differ from the executed code.
+
+The Run JSON contains `name`, explicitly selected `args`, scalar `metrics`, `status`, and a
+schema-1 `profile`. Each trace/span event has an integer ID, parent ID, thread,
+relative monotonic start/duration, callsite file/line, and optional definition
+file/line. An unfinished event has `complete: false`. Source labels are relative
+paths (dependencies use `@deps/`) rather than absolute machine paths.
+
+System series are collected by Rust unless `--no-system` is set. On macOS and
+Linux their timestamps are aligned to CPython's monotonic origin and restricted
+to the captured interval. Unsupported clock alignment omits them, rather than
+claiming synchronization. Startup and final JSON writing are outside the profile
+duration. Normal interpreter shutdown waits for non-daemon threads before
+flushing their captured work. Host/device metrics are not function-specific resource attribution.
+
+## Compare a Web API and inspect a batch job
+
+These examples run from the repository root. The HTTP example binds an ephemeral
+loopback port, serves 100 sequential requests, checks each decoded response
+against the same 200 rows, and closes the listener. Only JSON whitespace changes.
+The batch job imports a local scoring function and records six batches.
+
+```sh
+prof --trace python --output api.json python/examples/web_api.py
+prof --trace python --output compact.json python/examples/web_api.py --compact
+prof --trace python --output batch.json python/examples/workload.py
+```
+
+Import the first two files together in **Local files**. Select **Scatter** and choose `args.compact` and
+`response_bytes` to compare payload sizes. The 95th fastest of the 100 requests
+is `p95_ms`, including connection establishment and response reading, excluding
+validation. These traced loopback times are diagnostic only. Import the batch
+record and follow a `score_batch` call to its definition in `workload_helpers.py`.
