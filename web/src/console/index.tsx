@@ -1,0 +1,1323 @@
+import { useEffect, useRef, useState } from 'preact/hooks'
+import type { SavedRun, Run, Profile, TraceEvent, Scalar } from '../types'
+import { QaReplay } from './qa'
+import './console.css'
+
+type Page = 'Runs' | 'Profile' | 'System' | 'QA'
+type View = 'Timeline' | 'Calls' | 'System' | 'Agent JSON'
+const colors = ['#c2f87a', '#71cafa', '#b29aff', '#ffa36f', '#f1cc71']
+const duration = (ns: number) =>
+  ns >= 1e9
+    ? `${(ns / 1e9).toFixed(2)} s`
+    : ns >= 1e6
+      ? `${(ns / 1e6).toFixed(2)} ms`
+      : `${(ns / 1e3).toFixed(1)} µs`
+const number = (n: number) =>
+  Number.isInteger(n)
+    ? n.toLocaleString('en-US')
+    : n.toLocaleString('en-US', { maximumFractionDigits: 4 })
+const value = (v: unknown) =>
+  v === undefined ? '—' : typeof v === 'number' ? number(v) : String(v)
+export function matchesRun(row: SavedRun, query: string): boolean {
+  const tokens = query.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? []
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]!
+    const comparison = token.match(/^(?:--)?([\w.-]+)(>=|<=|!=|=|>|<)(.*)$/)
+    if (comparison) {
+      const [, key = '', op = '', raw = ''] = comparison
+      const actual = row.run.args[key] ?? row.run.args[`--${key}`] ?? row.run.metrics[key]
+      const wanted = raw.replace(/^['"]|['"]$/g, '')
+      if (actual === undefined) return false
+      if (op === '=' || op === '!=') {
+        const equal =
+          String(actual) === wanted || (typeof actual === 'number' && actual === Number(wanted))
+        if (op === '=' ? !equal : equal) return false
+      } else {
+        const a = Number(actual),
+          b = Number(wanted)
+        if (
+          !Number.isFinite(a) ||
+          !Number.isFinite(b) ||
+          !(op === '>' ? a > b : op === '<' ? a < b : op === '>=' ? a >= b : a <= b)
+        )
+          return false
+      }
+    } else if (token.startsWith('--') && tokens[i + 1]) {
+      const key = token.slice(2),
+        expected = tokens[++i]!.replace(/^['"]|['"]$/g, '')
+      const actual = row.run.args[key] ?? row.run.args[token]
+      if (
+        actual === undefined ||
+        !(
+          String(actual) === expected ||
+          (typeof actual === 'number' && actual === Number(expected))
+        )
+      )
+        return false
+    } else if (
+      !JSON.stringify([row.run.name, row.run.args, row.run.metrics, row.group])
+        .toLowerCase()
+        .includes(token.replace(/^['"]|['"]$/g, '').toLowerCase())
+    )
+      return false
+  }
+  return true
+}
+export function shareRows(page: Page, visible: SavedRun[], selected: number[], active?: SavedRun) {
+  return page === 'Runs'
+    ? visible.filter((row) => selected.includes(row.id))
+    : active
+      ? [active]
+      : []
+}
+export function isSample(profile: Profile, event: TraceEvent) {
+  return event.kind === 'sample' || (event.kind === undefined && profile.mode === 'sample')
+}
+export function eventDuration(profile: Profile, event: TraceEvent) {
+  return isSample(profile, event)
+    ? 'Not measured (sample)'
+    : event.complete === false
+      ? 'Incomplete span'
+      : event.complete === undefined
+        ? `${duration(event.duration_ns)} interval; completeness unknown`
+        : duration(event.duration_ns)
+}
+export function observedEvent(profile: Profile, time: number): TraceEvent | undefined {
+  const containing = profile.events
+    .filter(
+      (e) =>
+        !isSample(profile, e) &&
+        e.complete === true &&
+        e.start_ns <= time &&
+        e.start_ns + e.duration_ns >= time,
+    )
+    .sort((a, b) => a.duration_ns - b.duration_ns)[0]
+  if (containing) return containing
+  const exact = profile.events.find((e) => e.start_ns === time)
+  if (exact) return exact
+  if (profile.mode !== 'sample') return undefined
+  const samples = profile.events.filter((e) => isSample(profile, e))
+  const min = samples.reduce((n, e) => Math.min(n, e.start_ns), Infinity),
+    max = samples.reduce((n, e) => Math.max(n, e.start_ns), -Infinity)
+  if (time < min || time > max) return undefined
+  return samples.reduce<TraceEvent | undefined>(
+    (best, e) => (!best || Math.abs(e.start_ns - time) < Math.abs(best.start_ns - time) ? e : best),
+    undefined,
+  )
+}
+export function sourceTargets(profile: Profile, file: string, line: number) {
+  return profile.events
+    .filter(
+      (e) =>
+        e.file === file && e.line === line && e.definition_file && e.definition_line !== undefined,
+    )
+    .map((e) => ({ file: e.definition_file!, line: e.definition_line!, name: e.name }))
+}
+function download(name: string, data: unknown) {
+  const url = URL.createObjectURL(
+    new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }),
+  )
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  a.click()
+  URL.revokeObjectURL(url)
+}
+function Empty({ children }: { children: string }) {
+  return <div class="pc-empty">{children}</div>
+}
+
+export function Console({
+  records,
+  onShare,
+  onImport,
+  onStar,
+  initialRun,
+  initialPage,
+  initialEvent,
+}: {
+  records: SavedRun[]
+  onShare?: (rows: SavedRun[]) => void
+  onImport?: () => void
+  onStar?: (record: SavedRun) => void
+  initialPage?: Page
+  initialRun?: number
+  initialEvent?: number
+}) {
+  const [page, setPage] = useState<Page>(
+    initialPage ?? (initialEvent === undefined ? 'Runs' : 'Profile'),
+  )
+  const [project, setProject] = useState('')
+  const [activeId, setActiveId] = useState(initialRun ?? records[0]?.id)
+  const [selected, setSelected] = useState<number[]>([])
+  const [query, setQuery] = useState('')
+  const [compare, setCompare] = useState(false)
+  const [clone, setClone] = useState<Run | null>(null)
+  const [eventId, setEventId] = useState(initialEvent)
+  const projects = [...new Set(records.map((r) => r.project))]
+  const rows = records.filter((r) => (!project || r.project === project) && matchesRun(r, query))
+  const active = records.find((r) => r.id === activeId) ?? rows[0] ?? records[0]
+  const selectedRows = rows.filter((r) => selected.includes(r.id))
+  const shareSelection = shareRows(page, rows, selected, active)
+  useEffect(() => {
+    setSelected((ids) => ids.filter((id) => rows.some((row) => row.id === id)))
+    setCompare(false)
+  }, [project, query, records])
+  const metrics = [...new Set(rows.flatMap((r) => Object.keys(r.run.metrics)))]
+  const rowColors = new Map(rows.map((r, i) => [r.id, colors[i % colors.length]]))
+  const [axis, setAxis] = useState('')
+  const sortAxis = metrics.includes(axis) ? axis : metrics[0]
+  const sorted = [...rows].sort(
+    (a, b) =>
+      (b.run.metrics[sortAxis ?? ''] ?? -Infinity) - (a.run.metrics[sortAxis ?? ''] ?? -Infinity),
+  )
+  function open(row: SavedRun) {
+    setActiveId(row.id)
+    setEventId(undefined)
+    setPage('Profile')
+  }
+  function toggle(id: number) {
+    setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+  }
+  return (
+    <div class="prof-console">
+      <div class="pc-toolbar">
+        <label class="pc-project">
+          Project{' '}
+          <select
+            aria-label="Project"
+            value={project}
+            onChange={(e) => {
+              setProject(e.currentTarget.value)
+              setQuery('')
+            }}
+          >
+            <option value="">All projects</option>
+            {projects.map((p) => (
+              <option key={p}>{p}</option>
+            ))}
+          </select>
+        </label>
+        <nav class="pc-tabs" aria-label="Workspace">
+          {(
+            (active?.run.profile?.qa
+              ? ['Runs', 'Profile', 'System', 'QA']
+              : ['Runs', 'Profile', 'System']) as Page[]
+          ).map((p) => (
+            <button
+              key={p}
+              aria-current={page === p ? 'page' : undefined}
+              onClick={() => setPage(p)}
+            >
+              {p === 'Runs' ? '▦' : p === 'Profile' ? '▤' : '◈'} <span>{p}</span>
+            </button>
+          ))}
+        </nav>
+        <div class="pc-toolbar-actions">
+          {onImport && <button onClick={onImport}>＋ Import</button>}
+          {onShare && (
+            <button
+              class="pc-primary"
+              disabled={!shareSelection.length}
+              onClick={() => onShare(shareSelection)}
+            >
+              Share {shareSelection.length ? `(${shareSelection.length})` : ''} ↗
+            </button>
+          )}
+        </div>
+      </div>
+      <div class="pc-content">
+        <header class="pc-heading">
+          <div>
+            <p class="pc-eyebrow">
+              {active?.project ?? 'WORKSPACE'} <span>/</span>{' '}
+              {page === 'Runs' ? 'EXPERIMENTS' : active?.group}
+            </p>
+            <h1>
+              {page === 'Runs'
+                ? 'Run comparison'
+                : page === 'QA'
+                  ? 'QA replay'
+                  : page === 'System'
+                    ? 'System metrics'
+                    : 'Execution profile'}
+            </h1>
+            <p class="pc-subtitle">
+              {page === 'Runs'
+                ? 'Compare configurations. Find the difference that matters.'
+                : page === 'QA'
+                  ? 'Inspect saved windows, scores, and answer spans.'
+                  : 'Measured events, captured source, and system signals in one place.'}
+            </p>
+          </div>
+          {page !== 'Runs' && active && (
+            <label class="pc-run-picker">
+              Run
+              <select
+                aria-label="Active run"
+                value={active.id}
+                onChange={(e) => {
+                  setActiveId(Number(e.currentTarget.value))
+                  setEventId(undefined)
+                }}
+              >
+                {records.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.run.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </header>
+        {page === 'Runs' && (
+          <>
+            {rows.length > 0 && (
+              <Parallel rows={rows} metrics={metrics} selected={selected} onSelect={toggle} />
+            )}
+            <div class="pc-row pc-actions">
+              <input
+                type="search"
+                aria-label="Search runs"
+                placeholder="Search runs, --lr 3e-4, batch_size>=32…"
+                value={query}
+                onInput={(e) => setQuery(e.currentTarget.value)}
+              />
+              <span class="pc-dim">{rows.length} runs</span>
+              <label class="pc-sort">
+                Sort{' '}
+                <select
+                  aria-label="Sort metric"
+                  value={sortAxis}
+                  onChange={(e) => setAxis(e.currentTarget.value)}
+                >
+                  {metrics.map((m) => (
+                    <option key={m}>{m}</option>
+                  ))}
+                </select>
+              </label>
+              <button
+                disabled={selectedRows.length < 2}
+                class="pc-primary"
+                onClick={() => setCompare(!compare)}
+              >
+                {compare ? 'Close comparison' : 'Compare selected'}{' '}
+                {selectedRows.length > 0 && `(${selectedRows.length})`}
+              </button>
+            </div>
+            {compare && selectedRows.length >= 2 && <Diff rows={selectedRows} />}
+            <div class="pc-panel pc-table-scroll">
+              <table class="pc-run-table">
+                <thead>
+                  <tr>
+                    <th>
+                      <input
+                        type="checkbox"
+                        aria-label="Select all visible runs"
+                        checked={rows.length > 0 && rows.every((r) => selected.includes(r.id))}
+                        onChange={(e) =>
+                          setSelected(
+                            e.currentTarget.checked
+                              ? [...new Set([...selected, ...rows.map((r) => r.id)])]
+                              : selected.filter((id) => !rows.some((r) => r.id === id)),
+                          )
+                        }
+                      />
+                    </th>
+                    <th>Run / configuration</th>
+                    {metrics.slice(0, 4).map((m) => (
+                      <th key={m}>{m}</th>
+                    ))}
+                    <th>Inspect</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sorted.map((r) => (
+                    <tr key={r.id} class={selected.includes(r.id) ? 'pc-selected' : ''}>
+                      <td>
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${r.run.name}`}
+                          checked={selected.includes(r.id)}
+                          onChange={() => toggle(r.id)}
+                        />
+                      </td>
+                      <td>
+                        <button class="pc-run-name" onClick={() => open(r)}>
+                          <i style={{ background: rowColors.get(r.id) }} />
+                          {r.run.name}
+                        </button>
+                        <small>
+                          {Object.entries(r.run.args)
+                            .slice(0, 3)
+                            .map(([k, v]) => `${k}=${value(v)}`)
+                            .join(' · ') || r.group}
+                        </small>
+                      </td>
+                      {metrics.slice(0, 4).map((m) => (
+                        <td key={m} class="pc-numeric">
+                          {value(r.run.metrics[m])}
+                        </td>
+                      ))}
+                      <td>
+                        {onStar && (
+                          <button
+                            aria-label={`Star ${r.run.name}`}
+                            aria-pressed={!!r.starred}
+                            onClick={() => onStar(r)}
+                          >
+                            {r.starred ? '★' : '☆'}
+                          </button>
+                        )}
+                        <button aria-label={`Profile ${r.run.name}`} onClick={() => open(r)}>
+                          ↗
+                        </button>
+                        <button
+                          aria-label={`Clone arguments ${r.run.name}`}
+                          onClick={() => setClone(r.run)}
+                        >
+                          ⧉
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {!rows.length && <Empty>No runs match. Import a run JSON file to get started.</Empty>}
+            </div>
+            {clone && (
+              <section class="pc-panel pc-clone">
+                <div class="pc-row">
+                  <h2>Clone arguments · {clone.name}</h2>
+                  <button class="pc-push" onClick={() => setClone(null)} aria-label="Close clone">
+                    ×
+                  </button>
+                </div>
+                <p class="pc-dim">
+                  An editable configuration for your next run. Measurements are not copied.
+                </p>
+                <textarea
+                  aria-label="Cloned arguments"
+                  value={JSON.stringify(clone.args, null, 2)}
+                  onInput={(e) => {
+                    try {
+                      const args: unknown = JSON.parse(e.currentTarget.value)
+                      if (args && typeof args === 'object' && !Array.isArray(args))
+                        e.currentTarget.setCustomValidity('')
+                      else e.currentTarget.setCustomValidity('Expected an argument object')
+                    } catch {
+                      e.currentTarget.setCustomValidity('Enter valid JSON')
+                    }
+                  }}
+                />
+                <button
+                  onClick={(e) => {
+                    const area = e.currentTarget.parentElement?.querySelector('textarea')
+                    if (area?.reportValidity()) download('arguments.json', JSON.parse(area.value))
+                  }}
+                >
+                  Download arguments
+                </button>
+              </section>
+            )}
+          </>
+        )}
+        {(page === 'Profile' || page === 'System') &&
+          (active ? (
+            <Inspector
+              key={`${active.id}-${page}`}
+              run={active.run}
+              initialEvent={eventId}
+              initialView={page === 'System' ? 'System' : 'Timeline'}
+            />
+          ) : (
+            <Empty>Select or import a run to inspect its profile.</Empty>
+          ))}
+        {page === 'QA' &&
+          (active?.run.profile?.qa ? (
+            <QaReplay
+              run={active.run}
+              onSource={(id) => {
+                setEventId(id)
+                setPage('Profile')
+              }}
+            />
+          ) : (
+            <Empty>This run has no saved QA replay. Choose a run containing profile.qa.</Empty>
+          ))}
+        <footer class="pc-footer">
+          <span>
+            <i class="pc-live-dot" /> Data from saved runs
+          </span>
+          <span>
+            Baseline Profiler <span class="pc-dim">/</span> {records.length} records
+          </span>
+        </footer>
+      </div>
+    </div>
+  )
+}
+
+function Parallel({
+  rows,
+  metrics,
+  selected,
+  onSelect,
+}: {
+  rows: SavedRun[]
+  metrics: string[]
+  selected: number[]
+  onSelect: (id: number) => void
+}) {
+  const axes = metrics.slice(0, 5)
+  const [hidden, setHidden] = useState<number[]>([])
+  const [mode, setMode] = useState<'Parallel' | 'Scatter'>('Parallel')
+  const choices = [
+    ...metrics.map((m) => 'metrics.' + m),
+    ...new Set(rows.flatMap((r) => Object.keys(r.run.args).map((a) => 'args.' + a))),
+  ]
+  const [selectedX, setXMetric] = useState('')
+  const [selectedY, setYMetric] = useState('')
+  const xMetric = choices.includes(selectedX) ? selectedX : choices[0]
+  const yMetric = metrics.includes(selectedY) ? selectedY : (metrics[1] ?? metrics[0])
+  const width = 900,
+    height = 190
+  const x = (i: number) => 60 + i * (780 / Math.max(1, axes.length - 1))
+  const bounds = axes.map((m) => {
+    const vals = rows.map((r) => r.run.metrics[m]).filter((v): v is number => typeof v === 'number')
+    return [Math.min(...vals), Math.max(...vals)]
+  })
+  const y = (v: number, i: number) => {
+    const [lo = 0, hi = 1] = bounds[i] ?? []
+    return 155 - ((v - lo) / (hi - lo || 1)) * 105
+  }
+  return (
+    <section class="pc-panel pc-chart">
+      <div class="pc-row">
+        <h2>Performance landscape</h2>
+        <div class="pc-tabs pc-push" aria-label="Chart mode">
+          {(['Parallel', 'Scatter'] as const).map((m) => (
+            <button
+              key={m}
+              aria-current={mode === m ? 'page' : undefined}
+              onClick={() => setMode(m)}
+            >
+              {m}
+            </button>
+          ))}
+        </div>
+      </div>
+      {mode === 'Scatter' ? (
+        <>
+          <div class="pc-row pc-scatter-axes">
+            <label>
+              X{' '}
+              <select
+                aria-label="X argument or metric"
+                value={xMetric}
+                onChange={(e) => setXMetric(e.currentTarget.value)}
+              >
+                {choices.map((m) => (
+                  <option key={m}>{m}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Y{' '}
+              <select
+                aria-label="Y metric"
+                value={yMetric}
+                onChange={(e) => setYMetric(e.currentTarget.value)}
+              >
+                {metrics.map((m) => (
+                  <option key={m}>{m}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <Scatter
+            rows={rows}
+            hidden={hidden}
+            xMetric={xMetric}
+            yMetric={yMetric}
+            selected={selected}
+            onSelect={onSelect}
+          />
+        </>
+      ) : axes.length ? (
+        <svg
+          viewBox={`0 0 ${width} ${height}`}
+          role="img"
+          aria-label="Parallel coordinates of recorded metrics"
+        >
+          {axes.map((m, i) => (
+            <g key={m}>
+              <line x1={x(i)} x2={x(i)} y1="30" y2="160" class="pc-axis" />
+              <text x={x(i)} y="18" text-anchor="middle">
+                {m}
+              </text>
+              <text x={x(i)} y="177" text-anchor="middle">
+                {number(bounds[i]?.[0] ?? 0)}
+              </text>
+              <text x={x(i)} y="34" text-anchor="middle">
+                {number(bounds[i]?.[1] ?? 0)}
+              </text>
+            </g>
+          ))}
+          {rows.map((r, i) => {
+            if (hidden.includes(r.id)) return null
+            const points = axes.map((m, j) =>
+              typeof r.run.metrics[m] === 'number' ? `${x(j)},${y(r.run.metrics[m]!, j)}` : null,
+            )
+            return (
+              <g
+                key={r.id}
+                class="pc-chart-run"
+                role="button"
+                tabIndex={0}
+                aria-label={`Select ${r.run.name} in chart`}
+                onClick={() => onSelect(r.id)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    onSelect(r.id)
+                  }
+                }}
+                style={{
+                  color: colors[i % colors.length],
+                  opacity: selected.length && !selected.includes(r.id) ? 0.25 : 1,
+                }}
+              >
+                <title>{r.run.name}</title>
+                {points.every(Boolean) && (
+                  <polyline
+                    points={points.join(' ')}
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width={selected.includes(r.id) ? 3 : 1.8}
+                  />
+                )}{' '}
+                {axes.map(
+                  (m, j) =>
+                    typeof r.run.metrics[m] === 'number' && (
+                      <circle
+                        key={m}
+                        cx={x(j)}
+                        cy={y(r.run.metrics[m]!, j)}
+                        r="4"
+                        fill="currentColor"
+                      />
+                    ),
+                )}
+              </g>
+            )
+          })}
+        </svg>
+      ) : (
+        <Empty>No numeric metrics recorded.</Empty>
+      )}
+      <div class="pc-legend">
+        {rows.map((r, i) => (
+          <button
+            key={r.id}
+            aria-pressed={!hidden.includes(r.id)}
+            onClick={() =>
+              setHidden(
+                hidden.includes(r.id) ? hidden.filter((id) => id !== r.id) : [...hidden, r.id],
+              )
+            }
+          >
+            <i style={{ background: colors[i % colors.length] }} />
+            {r.run.name}
+          </button>
+        ))}
+      </div>
+    </section>
+  )
+}
+export function scatterScale(values: Scalar[]) {
+  const categories = [...new Set(values)]
+  const numeric = values.every((v) => typeof v === 'number')
+  const lo = numeric ? Math.min(...values) : 0
+  const hi = numeric ? Math.max(...values) : categories.length - 1
+  const index = new Map(categories.map((v, i) => [v, i]))
+  const position = (v: Scalar) =>
+    lo === hi ? 470 : 130 + (680 * ((numeric ? Number(v) : index.get(v)!) - lo)) / (hi - lo)
+  const ticks = numeric
+    ? [...new Set([lo, hi])]
+    : categories.filter((_, i) => i % Math.ceil(categories.length / 6) === 0)
+  const label = (v: Scalar) => (numeric ? number(Number(v)) : JSON.stringify(v))
+  return { position, ticks, label }
+}
+
+function Scatter({
+  rows,
+  hidden,
+  xMetric,
+  yMetric,
+  selected,
+  onSelect,
+}: {
+  rows: SavedRun[]
+  hidden: number[]
+  xMetric: string
+  yMetric: string
+  selected: number[]
+  onSelect: (id: number) => void
+}) {
+  const palette = new Map(rows.map((r, i) => [r.id, colors[i % colors.length]]))
+  const xs = (r: SavedRun) =>
+    xMetric.startsWith('args.') ? r.run.args[xMetric.slice(5)] : r.run.metrics[xMetric.slice(8)]
+  const valid = rows.filter(
+    (r) =>
+      !hidden.includes(r.id) && xs(r) !== undefined && typeof r.run.metrics[yMetric] === 'number',
+  )
+  if (!valid.length) return <Empty>No runs have both selected values.</Empty>
+  const x = scatterScale(valid.map(xs))
+  const ys = valid.map((r) => r.run.metrics[yMetric])
+  const ymin = Math.min(...ys),
+    ymax = Math.max(...ys)
+  return (
+    <svg viewBox="0 0 900 190" role="img" aria-label={`${xMetric} versus ${yMetric}`}>
+      <line class="pc-axis" x1="85" x2="875" y1="155" y2="155" />
+      <line class="pc-axis" x1="85" x2="85" y1="20" y2="155" />
+      {x.ticks.map((tick) => (
+        <text key={JSON.stringify(tick)} x={x.position(tick)} y="178" text-anchor="middle">
+          <title>{x.label(tick)}</title>
+          {x.label(tick).length > 13 ? x.label(tick).slice(0, 12) + '…' : x.label(tick)}
+        </text>
+      ))}
+      <text x="5" y={ymax === ymin ? 92 : 34}>
+        {number(ymax)}
+      </text>
+      {ymax !== ymin && (
+        <text x="5" y="150">
+          {number(ymin)}
+        </text>
+      )}
+      {valid.map((r) => (
+        <circle
+          key={r.id}
+          cx={x.position(xs(r))}
+          cy={ymax === ymin ? 88 : 145 - ((r.run.metrics[yMetric] - ymin) / (ymax - ymin)) * 115}
+          r={selected.includes(r.id) ? 8 : 6}
+          fill={palette.get(r.id)}
+          stroke={selected.includes(r.id) ? 'white' : 'none'}
+          role="button"
+          tabIndex={0}
+          aria-label={`Select ${r.run.name} in scatter`}
+          onClick={() => onSelect(r.id)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') onSelect(r.id)
+          }}
+        >
+          <title>
+            {r.run.name}: {xMetric}={x.label(xs(r))}, {yMetric}={r.run.metrics[yMetric]}
+          </title>
+        </circle>
+      ))}
+    </svg>
+  )
+}
+function Diff({ rows }: { rows: SavedRun[] }) {
+  const keys = [
+    ...new Set(
+      rows.flatMap((r) => [
+        ...Object.keys(r.run.args).map((k) => `args.${k}`),
+        ...Object.keys(r.run.metrics).map((k) => `metrics.${k}`),
+      ]),
+    ),
+  ]
+  const get = (r: SavedRun, k: string) =>
+    k.startsWith('args.') ? r.run.args[k.slice(5)] : r.run.metrics[k.slice(8)]
+  return (
+    <section class="pc-panel pc-diff">
+      <div class="pc-row">
+        <h2>What changed</h2>
+        <span class="pc-dim">Relative to {rows[0]?.run.name}</span>
+      </div>
+      <div class="pc-table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Argument / metric</th>
+              {rows.map((r) => (
+                <th key={r.id}>{r.run.name}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {keys.map((k) => (
+              <tr key={k}>
+                <td>{k}</td>
+                {rows.map((r, i) => {
+                  const v = get(r, k),
+                    base = rows[0] ? get(rows[0], k) : undefined
+                  return (
+                    <td key={r.id} class={i > 0 && v !== base ? 'pc-changed' : ''}>
+                      {value(v)}
+                      {i > 0 && typeof v === 'number' && typeof base === 'number' && v !== base && (
+                        <small>
+                          {v - base > 0 ? '+' : ''}
+                          {number(v - base)}
+                          {base !== 0
+                            ? ` (${(((v - base) / Math.abs(base)) * 100).toFixed(1)}%)`
+                            : ''}
+                        </small>
+                      )}
+                    </td>
+                  )
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  )
+}
+
+function Inspector({
+  run,
+  initialEvent,
+  initialView = 'Timeline',
+}: {
+  run: Run
+  initialEvent?: number
+  initialView?: View
+}) {
+  const profile = run.profile
+  const [view, setView] = useState<View>(initialView)
+  const [selected, setSelected] = useState(initialEvent ?? profile?.events[0]?.id)
+  const [zoom, setZoom] = useState<[number, number]>([0, profile?.duration_ns || 1])
+  const [search, setSearch] = useState('')
+  const event = profile?.events.find((e) => e.id === selected)
+  const [file, setFile] = useState(event?.file ?? Object.keys(profile?.sources ?? {})[0] ?? '')
+  const [line, setLine] = useState(event?.line ?? 1)
+  const [history, setHistory] = useState([
+    { file: event?.file ?? Object.keys(profile?.sources ?? {})[0] ?? '', line: event?.line ?? 1 },
+  ])
+  const [historyIndex, setHistoryIndex] = useState(0)
+  const [jumpMessage, setJumpMessage] = useState('')
+  function navigateSource(nextFile: string, nextLine: number) {
+    if (nextFile === file && nextLine === line) return
+    setHistory([...history.slice(0, historyIndex + 1), { file: nextFile, line: nextLine }])
+    setHistoryIndex(historyIndex + 1)
+    setFile(nextFile)
+    setLine(nextLine)
+  }
+  function historyStep(delta: number) {
+    const next = history[historyIndex + delta]
+    if (next) {
+      setHistoryIndex(historyIndex + delta)
+      setFile(next.file)
+      setLine(next.line)
+    }
+  }
+  const sourceRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const pane = sourceRef.current
+    const target = pane?.querySelector('.pc-source-active')
+    if (pane && target) {
+      const offset = target.getBoundingClientRect().top - pane.getBoundingClientRect().top
+      pane.scrollTop += offset - pane.clientHeight / 2
+    }
+  }, [file, line])
+  function choose(e: TraceEvent) {
+    setSelected(e.id)
+    navigateSource(e.file, e.line)
+  }
+  if (!profile)
+    return (
+      <section class="pc-panel">
+        <Empty>
+          No profile was saved with this run. Capture a trace, sample, or spans profile to inspect
+          execution.
+        </Empty>
+        <h2>Recorded metrics</h2>
+        <div class="pc-stats">
+          {Object.entries(run.metrics).map(([k, v]) => (
+            <div key={k}>
+              <span>{k}</span>
+              <strong>{number(v)}</strong>
+            </div>
+          ))}
+        </div>
+      </section>
+    )
+  const sampled = profile.mode === 'sample'
+  const sampleFrames = profile.events.filter((e) => isSample(profile, e))
+  const chronological = [...profile.events].sort((a, b) => a.start_ns - b.start_ns || a.id - b.id)
+  const eventIndex = chronological.findIndex((e) => e.id === selected)
+  const events = profile.events.filter(
+    (e) => !search || `${e.name} ${e.file}`.toLowerCase().includes(search.toLowerCase()),
+  )
+  const byId = new Map(profile.events.map((e) => [e.id, e]))
+  const depth = (e: TraceEvent) => {
+    let d = 0,
+      p = e.parent
+    const seen = new Set<number>([e.id])
+    while (p !== null && !seen.has(p)) {
+      seen.add(p)
+      const parent = byId.get(p)
+      if (!parent) break
+      d++
+      p = parent.parent
+    }
+    return d
+  }
+  const threads = [...new Set(profile.events.map((e) => e.thread))].sort((a, b) => a - b)
+  const lanes = new Map<number, number>()
+  let total = 0
+  threads.forEach((t) => {
+    lanes.set(t, total)
+    total +=
+      profile.events.filter((e) => e.thread === t).reduce((max, e) => Math.max(max, depth(e)), 0) +
+      2
+  })
+  const sorted = [...events].sort((a, b) =>
+    sampled ? a.start_ns - b.start_ns : b.duration_ns - a.duration_ns,
+  )
+  const visibleEvents = profile.events.filter(
+    (e) =>
+      e.start_ns + (isSample(profile, e) || e.complete === false ? 0 : e.duration_ns) >= zoom[0] &&
+      e.start_ns <= zoom[1],
+  )
+  const timelineEvents = visibleEvents.slice(0, 2000)
+  if (event && visibleEvents.includes(event) && !timelineEvents.includes(event))
+    timelineEvents.push(event)
+  function focus(e: TraceEvent) {
+    choose(e)
+    setView('Timeline')
+    const pad = isSample(profile!, e)
+      ? Math.max(profile!.duration_ns / 40, 1)
+      : Math.max(e.duration_ns * 0.1, 1)
+    setZoom([
+      Math.max(0, e.start_ns - pad),
+      Math.max(1, Math.min(profile!.duration_ns, e.start_ns + e.duration_ns + pad)),
+    ])
+  }
+  return (
+    <>
+      <div class="pc-stats">
+        <div>
+          <span>Duration</span>
+          <strong>{duration(profile.duration_ns)}</strong>
+        </div>
+        <div>
+          <span>{sampled ? 'Stack observations' : 'Captured events'}</span>
+          <strong>
+            {number(
+              sampled
+                ? (profile.sampling?.observations ??
+                    new Set(sampleFrames.map((e) => e.start_ns)).size)
+                : profile.events.length,
+            )}{' '}
+            <small>
+              {sampled
+                ? `${sampleFrames.length} sampled frames; ${profile.events.length - sampleFrames.length} spans`
+                : profile.mode}
+            </small>
+          </strong>
+        </div>
+        <div>
+          <span>Threads</span>
+          <strong>
+            {threads.length}{' '}
+            <small>{profile.dropped ? `${profile.dropped} dropped` : 'No events dropped'}</small>
+          </strong>
+        </div>
+      </div>
+      <p class="pc-observation-note">
+        {sampled
+          ? 'Sampled observations, not calls or measured function durations. Gaps between samples are unobserved; source positions are only those captured at each observation.'
+          : 'Recorded spans show observed boundaries. Missing events or source bodies are not reconstructed.'}
+      </p>
+      {profile.sampling && (
+        <p class="pc-observation-note">
+          Interval {duration(profile.sampling.interval_ns)} · {profile.sampling.observations}{' '}
+          observations ·{' '}
+          {profile.sampling.gil_limited
+            ? 'GIL-limited sampler'
+            : 'Sampler reports no GIL limitation'}
+          . {profile.sampling.semantics}
+        </p>
+      )}
+      {sampled && !profile.sampling && (
+        <p class="pc-observation-note">
+          Sampling interval and sampler limitations were not recorded. Observation count is derived
+          from distinct captured timestamps.
+        </p>
+      )}
+      <section class="pc-panel pc-inspector">
+        <div class="pc-row pc-inspect-head">
+          <nav class="pc-tabs" aria-label="Profile views">
+            {(['Timeline', 'Calls', 'System', 'Agent JSON'] as View[]).map((v) => (
+              <button
+                key={v}
+                aria-current={view === v ? 'page' : undefined}
+                onClick={() => setView(v)}
+              >
+                {v === 'Calls' && sampled ? 'Samples' : v}
+              </button>
+            ))}
+          </nav>
+          <span class="pc-badge pc-push">{profile.mode.toUpperCase()}</span>
+        </div>
+        {view === 'Timeline' && (
+          <>
+            <div class="pc-row pc-timeline-tools">
+              <span class="pc-dim">
+                {duration(zoom[0])} – {duration(zoom[1])}
+              </span>
+              <button
+                class="pc-push"
+                onClick={() => {
+                  const center = event
+                    ? event.start_ns + event.duration_ns / 2
+                    : (zoom[0] + zoom[1]) / 2
+                  const span = Math.max(1, (zoom[1] - zoom[0]) / 2)
+                  const start = Math.max(0, Math.min(profile.duration_ns - span, center - span / 2))
+                  setZoom([start, start + span])
+                }}
+              >
+                Zoom in
+              </button>
+              <button onClick={() => setZoom([0, profile.duration_ns || 1])}>Reset zoom</button>
+            </div>
+            <div class="pc-timeline-scroll">
+              {visibleEvents.length > 2000 && (
+                <p class="pc-dim">
+                  Showing the first 2,000 events in this range plus the selected event. Zoom in, or
+                  find a call in Calls and use Jump to inspect its range.
+                </p>
+              )}
+              <div class="pc-timeline" style={{ height: Math.max(130, total * 30 + 35) }}>
+                {[0, 1, 2, 3, 4].map((t) => (
+                  <div class="pc-time-grid" key={t} style={{ left: `${t * 25}%` }}>
+                    <span>{duration(zoom[0] + ((zoom[1] - zoom[0]) * t) / 4)}</span>
+                  </div>
+                ))}
+                {threads.map((t) => (
+                  <span class="pc-thread" key={t} style={{ top: 24 + (lanes.get(t) ?? 0) * 30 }}>
+                    Thread {t}
+                  </span>
+                ))}
+                {timelineEvents.map((e) => {
+                  const start = Math.max(e.start_ns, zoom[0]),
+                    end = Math.min(e.start_ns + e.duration_ns, zoom[1])
+                  return (
+                    <button
+                      key={e.id}
+                      class={`pc-span ${isSample(profile, e) || e.complete === false ? 'pc-sample' : ''} ${selected === e.id ? 'pc-span-selected' : ''}`}
+                      style={{
+                        left: `${((start - zoom[0]) / (zoom[1] - zoom[0])) * 100}%`,
+                        width:
+                          isSample(profile, e) || e.complete === false
+                            ? '7px'
+                            : `${Math.max(0.25, ((end - start) / (zoom[1] - zoom[0])) * 100)}%`,
+                        top: 49 + ((lanes.get(e.thread) ?? 0) + depth(e)) * 30,
+                        background: colors[depth(e) % colors.length],
+                      }}
+                      title={`${e.name} · ${isSample(profile, e) ? 'observed at ' + duration(e.start_ns) : eventDuration(profile, e)} · ${e.file}:${e.line}`}
+                      aria-label={`Event ${e.id}: ${e.name}`}
+                      onClick={() => choose(e)}
+                      onDblClick={() => focus(e)}
+                    >
+                      {e.name}
+                      <span>{isSample(profile, e) ? 'sample' : eventDuration(profile, e)}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          </>
+        )}
+        {view === 'Calls' && (
+          <>
+            <div class="pc-row pc-timeline-tools">
+              <input
+                aria-label="Search calls"
+                placeholder="Find a function or file…"
+                value={search}
+                onInput={(e) => setSearch(e.currentTarget.value)}
+              />
+              <span class="pc-dim">
+                {events.length}{' '}
+                {sampled
+                  ? 'recorded frames / spans · chronological order'
+                  : 'recorded events · inclusive time'}
+                {events.length > 500 ? ' · Showing top 500; search to narrow results.' : ''}
+              </span>
+            </div>
+            <div class="pc-table-scroll pc-call-table">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Function</th>
+                    <th>{sampled ? 'Observed position' : 'Call site'}</th>
+                    <th>{sampled ? 'Observation / span' : 'Duration'}</th>
+                    <th>Thread</th>
+                    <th>Timeline</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sorted.slice(0, 500).map((e) => (
+                    <tr key={e.id} class={selected === e.id ? 'pc-selected' : ''}>
+                      <td>
+                        <button onClick={() => choose(e)}>{e.name}</button>
+                      </td>
+                      <td>
+                        <button onClick={() => choose(e)}>
+                          {e.file}:{e.line}
+                        </button>
+                      </td>
+                      <td>
+                        {isSample(profile, e)
+                          ? `Sample at ${duration(e.start_ns)}`
+                          : eventDuration(profile, e)}
+                      </td>
+                      <td>{e.thread}</td>
+                      <td>
+                        <button aria-label={`Jump to ${e.name}`} onClick={() => focus(e)}>
+                          Jump ↗
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+        {view === 'System' && (
+          <System
+            profile={profile}
+            onJump={(time) => {
+              const observed = observedEvent(profile, time)
+              if (observed) {
+                setJumpMessage(
+                  sampled
+                    ? `Nearest recorded observation at ${duration(observed.start_ns)}. No position is inferred between samples.`
+                    : '',
+                )
+                focus(observed)
+              } else
+                setJumpMessage(
+                  'No recorded event covers this time. No source position is inferred.',
+                )
+            }}
+          />
+        )}
+        {jumpMessage && (
+          <p class="pc-observation-note" role="status">
+            {jumpMessage}
+          </p>
+        )}
+        {view === 'Agent JSON' && (
+          <div class="pc-json">
+            <div class="pc-row">
+              <p class="pc-dim">
+                The saved run, including captured sources. Review before sharing outside your
+                workspace.
+              </p>
+              <button onClick={() => download(`${run.name}.json`, run)}>Download JSON</button>
+            </div>
+            <pre>{JSON.stringify(run, null, 2)}</pre>
+          </div>
+        )}
+      </section>
+      {view !== 'Agent JSON' && (
+        <div class="pc-detail-grid">
+          <section class="pc-panel pc-event-detail">
+            <div class="pc-row">
+              <span class="pc-eyebrow">SELECTED EVENT</span>
+              {event && <span class="pc-badge pc-push">#{event.id}</span>}
+            </div>
+            {event ? (
+              <>
+                <h2>{event.name}</h2>
+                <dl>
+                  <dt>{isSample(profile, event) ? 'Observation' : 'Interval'}</dt>
+                  <dd>{eventDuration(profile, event)}</dd>
+                  <dt>Start</dt>
+                  <dd>{duration(event.start_ns)}</dd>
+                  <dt>Thread</dt>
+                  <dd>{event.thread}</dd>
+                  <dt>Call site</dt>
+                  <dd>
+                    <button
+                      onClick={() => {
+                        navigateSource(event.file, event.line)
+                      }}
+                    >
+                      {event.file}:{event.line}
+                    </button>
+                  </dd>
+                  {event.definition_file && (
+                    <>
+                      <dt>Definition</dt>
+                      <dd>
+                        <button
+                          onClick={() => {
+                            navigateSource(event.definition_file!, event.definition_line ?? 1)
+                          }}
+                        >
+                          {event.definition_file}:{event.definition_line}
+                        </button>
+                      </dd>
+                    </>
+                  )}
+                  {event.parent !== null && byId.get(event.parent) && (
+                    <>
+                      <dt>Parent</dt>
+                      <dd>
+                        <button onClick={() => choose(byId.get(event.parent!)!)}>
+                          {byId.get(event.parent)?.name} ↑
+                        </button>
+                      </dd>
+                    </>
+                  )}
+                </dl>
+                <div class="pc-event-navigation">
+                  <button
+                    disabled={eventIndex <= 0}
+                    onClick={() => choose(chronological[eventIndex - 1]!)}
+                  >
+                    Previous {sampled ? 'sample' : 'event'}
+                  </button>
+                  <button
+                    disabled={eventIndex < 0 || eventIndex >= chronological.length - 1}
+                    onClick={() => choose(chronological[eventIndex + 1]!)}
+                  >
+                    Next {sampled ? 'sample' : 'event'}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <Empty>Select an event to view its source.</Empty>
+            )}
+          </section>
+          <section class="pc-panel pc-source-panel">
+            <div class="pc-row pc-source-head">
+              <h2>Source</h2>
+              <button
+                aria-label="Source back"
+                disabled={historyIndex === 0}
+                onClick={() => historyStep(-1)}
+              >
+                ←
+              </button>
+              <button
+                aria-label="Source forward"
+                disabled={historyIndex >= history.length - 1}
+                onClick={() => historyStep(1)}
+              >
+                →
+              </button>
+              <select
+                aria-label="Source file"
+                value={file}
+                onChange={(e) => {
+                  navigateSource(e.currentTarget.value, 1)
+                }}
+              >
+                {[...new Set([file, ...Object.keys(profile.sources)])].filter(Boolean).map((f) => (
+                  <option key={f}>{f}</option>
+                ))}
+              </select>
+              <span class="pc-badge">L{line}</span>
+            </div>
+            <div class="pc-source" ref={sourceRef}>
+              {profile.sources[file] !== undefined ? (
+                profile.sources[file].split('\n').map((text, i) => (
+                  <div key={i} class={line === i + 1 ? 'pc-source-active' : ''}>
+                    <span>{i + 1}</span>
+                    <code>{text || ' '}</code>
+                    {sourceTargets(profile, file, i + 1).map((target, j) => (
+                      <button
+                        key={j}
+                        class="pc-source-link"
+                        onClick={() => navigateSource(target.file, target.line)}
+                        title={`${target.file}:${target.line}`}
+                      >
+                        ↗ {target.name}
+                      </button>
+                    ))}
+                  </div>
+                ))
+              ) : (
+                <Empty>Source body was not captured for this file.</Empty>
+              )}
+            </div>
+          </section>
+        </div>
+      )}
+    </>
+  )
+}
+function System({ profile, onJump }: { profile: Profile; onJump: (time: number) => void }) {
+  if (!profile.series.length)
+    return <Empty>No system samples were captured. This run contains event timing only.</Empty>
+  return (
+    <div class="pc-system">
+      {profile.series.map((series, index) => {
+        const points = series.points
+        const max = points.reduce((n, p) => Math.max(n, p[1]), 1),
+          min = points.reduce((n, p) => Math.min(n, p[1]), 0)
+        return (
+          <section key={index}>
+            <div class="pc-row">
+              <h2>{series.name}</h2>
+              <span class="pc-dim">{series.device}</span>
+              <span class="pc-push pc-numeric">
+                {points.length ? number(points[points.length - 1]![1]) : '—'} {series.unit}
+              </span>
+            </div>
+            <svg viewBox="0 0 700 135" role="img" aria-label={`${series.name} over time`}>
+              <line x1="30" x2="680" y1="112" y2="112" class="pc-axis" />
+              <polyline
+                fill="none"
+                stroke={colors[index % colors.length]}
+                stroke-width="2"
+                points={points
+                  .map(
+                    ([t, v]) =>
+                      `${30 + (t / (profile.duration_ns || 1)) * 650},${110 - ((v - min) / (max - min || 1)) * 90}`,
+                  )
+                  .join(' ')}
+              />
+              {points.map(([t, v], i) => (
+                <circle
+                  key={i}
+                  cx={30 + (t / (profile.duration_ns || 1)) * 650}
+                  cy={110 - ((v - min) / (max - min || 1)) * 90}
+                  r="5"
+                  fill={colors[index % colors.length]}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Jump to ${series.name} sample at ${duration(t)}`}
+                  onClick={() => onJump(t)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') onJump(t)
+                  }}
+                >
+                  <title>
+                    {duration(t)} · {number(v)} {series.unit} · Click to inspect event
+                  </title>
+                </circle>
+              ))}
+              <text x="30" y="130">
+                0
+              </text>
+              <text x="630" y="130">
+                {duration(profile.duration_ns)}
+              </text>
+            </svg>
+            <p class="pc-dim">Select a system sample to inspect recorded execution at that time.</p>
+          </section>
+        )
+      })}
+    </div>
+  )
+}

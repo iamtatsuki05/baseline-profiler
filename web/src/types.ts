@@ -1,0 +1,75 @@
+export type Scalar = number | string | boolean
+export interface TraceEvent {
+  id: number
+  parent: number | null
+  kind?: 'sample' | 'trace' | 'span'
+  complete?: boolean
+  name: string
+  file: string
+  line: number
+  start_ns: number
+  duration_ns: number
+  thread: number
+  definition_file?: string
+  definition_line?: number
+}
+export interface Series {
+  name: string
+  unit: string
+  device: string
+  sampling_interval_ns?: number
+  point_limit_reached?: boolean
+  points: [number, number][]
+}
+export interface QaWindow {
+  start: number
+  end: number
+  answer_start: number
+  answer_end: number
+  score: number
+}
+export interface QaExample {
+  id: string
+  question: string
+  context: string
+  gold: [number, number][]
+  windows: QaWindow[]
+}
+export interface Profile {
+  schema: 1
+  duration_ns: number
+  mode: 'sample' | 'trace' | 'spans'
+  events: TraceEvent[]
+  sources: Record<string, string>
+  series: Series[]
+  dropped: number
+  source_omissions?: string[]
+  collector?: string
+  capture_finished_unix_ms?: number
+  sampling?: {
+    interval_ns: number
+    observations: number
+    timestamps_ns: number[]
+    gil_limited: boolean
+    semantics: string
+  }
+  qa?: { examples: QaExample[] }
+}
+export interface Run {
+  name: string
+  args: Record<string, Scalar>
+  metrics: Record<string, number>
+  status?: string
+  context?: Record<string, string>
+  profile?: Profile
+  evidence?: Record<string, unknown>
+}
+export interface SavedRun {
+  id: number
+  project: string
+  group: string
+  project_id?: number
+  group_id?: number
+  starred?: boolean
+  run: Run
+}
