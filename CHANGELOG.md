@@ -1,0 +1,28 @@
+# Changelog
+
+Notable changes to Baseline Profiler, the `prof` command, the browser, and the documentation. Unreleased entries describe the source tree, not a published package.
+
+## Unreleased
+
+The [0.1.0 release preview](docs/release-notes.md) describes the first planned distribution.
+
+### Added
+
+- A single native Python wheel containing the SDK, Rust CLI and embedded web viewer, plus a source distribution with the compiled frontend.
+- A [project page](https://iamtatsuki05.github.io/baseline-profiler/) with a source-linked trace, three recorded examples, the offline viewer and documentation.
+- Testable Linux and macOS distribution builds and a separate manual TestPyPI and PyPI workflow.
+
+- Local JSON inspection in the browser, with run comparison, profiles, source locations, system series, and question-answering candidate replay.
+- Run and profile JSON formats shared by Python capture, terminal inspection, and the browser.
+- Project-scoped API keys and the v2 workspace API for projects, groups, runs, keys, and shares.
+- An explicit workspace migration command that preserves existing run IDs and share snapshots.
+- A question-answering example with recorded inference on authored text. Prefix replay uses saved scores and does not estimate runtime for unmeasured selections.
+- English documentation, a Japanese README and quick start, and local documentation build and link checks.
+
+### Changed
+
+- Bun 1.5.0 manages the Vite frontend and runs its builds and browser checks. Vitest runs on Node.js 24.
+- Package metadata now lives at the repository root. Use the root build in place of installing the former SDK-only subdirectory.
+
+- The Rust server embeds the production Vite build. Build `web/` before compiling the Rust binary.
+- Profile and evidence fields remain private and are excluded from public result snapshots.

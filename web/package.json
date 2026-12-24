@@ -9,7 +9,9 @@
     "build": "bun --bun vite build",
     "typecheck": "bun --bun tsc --noEmit",
     "test": "vitest run",
-    "browser": "bun tests/browser.ts"
+    "browser": "bun tests/browser.ts",
+    "pages": "bun tools/pages.ts",
+    "test:pages": "bun tests/pages.ts"
   },
   "dependencies": {
     "preact": "^10.27.0",

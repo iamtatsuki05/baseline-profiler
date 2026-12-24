@@ -1,0 +1,52 @@
+PYTHON ?= python3
+DOCS_PYTHON ?= .venv-docs/bin/python
+
+.PHONY: check check-web check-rust check-python docs-install docs docs-serve
+
+check:
+	$(MAKE) check-web
+	$(MAKE) check-rust
+	$(MAKE) check-python
+	$(MAKE) docs
+
+check-web:
+	cd web && bun install --frozen-lockfile
+	cd web && bun run typecheck
+	cd web && bun run test
+	cd web && bun run build
+	cd web && bun run offline
+
+check-rust:
+	cargo fmt --all --check
+	cargo test --locked
+	cargo clippy --locked --all-targets -- -D warnings
+
+check-python:
+	PYTHONPATH=python $(PYTHON) -m unittest discover -s python/tests -v
+	$(PYTHON) -m unittest discover -s integrations -v
+
+# Installs only into the repository-local virtual environment.
+docs-install:
+	$(PYTHON) -m venv .venv-docs
+	$(DOCS_PYTHON) -m pip install --require-hashes -r docs/requirements.txt
+
+docs:
+	$(DOCS_PYTHON) -m mkdocs build --strict
+	$(PYTHON) scripts/check-docs.py site
+	$(PYTHON) scripts/check-docs-test.py
+
+docs-serve:
+	$(DOCS_PYTHON) -m mkdocs serve --dev-addr 127.0.0.1:8000
+
+.PHONY: pages dist
+
+pages: docs
+	cd web && bun install --frozen-lockfile && bun run offline && bun run pages
+	$(PYTHON) scripts/check-docs.py pages
+
+dist:
+	cd web && bun install --frozen-lockfile && bun run build
+	RUSTFLAGS="--remap-path-prefix=$$HOME=/build/home --remap-path-prefix=$$PWD=/build/source" uv build --no-sources --python 3.13
+	uvx --from twine==6.2.0 twine check --strict dist/*
+	uv run --no-project --python 3.13 scripts/check-package.py --dist dist --python 3.13
+	uv run --no-project --python 3.13 scripts/check-package.py --dist dist --python 3.9
