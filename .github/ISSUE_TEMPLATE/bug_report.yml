@@ -1,0 +1,23 @@
+name: Bug report
+description: Report a reproducible problem.
+body:
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Include the command and the smallest synthetic input that reproduces the problem. Remove credentials, source code you cannot share, and personal data.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual behavior
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version and environment
+      description: Commit, operating system, Python version, and browser if relevant.
+    validations:
+      required: true
