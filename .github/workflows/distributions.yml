@@ -1,0 +1,120 @@
+name: Distributions
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wheels:
+    name: Package ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-latest
+            build: cp313-manylinux_x86_64
+          - platform: macos-arm64
+            runner: macos-15
+            build: cp313-macosx_arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    env:
+      CIBW_BUILD: ${{ matrix.build }}
+      CIBW_BEFORE_ALL_LINUX: >-
+        bash -o pipefail -c "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |
+        sh -s -- -y --profile minimal --default-toolchain 1.100.1"
+      CIBW_ENVIRONMENT_LINUX: 'PATH="$HOME/.cargo/bin:$PATH" RUSTFLAGS="--remap-path-prefix=$HOME=/build/home --remap-path-prefix=/project=/build/source"'
+      CIBW_ENVIRONMENT_MACOS: 'MACOSX_DEPLOYMENT_TARGET=11.0 RUSTFLAGS="--remap-path-prefix=$HOME=/build/home --remap-path-prefix=/private/var/folders=/build/tmp --remap-path-prefix=/var/folders=/build/tmp"'
+      CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
+      CIBW_TEST_COMMAND: python {project}/scripts/check-package.py --installed
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.14.0'
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.5.0'
+      - name: Build embedded dashboard
+        working-directory: web
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+      - name: Install Rust for macOS
+        if: runner.os == 'macOS'
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
+      - name: Create source distribution
+        id: source
+        run: |
+          uv build --sdist --no-sources --python 3.13
+          archive=$(find dist -maxdepth 1 -name '*.tar.gz')
+          test "$(find dist -maxdepth 1 -name '*.tar.gz' | wc -l | tr -d ' ')" = 1
+          echo "archive=$archive" >> "$GITHUB_OUTPUT"
+      - name: Build and test wheel from source distribution
+        uses: pypa/cibuildwheel@c00fd09edf27d24e38c7ca523f71e198115bee93 # v4.4.0
+        with:
+          package: ${{ steps.source.outputs.archive }}
+          output-dir: dist
+      - name: Check distributions and installed commands
+        run: |
+          uvx --from twine==6.2.0 twine check --strict dist/*
+          uv run --no-project --python 3.13 scripts/check-package.py --dist dist --python 3.13
+          uv run --no-project --python 3.13 scripts/check-package.py --dist dist --python 3.9
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-${{ matrix.platform }}
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 30
+
+  collect:
+    needs: wheels
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dist-*
+          path: artifacts
+      - name: Assemble tested release files
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, re, shutil
+          root = pathlib.Path('artifacts')
+          destination = pathlib.Path('dist')
+          destination.mkdir()
+          archives = sorted((root / 'dist-linux-x86_64').glob('*.tar.gz'))
+          if len(archives) != 1:
+              raise SystemExit('Expected one Linux source distribution')
+          wheels = sorted(root.glob('*/*.whl'))
+          if len(wheels) != 2 or not any('manylinux' in p.name for p in wheels) or not any('macosx' in p.name and 'arm64' in p.name for p in wheels):
+              raise SystemExit('Expected tested Linux x86_64 and macOS arm64 wheels')
+          version_match = re.fullmatch(r'baseline_profiler-(\d+\.\d+\.\d+)\.tar\.gz', archives[0].name)
+          if not version_match:
+              raise SystemExit('Unexpected source distribution name')
+          version = version_match[1]
+          hashes = {}
+          for path in [*archives, *wheels]:
+              if not path.name.startswith(f'baseline_profiler-{version}'):
+                  raise SystemExit('Distribution versions disagree')
+              shutil.copyfile(path, destination / path.name)
+              hashes[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+          (destination / 'build-manifest.json').write_text(json.dumps({'schema': 1, 'commit': os.environ['SOURCE_SHA'], 'version': version, 'files': hashes}, indent=2) + '\n')
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-distributions
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30

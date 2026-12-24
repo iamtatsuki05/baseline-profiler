@@ -1,0 +1,128 @@
+name: Publish Python package
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published GitHub release tag, for example v0.1.0
+        required: true
+        type: string
+      build_run_id:
+        description: Successful Distributions or CI run containing python-distributions
+        required: true
+        type: string
+      index:
+        description: Destination package index
+        type: choice
+        options: [testpypi, pypi]
+        default: testpypi
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-${{ inputs.index }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Retrieve the tested files for the released commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+          INDEX: ${{ inputs.index }}
+        run: |
+          python3 - <<'PY'
+          import email, hashlib, json, os, pathlib, re, subprocess, tarfile, urllib.request, zipfile
+          tag, run_id, repo = (os.environ[k] for k in ('RELEASE_TAG', 'BUILD_RUN_ID', 'GH_REPO'))
+          if not re.fullmatch(r'v\d+\.\d+\.\d+', tag) or not run_id.isdecimal():
+              raise SystemExit('Expected vMAJOR.MINOR.PATCH and a numeric build_run_id')
+          def api(path):
+              return json.loads(subprocess.check_output(['gh', 'api', f'repos/{repo}/{path}']))
+          release = api(f'releases/tags/{tag}')
+          if release['draft'] or not release.get('published_at') or release['tag_name'] != tag:
+              raise SystemExit('A published GitHub release is required')
+          sha = api(f'commits/{tag}')['sha']
+          run = api(f'actions/runs/{run_id}')
+          if run['head_sha'] != sha or run['conclusion'] != 'success' or run['status'] != 'completed':
+              raise SystemExit('Build must have succeeded at the released commit')
+          if run['head_repository']['full_name'] != repo or run['event'] not in ('push', 'workflow_dispatch') or run['path'] not in ('.github/workflows/distributions.yml', '.github/workflows/ci.yml'):
+              raise SystemExit('Expected a trusted build from this repository')
+          subprocess.run(['gh', 'run', 'download', run_id, '--repo', repo, '--name', 'python-distributions', '--dir', 'candidate'], check=True)
+          candidate = pathlib.Path('candidate')
+          manifest = json.loads((candidate / 'build-manifest.json').read_text())
+          version = tag[1:]
+          if manifest.get('schema') != 1 or manifest.get('commit') != sha or manifest.get('version') != version:
+              raise SystemExit('Build manifest does not match the release')
+          files = manifest['files']
+          if len(files) != 3 or set(p.name for p in candidate.iterdir()) != {*files, 'build-manifest.json'}:
+              raise SystemExit('Expected two wheels and one source distribution')
+          sdists = [n for n in files if n == f'baseline_profiler-{version}.tar.gz']
+          linux = [n for n in files if re.fullmatch(r'baseline_profiler-' + re.escape(version) + r'-py3-none-manylinux[^/]*_x86_64\.whl', n)]
+          macos = [n for n in files if re.fullmatch(r'baseline_profiler-' + re.escape(version) + r'-py3-none-macosx_\d+_\d+_arm64\.whl', n)]
+          if len(sdists) != 1 or len(linux) != 1 or len(macos) != 1:
+              raise SystemExit('Unexpected distribution filenames or platforms')
+          for name, expected in files.items():
+              path = candidate / name
+              if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+                  raise SystemExit(f'Digest mismatch for {name}')
+              if name.endswith('.whl'):
+                  with zipfile.ZipFile(path) as archive:
+                      names = [n for n in archive.namelist() if n.endswith('.dist-info/METADATA')]
+                      if len(names) != 1:
+                          raise SystemExit('Expected one wheel METADATA')
+                      metadata = email.message_from_bytes(archive.read(names[0]))
+              else:
+                  with tarfile.open(path) as archive:
+                      member = archive.getmember(f'baseline_profiler-{version}/PKG-INFO')
+                      metadata = email.message_from_bytes(archive.extractfile(member).read())
+              if metadata['Name'] != 'baseline-profiler' or metadata['Version'] != version:
+                  raise SystemExit('Package metadata disagrees with tag')
+          if os.environ['INDEX'] == 'pypi':
+              with urllib.request.urlopen(f'https://test.pypi.org/pypi/baseline-profiler/{version}/json', timeout=30) as response:
+                  tested = json.load(response)
+              remote = {row['filename']: row['digests']['sha256'] for row in tested['urls']}
+              if any(remote.get(name) != checksum for name, checksum in files.items()):
+                  raise SystemExit('Publish these exact distributions to TestPyPI first')
+          pathlib.Path('dist').mkdir()
+          for name in files:
+              (candidate / name).rename(pathlib.Path('dist') / name)
+          print(f'Verified {len(files)} files at {sha}')
+          PY
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.14.0'
+      - name: Validate package metadata
+        run: uvx --from twine==6.2.0 twine check --strict dist/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-distributions
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ inputs.index }}
+      url: ${{ inputs.index == 'pypi' && 'https://pypi.org/project/baseline-profiler/' || 'https://test.pypi.org/project/baseline-profiler/' }}
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: verified-distributions
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          repository-url: ${{ inputs.index == 'pypi' && 'https://upload.pypi.org/legacy/' || 'https://test.pypi.org/legacy/' }}
+          skip-existing: false

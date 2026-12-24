@@ -2,6 +2,12 @@
 
 Keep each change focused on a reproducible behavior, and include the check that demonstrates it. For a bug report, include the command, expected result, observed result, platform, and tool versions. Use a small synthetic record instead of private profiles or source code.
 
+## Propose a change
+
+Branch from the latest `main` and open a pull request for one independently testable change. Keep its implementation, fixtures and user-facing instructions together. Split unrelated changes, and merge prerequisite pull requests before the work that needs them. Use the pull request template to describe the behavior, checks and remaining limits.
+
+Wait for CI on the current head and resolve review findings before merging through GitHub. Avoid direct pushes to `main`. A merge updates the website and checks the Python distributions. Publishing a package is a separate manual step.
+
 ## Build from source
 
 You need Rust with Cargo, Bun 1.5.0, and Python 3 for the Python and documentation checks. Node.js 24 is used by the Vitest test runner. Work from the repository root.
