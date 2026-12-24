@@ -1,3 +1,4 @@
+mod agent;
 mod api;
 mod assets;
 mod capture;
@@ -59,6 +60,8 @@ enum Command {
     Server(commands::ServerCommand),
     #[command(flatten)]
     Inspect(inspect::InspectCommand),
+    #[command(flatten)]
+    Agent(agent::AgentCommand),
 }
 
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
@@ -79,6 +82,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Command::View { input, port } => assets::view(input, port).await,
         Command::Server(command) => commands::run(command).await,
         Command::Inspect(command) => inspect::run(command),
+        Command::Agent(command) => agent::run(command),
         Command::Qa { command } => qa::run(command),
         Command::Serve { port, data_dir } => {
             let db = store::Store::open(&data_dir)?;
