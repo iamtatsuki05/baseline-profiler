@@ -8,7 +8,8 @@
     "offline": "bun tools/offline.ts",
     "build": "bun --bun vite build",
     "typecheck": "bun --bun tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "browser": "bun tests/browser.ts"
   },
   "dependencies": {
     "preact": "^10.27.0",

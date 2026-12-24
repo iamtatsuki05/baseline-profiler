@@ -1,0 +1,47 @@
+PRAGMA journal_mode=WAL;
+CREATE TABLE IF NOT EXISTS runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project TEXT NOT NULL,
+    group_name TEXT NOT NULL,
+    name TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    UNIQUE(project,name)
+);
+CREATE TABLE IF NOT EXISTS shares (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    key_hash BLOB NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    run_count INTEGER NOT NULL,
+    payload TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS shares_expiry ON shares(expires_at);
+
+CREATE TABLE IF NOT EXISTS projects (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE,
+ archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1))
+);
+CREATE TABLE IF NOT EXISTS groups (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL REFERENCES projects(id),
+ name TEXT NOT NULL, UNIQUE(project_id,name)
+);
+CREATE TABLE IF NOT EXISTS run_meta (
+ run_id INTEGER PRIMARY KEY REFERENCES runs(id),
+ project_id INTEGER NOT NULL REFERENCES projects(id),
+ group_id INTEGER NOT NULL REFERENCES groups(id),
+ starred INTEGER NOT NULL DEFAULT 0 CHECK(starred IN (0,1))
+);
+CREATE TABLE IF NOT EXISTS api_keys (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+ project_id INTEGER NOT NULL REFERENCES projects(id), scopes TEXT NOT NULL,
+ key_hash BLOB NOT NULL UNIQUE, revoked INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS share_projects (
+ share_id INTEGER PRIMARY KEY REFERENCES shares(id) ON DELETE CASCADE,
+ project_id INTEGER NOT NULL REFERENCES projects(id)
+);
+CREATE TABLE IF NOT EXISTS requests (
+ principal TEXT NOT NULL, request_key TEXT NOT NULL, method TEXT NOT NULL, path TEXT NOT NULL,
+ body_hash BLOB NOT NULL, status INTEGER NOT NULL, response TEXT NOT NULL, secret INTEGER NOT NULL,
+ PRIMARY KEY(principal,request_key,method,path)
+);

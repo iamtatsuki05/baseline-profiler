@@ -1,0 +1,686 @@
+use crate::{
+    api,
+    model::{Batch, ShareRequest},
+    store::{self, Store},
+};
+use axum::{
+    body::{Body, to_bytes},
+    http::Request,
+};
+use serde_json::{Value, json};
+use std::os::unix::fs::PermissionsExt;
+use tempfile::TempDir;
+use tower::ServiceExt;
+
+fn init() -> (TempDir, Store, String) {
+    let parent = tempfile::tempdir().unwrap();
+    let directory = parent.path().join("data");
+    let db = Store::open(&directory).unwrap();
+    let key = directory.join("admin.key");
+    assert_eq!(
+        std::fs::metadata(&key).unwrap().permissions().mode() & 0o077,
+        0
+    );
+    let token = std::fs::read_to_string(key).unwrap().trim().to_owned();
+    (parent, db, token)
+}
+async fn call(db: &Store, verb: &str, path: &str, key: &str, body: Value, expected: u16) -> Value {
+    let mut req = Request::builder()
+        .uri(format!("/api/v1/{path}"))
+        .method(verb)
+        .header("Content-Type", "application/json");
+    if !key.is_empty() {
+        req = req.header("Authorization", format!("Bearer {key}"))
+    }
+    let response = api::router(db.clone())
+        .oneshot(req.body(Body::from(body.to_string())).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), expected, "{verb} {path}");
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    if expected != 200 && expected != 201 {
+        return Value::Null;
+    }
+    serde_json::from_slice(&to_bytes(response.into_body(), 2_000_000).await.unwrap()).unwrap()
+}
+fn run() -> Value {
+    json!({"name":"private-id","args":{"codec":"avif","token":"private-secret","fast":true},"metrics":{"latency_ms":15.25,"internal":99},"context":{"input_id":"private-input"},"status":"succeeded"})
+}
+fn example() -> Value {
+    json!({"project":"private-project","group":"private-group","runs":[run()]})
+}
+fn share() -> Value {
+    json!({"title":"Compare","ttl_hours":1,"run_ids":[1],"metrics":["latency_ms"],"args":["codec"]})
+}
+
+#[tokio::test]
+async fn only_explicit_fields_survive_restart_and_revocation() {
+    let (temp, db, admin) = init();
+    call(&db, "GET", "runs", "", Value::Null, 401).await;
+    call(&db, "GET", "shares", "wrong", Value::Null, 401).await;
+    call(&db, "GET", "shared", &admin, Value::Null, 404).await;
+    call(&db, "POST", "runs", &admin, example(), 201).await;
+    let created = call(&db, "POST", "shares", &admin, share(), 201).await;
+    let token = created["token"].as_str().unwrap();
+    assert_eq!(token.len(), 64);
+    let id = created["link"]["id"].as_i64().unwrap();
+    drop(db);
+    let db = Store::open(&temp.path().join("data")).unwrap();
+    let result = call(&db, "GET", "shared", token, Value::Null, 200).await;
+    assert_eq!(
+        result["snapshot"],
+        json!({"title":"Compare","schema":1,"runs":[{"name":"Run 1","args":{"codec":"avif"},"metrics":{"latency_ms":15.25}}]})
+    );
+    for (method, path) in [
+        ("GET", "runs"),
+        ("POST", "runs"),
+        ("POST", "shares"),
+        ("GET", "shares"),
+        ("DELETE", "shares/1"),
+    ] {
+        call(&db, method, path, token, Value::Null, 401).await;
+    }
+    let list = call(&db, "GET", "shares", &admin, Value::Null, 200).await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert!(!list.to_string().contains(token));
+    call(
+        &db,
+        "DELETE",
+        &format!("shares/{id}"),
+        &admin,
+        Value::Null,
+        204,
+    )
+    .await;
+    call(&db, "GET", "shared", token, Value::Null, 404).await;
+    assert_eq!(
+        call(&db, "GET", "shares", &admin, Value::Null, 200).await,
+        json!([])
+    );
+}
+
+#[tokio::test]
+async fn expiry_boundary_and_inline_snapshots() {
+    let (_dir, db, _) = init();
+    db.query(|conn, _| {
+        let req: ShareRequest = serde_json::from_value(
+            json!({"runs":[run()],"title":"one","ttl_hours":1,"metrics":["internal"]}),
+        )
+        .unwrap();
+        let link = store::create(conn, 100, req)?;
+        assert_eq!(link.link.expires_at, 3700);
+        let snapshot = store::shared(conn, 3699, &link.token)?.snapshot;
+        assert!(snapshot.runs[0].args.is_empty());
+        assert_eq!(snapshot.runs[0].name, "Run 1");
+        assert!(store::runs(conn)?.is_empty());
+        assert!(matches!(
+            store::shared(conn, 3700, &link.token),
+            Err(store::Error::Missing)
+        ));
+        assert!(store::links(conn, 3700)?.is_empty());
+        Ok(())
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn invalid_or_ambiguous_selection_is_rejected() {
+    let (_dir, db, key) = init();
+    call(&db, "POST", "runs", &key, example(), 201).await;
+    let mut other = example();
+    other["project"] = json!("other");
+    call(&db, "POST", "runs", &key, other, 201).await;
+    for (field, value) in [
+        ("run_ids", json!([])),
+        ("run_ids", json!([1, 1])),
+        ("run_ids", json!([1, 2])),
+        ("metrics", json!([])),
+        ("metrics", json!(["missing"])),
+        ("args", json!(["unknown"])),
+        ("ttl_hours", json!(0)),
+        ("ttl_hours", json!(721)),
+        ("runs", json!([run()])),
+    ] {
+        let mut input = share();
+        input[field] = value;
+        call(&db, "POST", "shares", &key, input, 400).await;
+    }
+    let mut bad = share();
+    bad["run_ids"] = json!([999]);
+    call(&db, "POST", "shares", &key, bad, 404).await;
+    for (field, value) in [
+        ("args", json!({"x":[1]})),
+        ("metrics", json!({"latency":"hello"})),
+        ("source", json!("content")),
+    ] {
+        let mut input = example();
+        input["runs"][0][field] = value;
+        call(&db, "POST", "runs", &key, input, 422).await;
+    }
+}
+
+#[tokio::test]
+async fn imports_are_atomic_and_support_existing_run_format() {
+    let (_dir, db, key) = init();
+    let data: Vec<Value> =
+        serde_json::from_str(include_str!("../examples/image-batch.json")).unwrap();
+    let batch: Batch =
+        serde_json::from_value(json!({"runs":data,"project":"images","group":"test"})).unwrap();
+    db.query(move |conn, _| {
+        assert_eq!(store::insert(conn, batch)?.len(), 15);
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let duplicate = json!({"project":"images","group":"more","runs":[run(),data[0]]});
+    call(&db, "POST", "runs", &key, duplicate, 409).await;
+    let runs = call(&db, "GET", "runs", &key, Value::Null, 200).await;
+    assert_eq!(runs.as_array().unwrap().len(), 15);
+    assert_eq!(runs[0]["run"], data[0]);
+    let request = json!({"run_ids":[2,1],"metrics":["elapsed_s"],"args":["workers"],"include_names":true,"title":"batch","ttl_hours":24});
+    let res = call(&db, "POST", "shares", &key, request, 201).await;
+    let reader = call(
+        &db,
+        "GET",
+        "shared",
+        res["token"].as_str().unwrap(),
+        Value::Null,
+        200,
+    )
+    .await;
+    assert_eq!(reader["snapshot"]["runs"][0]["name"], data[1]["name"]);
+    assert_eq!(reader["snapshot"]["runs"][1]["name"], data[0]["name"]);
+}
+
+#[tokio::test]
+async fn number_boundaries_and_body_limit() {
+    let (_dir, db, key) = init();
+    for (field, n) in [
+        ("args", 9_007_199_254_740_993_i64),
+        ("metrics", -9_007_199_254_740_992),
+    ] {
+        let mut bad = example();
+        bad["runs"][0][field]["large"] = json!(n);
+        call(&db, "POST", "runs", &key, bad, 400).await;
+    }
+    let mut big = example();
+    big["runs"][0]["name"] = json!("x".repeat(1_048_577));
+    call(&db, "POST", "runs", &key, big, 413).await;
+    let mut ok = example();
+    ok["runs"][0]["args"] = json!({"job":"9007199254740993","big":9007199254740991_i64});
+    call(&db, "POST", "runs", &key, ok.clone(), 201).await;
+    let mut input = share();
+    input["args"] = json!(["job", "big"]);
+    let created = call(&db, "POST", "shares", &key, input, 201).await;
+    let result = call(
+        &db,
+        "GET",
+        "shared",
+        created["token"].as_str().unwrap(),
+        Value::Null,
+        200,
+    )
+    .await;
+    assert_eq!(result["snapshot"]["runs"][0]["args"], ok["runs"][0]["args"]);
+}
+
+#[test]
+fn refuse_exposed_storage_and_key() {
+    let (temp, _, _) = init();
+    let dir = temp.path().join("data");
+    let key = dir.join("admin.key");
+    std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(Store::open(&dir).is_err());
+    std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(Store::open(&dir).is_err());
+}
+
+async fn v2(
+    db: &Store,
+    method: &str,
+    path: &str,
+    key: &str,
+    body: Value,
+    request_id: Option<&str>,
+    status: u16,
+) -> Value {
+    let mut req = Request::builder()
+        .method(method)
+        .uri(format!("/api/v2/{path}"))
+        .header("Content-Type", "application/json")
+        .header("Authorization", format!("Bearer {key}"));
+    if let Some(id) = request_id {
+        req = req.header("Idempotency-Key", id);
+    }
+    let res = api::router(db.clone())
+        .oneshot(req.body(Body::from(body.to_string())).unwrap())
+        .await
+        .unwrap();
+    let actual = res.status().as_u16();
+    let bytes = to_bytes(res.into_body(), 20_000_000).await.unwrap();
+    assert_eq!(
+        actual,
+        status,
+        "{method} {path}: {}",
+        String::from_utf8_lossy(&bytes)
+    );
+    if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+    }
+}
+async fn setup_v2(db: &Store, key: &str) -> (i64, i64) {
+    let p = v2(
+        db,
+        "POST",
+        "projects",
+        key,
+        json!({"name":"project"}),
+        None,
+        201,
+    )
+    .await["id"]
+        .as_i64()
+        .unwrap();
+    let g = v2(
+        db,
+        "POST",
+        &format!("projects/{p}/groups"),
+        key,
+        json!({"name":"group"}),
+        None,
+        201,
+    )
+    .await["id"]
+        .as_i64()
+        .unwrap();
+    (p, g)
+}
+
+#[tokio::test]
+async fn v2_private_fields_permissions_and_shares() {
+    let (_temp, db, admin) = init();
+    let (p, g) = setup_v2(&db, &admin).await;
+    let mut data = run();
+    data["profile"] = json!({"sources":{"a.py":"private source"}});
+    data["evidence"] = json!({"secret":"private evidence"});
+    v2(
+        &db,
+        "POST",
+        "runs",
+        &admin,
+        json!({"project_id":p,"group_id":g,"runs":[data]}),
+        None,
+        201,
+    )
+    .await;
+    let key = v2(
+        &db,
+        "POST",
+        "keys",
+        &admin,
+        json!({"name":"reader","project_id":p,"scopes":["read","share"]}),
+        None,
+        201,
+    )
+    .await;
+    let token = key["token"].as_str().unwrap();
+    let view = v2(&db, "GET", "runs/1", token, Value::Null, None, 200).await;
+    assert_eq!(view["run"]["args"], json!({}));
+    for field in ["context", "profile", "evidence"] {
+        assert!(view["run"].get(field).is_none());
+    }
+    let private = v2(&db, "GET", "runs/1", &admin, Value::Null, None, 200).await;
+    assert_eq!(private["run"], data);
+    v2(
+        &db,
+        "POST",
+        "projects",
+        token,
+        json!({"name":"forbidden"}),
+        None,
+        403,
+    )
+    .await;
+    v2(
+        &db,
+        "PATCH",
+        "runs/1",
+        token,
+        json!({"starred":true}),
+        None,
+        403,
+    )
+    .await;
+    call(&db, "GET", "runs", token, Value::Null, 401).await;
+    v2(
+        &db,
+        "GET",
+        "projects/999/groups",
+        token,
+        Value::Null,
+        None,
+        404,
+    )
+    .await;
+    v2(&db, "POST", "shares", token, share(), None, 403).await;
+    let mut s = share();
+    s["args"] = json!([]);
+    let created = v2(&db, "POST", "shares", token, s, None, 201).await;
+    let public = call(
+        &db,
+        "GET",
+        "shared",
+        created["token"].as_str().unwrap(),
+        Value::Null,
+        200,
+    )
+    .await;
+    for word in ["private", "profile", "evidence", "context", "sources"] {
+        assert!(!public.to_string().contains(word));
+    }
+    v2(
+        &db,
+        "DELETE",
+        &format!("keys/{}", key["id"]),
+        &admin,
+        Value::Null,
+        None,
+        204,
+    )
+    .await;
+    v2(&db, "GET", "runs/1", token, Value::Null, None, 401).await;
+}
+
+#[tokio::test]
+async fn v2_idempotency_atomicity_and_mutation() {
+    let (_temp, db, admin) = init();
+    let (p, g) = setup_v2(&db, &admin).await;
+    let body = json!({"project_id":p,"group_id":g,"runs":[run()]});
+    let first = v2(
+        &db,
+        "POST",
+        "runs",
+        &admin,
+        body.clone(),
+        Some("import-1"),
+        201,
+    )
+    .await;
+    assert_eq!(
+        first,
+        v2(
+            &db,
+            "POST",
+            "runs",
+            &admin,
+            body.clone(),
+            Some("import-1"),
+            201
+        )
+        .await
+    );
+    let mut different = body.clone();
+    different["runs"][0]["name"] = json!("different");
+    v2(
+        &db,
+        "POST",
+        "runs",
+        &admin,
+        different.clone(),
+        Some("import-1"),
+        409,
+    )
+    .await;
+    different["runs"].as_array_mut().unwrap().push(run());
+    v2(&db, "POST", "runs", &admin, different, None, 409).await;
+    assert_eq!(
+        v2(&db, "GET", "runs", &admin, Value::Null, None, 200)
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let moved = v2(
+        &db,
+        "PATCH",
+        "runs/1",
+        &admin,
+        json!({"name":"renamed","starred":true}),
+        Some("rename-1"),
+        200,
+    )
+    .await;
+    assert_eq!(moved["run"]["name"], "renamed");
+    assert_eq!(moved["starred"], true);
+    v2(
+        &db,
+        "PATCH",
+        &format!("projects/{p}"),
+        &admin,
+        json!({"name":"new-project"}),
+        None,
+        200,
+    )
+    .await;
+    v2(
+        &db,
+        "PATCH",
+        &format!("groups/{g}"),
+        &admin,
+        json!({"name":"new-group"}),
+        None,
+        200,
+    )
+    .await;
+    let legacy = call(&db, "GET", "runs", &admin, Value::Null, 200).await;
+    assert_eq!(legacy[0]["project"], "new-project");
+    assert_eq!(legacy[0]["group"], "new-group");
+    v2(
+        &db,
+        "DELETE",
+        &format!("groups/{g}"),
+        &admin,
+        Value::Null,
+        None,
+        409,
+    )
+    .await;
+    let key_body = json!({"name":"private reader","project_id":p,"scopes":["read","private"]});
+    let key = v2(
+        &db,
+        "POST",
+        "keys",
+        &admin,
+        key_body.clone(),
+        Some("key-1"),
+        201,
+    )
+    .await;
+    let replay = v2(&db, "POST", "keys", &admin, key_body, Some("key-1"), 409).await;
+    assert_eq!(replay["error"], "secret_already_issued");
+    assert!(
+        !v2(&db, "GET", "keys", &admin, Value::Null, None, 200)
+            .await
+            .to_string()
+            .contains(key["token"].as_str().unwrap())
+    );
+    assert!(
+        v2(
+            &db,
+            "GET",
+            "runs/1",
+            key["token"].as_str().unwrap(),
+            Value::Null,
+            None,
+            200
+        )
+        .await["run"]["context"]
+            .is_object()
+    );
+    v2(
+        &db,
+        "PATCH",
+        &format!("projects/{p}"),
+        &admin,
+        json!({"archived":true}),
+        None,
+        200,
+    )
+    .await;
+    v2(&db, "POST", "runs", &admin, body, None, 400).await;
+}
+
+#[tokio::test]
+async fn v2_cross_project_and_secret_replays() {
+    let (_temp, db, admin) = init();
+    let (p, g) = setup_v2(&db, &admin).await;
+    v2(
+        &db,
+        "POST",
+        "runs",
+        &admin,
+        json!({"project_id":p,"group_id":g,"runs":[run()]}),
+        None,
+        201,
+    )
+    .await;
+    let p2 = v2(
+        &db,
+        "POST",
+        "projects",
+        &admin,
+        json!({"name":"second"}),
+        None,
+        201,
+    )
+    .await["id"]
+        .as_i64()
+        .unwrap();
+    let g2 = v2(
+        &db,
+        "POST",
+        &format!("projects/{p2}/groups"),
+        &admin,
+        json!({"name":"second"}),
+        None,
+        201,
+    )
+    .await["id"]
+        .as_i64()
+        .unwrap();
+    v2(
+        &db,
+        "POST",
+        "runs",
+        &admin,
+        json!({"project_id":p2,"group_id":g2,"runs":[run()]}),
+        None,
+        201,
+    )
+    .await;
+    let key = v2(
+        &db,
+        "POST",
+        "keys",
+        &admin,
+        json!({"name":"writer","project_id":p,"scopes":["read","write","share"]}),
+        None,
+        201,
+    )
+    .await;
+    let token = key["token"].as_str().unwrap();
+    v2(&db, "GET", "runs/2", token, Value::Null, None, 404).await;
+    v2(
+        &db,
+        "PATCH",
+        "runs/2",
+        token,
+        json!({"name":"bad"}),
+        None,
+        404,
+    )
+    .await;
+    v2(
+        &db,
+        "PATCH",
+        "runs/1",
+        token,
+        json!({"group_id":g2}),
+        None,
+        404,
+    )
+    .await;
+    assert_eq!(
+        v2(&db, "GET", "runs", token, Value::Null, None, 200)
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let s = v2(&db, "POST", "shares", &admin, share(), Some("share-1"), 201).await;
+    assert_eq!(
+        v2(&db, "POST", "shares", &admin, share(), Some("share-1"), 409).await["error"],
+        "secret_already_issued"
+    );
+    let sid = s["link"]["id"].as_i64().unwrap();
+    v2(
+        &db,
+        "DELETE",
+        &format!("shares/{sid}"),
+        token,
+        Value::Null,
+        None,
+        204,
+    )
+    .await;
+    call(
+        &db,
+        "GET",
+        "shared",
+        s["token"].as_str().unwrap(),
+        Value::Null,
+        404,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn migration_preserves_v1_and_blocks_live_store() {
+    let (temp, db, admin) = init();
+    assert!(Store::migrate(&temp.path().join("data")).is_err());
+    call(&db, "POST", "runs", &admin, example(), 201).await;
+    let link = call(&db, "POST", "shares", &admin, share(), 201).await;
+    let prior = call(&db, "GET", "runs", &admin, Value::Null, 200).await;
+    drop(db);
+    let path = temp.path().join("data");
+    let conn = rusqlite::Connection::open(path.join("workspace.sqlite")).unwrap();
+    conn.execute_batch("DROP TABLE requests;DROP TABLE share_projects;DROP TABLE api_keys;DROP TABLE run_meta;DROP TABLE groups;DROP TABLE projects;PRAGMA user_version=0;").unwrap();
+    drop(conn);
+    assert!(Store::open(&path).is_err());
+    Store::migrate(&path).unwrap();
+    assert!(path.join("workspace.v1-backup.sqlite").exists());
+    let db = Store::open(&path).unwrap();
+    assert_eq!(
+        prior,
+        call(&db, "GET", "runs", &admin, Value::Null, 200).await
+    );
+    call(
+        &db,
+        "GET",
+        "shared",
+        link["token"].as_str().unwrap(),
+        Value::Null,
+        200,
+    )
+    .await;
+    let projects = v2(&db, "GET", "projects", &admin, Value::Null, None, 200).await;
+    assert_eq!(projects[0]["name"], "private-project");
+    let upgraded = v2(&db, "GET", "runs/1", &admin, Value::Null, None, 200).await;
+    assert_eq!(upgraded["run"], prior[0]["run"]);
+}

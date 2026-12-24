@@ -1,0 +1,29 @@
+# Web dashboard
+
+After building the web assets and Rust executable, start `prof serve`. Open the printed loopback address. By default the address is `http://127.0.0.1:8787/`. Do not expose it directly to a network.
+
+## Open a local file
+
+Choose **Local files** and select one or more Run JSON files. The browser reads them locally. To serve a specific file on an ephemeral port, run `prof view --input trace.json` and open the private URL printed by the CLI. Anyone who can reach that process and possess that URL can read the file. Close it with Ctrl+C.
+
+## Compare recorded answers
+
+Choose **Demo**, select **QA**, then choose the question about the observatory. Increase the retained window count from one to three. The answer changes when the viewer ranks the saved candidates. The run metrics stay fixed.
+
+```sh
+prof qa replay --input research/qa/demo.json --run all_fixed --example synthetic-late --prefix 3 --json --text
+```
+
+This command runs from the repository root. The winner is window three. The span covers code points 3071 through 3079. Omit `--text` to return offsets without the answer string. The measured run covers two authored questions.
+
+## Store and share results
+
+Connect with an access key from the server's local data directory. Use **New project**, then **New group**. Choose **Import** and paste JSON or load a file. Check for source bodies, paths and sensitive input before sending any data to the server.
+
+Select the runs to share. Check the preview and expiry. Only authorized metric and argument fields and optional names are included. Copy the link when it appears. Its origin is the one you used to open the workspace. Loopback links only work for clients with access to that loopback address. Use a private TLS reverse proxy at the origin root for remote use. Keep keys and links out of logs. Use **Shared links** to revoke access. Previously downloaded data cannot be recalled.
+
+## Storage upgrades
+
+Stop the server and preserve a private copy of the workspace before upgrading a version 1 database. Run `prof migrate --data-dir .prof` once. The migration checks the schema, takes an additional backup, and populates project and group IDs. An older backup can contain links revoked since the backup. Do not expose restored data until you reconcile revocations and permissions.
+
+The [CLI guide](cli-server.md) lists permissions and non-interactive alternatives.
