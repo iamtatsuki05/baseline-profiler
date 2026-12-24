@@ -6,6 +6,7 @@ mod commands;
 mod inspect;
 mod model;
 mod monitor;
+mod notify;
 mod qa;
 mod store;
 #[cfg(test)]
@@ -56,6 +57,8 @@ enum Command {
         #[command(subcommand)]
         command: qa::QaCommand,
     },
+    /// Preview or explicitly send a Slack notification.
+    Notify(notify::NotifyArgs),
     #[command(flatten)]
     Server(commands::ServerCommand),
     #[command(flatten)]
@@ -84,6 +87,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Command::Inspect(command) => inspect::run(command),
         Command::Agent(command) => agent::run(command),
         Command::Qa { command } => qa::run(command),
+        Command::Notify(args) => notify::run(args).await,
         Command::Serve { port, data_dir } => {
             let db = store::Store::open(&data_dir)?;
             let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
