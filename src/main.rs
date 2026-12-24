@@ -1,6 +1,7 @@
 mod capture;
 mod inspect;
 mod monitor;
+mod qa;
 
 use clap::{Parser, Subcommand};
 use std::error::Error;
@@ -22,6 +23,11 @@ struct Cli {
 enum Command {
     /// Capture a Python script. Put profiler options before the script path.
     Python(capture::CaptureArgs),
+    /// Inspect recorded QA candidates.
+    Qa {
+        #[command(subcommand)]
+        command: qa::QaCommand,
+    },
     #[command(flatten)]
     Inspect(inspect::InspectCommand),
 }
@@ -41,5 +47,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
             Ok(())
         }
         Command::Inspect(command) => inspect::run(command),
+        Command::Qa { command } => qa::run(command),
     }
 }

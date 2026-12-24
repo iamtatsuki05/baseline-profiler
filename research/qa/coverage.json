@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "dataset_sha256": "95aa6a52d5d6a735563366753ca50492a658031da74f301ac5238b03966972c9",
+  "model": "distilbert/distilbert-base-cased-distilled-squad",
+  "tokenizer_revision": "564e9b582944a57a3e586bbb98fd6f0a4118db7f",
+  "max_length": 384,
+  "stride": 128,
+  "tokenization_batch_size": 128,
+  "questions_expected": 10570,
+  "method": "Input-only coverage audit; no model inference or prediction scores. Reconstructed contexts join four consecutive same-article paragraphs without overlap, including final partial groups, with one newline. A gold annotation must fit entirely within a single context window. Loss denominator is baseline-covered questions.",
+  "source_sha256": "99559d226942d44f4a884344e2461274110acc4df5547ac0c1b650d4de515b30",
+  "datasets": {
+    "original": {
+      "questions": 10570,
+      "windows": 10822,
+      "multi_window": 217,
+      "baseline_covered": 10570,
+      "baseline_uncovered": 0,
+      "first_annotation_lost": 31,
+      "pilot_agreements": 24,
+      "first_annotation_lost_percent_of_baseline_covered": 0.293282876064333
+    },
+    "reconstructed": {
+      "questions": 10570,
+      "windows": 28216,
+      "multi_window": 9943,
+      "baseline_covered": 10570,
+      "baseline_uncovered": 0,
+      "first_annotation_lost": 3865,
+      "pilot_agreements": 24,
+      "first_annotation_lost_percent_of_baseline_covered": 36.565752128666034
+    }
+  }
+}
