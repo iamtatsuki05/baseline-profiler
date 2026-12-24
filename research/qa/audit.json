@@ -1,0 +1,3026 @@
+{
+  "schema": 1,
+  "results_sha256": "53f6e2fb374ac72764feb258fe2ee69711e32a5c9ac38a9db822ace4fbaadbf7",
+  "dataset_sha256": "95aa6a52d5d6a735563366753ca50492a658031da74f301ac5238b03966972c9",
+  "tokenizer_revision": "564e9b582944a57a3e586bbb98fd6f0a4118db7f",
+  "prediction_hashes_checked": 960,
+  "method": "Exact normalized-match transitions; answer_changed compares exact decoded strings. All answer occurrences are exact case-sensitive strings; elsewhere excludes every annotated span. Coverage requires an entire span in one window. No inference; independently tokenized questions.",
+  "comparisons": [
+    {
+      "dataset": "original",
+      "padding": "fixed",
+      "direction": "all_to_first",
+      "questions": 24,
+      "repetitions": [
+        {
+          "repetition": 1,
+          "same_as_first_repetition": true,
+          "cross_tab": {
+            "lost": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            },
+            "kept": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 20,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              },
+              "both_wrong": {
+                "n": 4,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              }
+            },
+            "absent_in_both": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            }
+          }
+        },
+        {
+          "repetition": 2,
+          "same_as_first_repetition": true,
+          "cross_tab": {
+            "lost": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            },
+            "kept": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 20,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              },
+              "both_wrong": {
+                "n": 4,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              }
+            },
+            "absent_in_both": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            }
+          }
+        },
+        {
+          "repetition": 3,
+          "same_as_first_repetition": true,
+          "cross_tab": {
+            "lost": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            },
+            "kept": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 20,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              },
+              "both_wrong": {
+                "n": 4,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              }
+            },
+            "absent_in_both": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            }
+          }
+        },
+        {
+          "repetition": 4,
+          "same_as_first_repetition": true,
+          "cross_tab": {
+            "lost": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            },
+            "kept": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 20,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              },
+              "both_wrong": {
+                "n": 4,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              }
+            },
+            "absent_in_both": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            }
+          }
+        },
+        {
+          "repetition": 5,
+          "same_as_first_repetition": true,
+          "cross_tab": {
+            "lost": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            },
+            "kept": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 20,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              },
+              "both_wrong": {
+                "n": 4,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              }
+            },
+            "absent_in_both": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            }
+          }
+        }
+      ],
+      "first_repetition_examples": [
+        {
+          "id": "56be4db0acb8001400a502ec",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "56beae423aeaaa14008c91f4",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "56d9b4ebdc89441400fdb70c",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "56e0dbb57aa994140058e77b",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "56e20a3ae3433e140042324e",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "570611c475f01819005e793e",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "57114e8d50c2381900b54a5d",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "571155ae2419e31400955593",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "572650325951b619008f6fa9",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "572659535951b619008f7042",
+          "annotation": "kept",
+          "transition": "both_wrong",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": false,
+          "first_correct": false
+        },
+        {
+          "id": "5725bc0338643c19005acc13",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "5726509bdd62a815002e815a",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "57265642f1498d1400e8dc6a",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "57268527708984140094c8c2",
+          "annotation": "kept",
+          "transition": "both_wrong",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": false,
+          "first_correct": false
+        },
+        {
+          "id": "5726f0e35951b619008f82f7",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "57286bf84b864d19001649d2",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "57287b4a4b864d1900164a29",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "572915e43f37b31900478008",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "57291beb1d04691400779054",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "5729727baf94a219006aa43b",
+          "annotation": "kept",
+          "transition": "both_wrong",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": false,
+          "first_correct": false
+        },
+        {
+          "id": "572fe92204bcaa1900d76e97",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "573081c2069b531400832133",
+          "annotation": "kept",
+          "transition": "both_wrong",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": true,
+          "full_correct": false,
+          "first_correct": false
+        },
+        {
+          "id": "57308ddc396df919000961a8",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "5737804dc3c5551400e51f11",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": true,
+          "full_correct": true,
+          "first_correct": true
+        }
+      ]
+    },
+    {
+      "dataset": "original",
+      "padding": "dynamic",
+      "direction": "all_to_first",
+      "questions": 24,
+      "repetitions": [
+        {
+          "repetition": 1,
+          "same_as_first_repetition": true,
+          "cross_tab": {
+            "lost": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            },
+            "kept": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 20,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              },
+              "both_wrong": {
+                "n": 4,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              }
+            },
+            "absent_in_both": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            }
+          }
+        },
+        {
+          "repetition": 2,
+          "same_as_first_repetition": true,
+          "cross_tab": {
+            "lost": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            },
+            "kept": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 20,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              },
+              "both_wrong": {
+                "n": 4,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              }
+            },
+            "absent_in_both": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            }
+          }
+        },
+        {
+          "repetition": 3,
+          "same_as_first_repetition": true,
+          "cross_tab": {
+            "lost": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            },
+            "kept": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 20,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              },
+              "both_wrong": {
+                "n": 4,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              }
+            },
+            "absent_in_both": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            }
+          }
+        },
+        {
+          "repetition": 4,
+          "same_as_first_repetition": true,
+          "cross_tab": {
+            "lost": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            },
+            "kept": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 20,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              },
+              "both_wrong": {
+                "n": 4,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              }
+            },
+            "absent_in_both": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            }
+          }
+        },
+        {
+          "repetition": 5,
+          "same_as_first_repetition": true,
+          "cross_tab": {
+            "lost": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            },
+            "kept": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 20,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              },
+              "both_wrong": {
+                "n": 4,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              }
+            },
+            "absent_in_both": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            }
+          }
+        }
+      ],
+      "first_repetition_examples": [
+        {
+          "id": "56be4db0acb8001400a502ec",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "56beae423aeaaa14008c91f4",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "56d9b4ebdc89441400fdb70c",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "56e0dbb57aa994140058e77b",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "56e20a3ae3433e140042324e",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "570611c475f01819005e793e",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "57114e8d50c2381900b54a5d",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "571155ae2419e31400955593",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "572650325951b619008f6fa9",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "572659535951b619008f7042",
+          "annotation": "kept",
+          "transition": "both_wrong",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": false,
+          "first_correct": false
+        },
+        {
+          "id": "5725bc0338643c19005acc13",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "5726509bdd62a815002e815a",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "57265642f1498d1400e8dc6a",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "57268527708984140094c8c2",
+          "annotation": "kept",
+          "transition": "both_wrong",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": false,
+          "first_correct": false
+        },
+        {
+          "id": "5726f0e35951b619008f82f7",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "57286bf84b864d19001649d2",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "57287b4a4b864d1900164a29",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "572915e43f37b31900478008",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "57291beb1d04691400779054",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "5729727baf94a219006aa43b",
+          "annotation": "kept",
+          "transition": "both_wrong",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": false,
+          "first_correct": false
+        },
+        {
+          "id": "572fe92204bcaa1900d76e97",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "573081c2069b531400832133",
+          "annotation": "kept",
+          "transition": "both_wrong",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": true,
+          "full_correct": false,
+          "first_correct": false
+        },
+        {
+          "id": "57308ddc396df919000961a8",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "5737804dc3c5551400e51f11",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": true,
+          "full_correct": true,
+          "first_correct": true
+        }
+      ]
+    },
+    {
+      "dataset": "reconstructed",
+      "padding": "fixed",
+      "direction": "all_to_first",
+      "questions": 24,
+      "repetitions": [
+        {
+          "repetition": 1,
+          "same_as_first_repetition": true,
+          "cross_tab": {
+            "lost": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 5,
+                "position_changed": 5,
+                "answer_changed": 5,
+                "normalized_answer_changed": 5,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 1,
+                "position_changed": 1,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              },
+              "both_wrong": {
+                "n": 4,
+                "position_changed": 4,
+                "answer_changed": 4,
+                "normalized_answer_changed": 4,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            },
+            "kept": {
+              "wrong_to_right": {
+                "n": 1,
+                "position_changed": 1,
+                "answer_changed": 1,
+                "normalized_answer_changed": 1,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 13,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            },
+            "absent_in_both": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            }
+          }
+        },
+        {
+          "repetition": 2,
+          "same_as_first_repetition": true,
+          "cross_tab": {
+            "lost": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 5,
+                "position_changed": 5,
+                "answer_changed": 5,
+                "normalized_answer_changed": 5,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 1,
+                "position_changed": 1,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              },
+              "both_wrong": {
+                "n": 4,
+                "position_changed": 4,
+                "answer_changed": 4,
+                "normalized_answer_changed": 4,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            },
+            "kept": {
+              "wrong_to_right": {
+                "n": 1,
+                "position_changed": 1,
+                "answer_changed": 1,
+                "normalized_answer_changed": 1,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 13,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            },
+            "absent_in_both": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            }
+          }
+        },
+        {
+          "repetition": 3,
+          "same_as_first_repetition": true,
+          "cross_tab": {
+            "lost": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 5,
+                "position_changed": 5,
+                "answer_changed": 5,
+                "normalized_answer_changed": 5,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 1,
+                "position_changed": 1,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              },
+              "both_wrong": {
+                "n": 4,
+                "position_changed": 4,
+                "answer_changed": 4,
+                "normalized_answer_changed": 4,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            },
+            "kept": {
+              "wrong_to_right": {
+                "n": 1,
+                "position_changed": 1,
+                "answer_changed": 1,
+                "normalized_answer_changed": 1,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 13,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            },
+            "absent_in_both": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            }
+          }
+        },
+        {
+          "repetition": 4,
+          "same_as_first_repetition": true,
+          "cross_tab": {
+            "lost": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 5,
+                "position_changed": 5,
+                "answer_changed": 5,
+                "normalized_answer_changed": 5,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 1,
+                "position_changed": 1,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              },
+              "both_wrong": {
+                "n": 4,
+                "position_changed": 4,
+                "answer_changed": 4,
+                "normalized_answer_changed": 4,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            },
+            "kept": {
+              "wrong_to_right": {
+                "n": 1,
+                "position_changed": 1,
+                "answer_changed": 1,
+                "normalized_answer_changed": 1,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 13,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            },
+            "absent_in_both": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            }
+          }
+        },
+        {
+          "repetition": 5,
+          "same_as_first_repetition": true,
+          "cross_tab": {
+            "lost": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 5,
+                "position_changed": 5,
+                "answer_changed": 5,
+                "normalized_answer_changed": 5,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 1,
+                "position_changed": 1,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              },
+              "both_wrong": {
+                "n": 4,
+                "position_changed": 4,
+                "answer_changed": 4,
+                "normalized_answer_changed": 4,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            },
+            "kept": {
+              "wrong_to_right": {
+                "n": 1,
+                "position_changed": 1,
+                "answer_changed": 1,
+                "normalized_answer_changed": 1,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 13,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            },
+            "absent_in_both": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            }
+          }
+        }
+      ],
+      "first_repetition_examples": [
+        {
+          "id": "56be4db0acb8001400a502ec",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "56beae423aeaaa14008c91f4",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "56d9b4ebdc89441400fdb70c",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "56e0dbb57aa994140058e77b",
+          "annotation": "kept",
+          "transition": "wrong_to_right",
+          "position_changed": true,
+          "answer_changed": true,
+          "normalized_answer_changed": true,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": false,
+          "first_correct": true
+        },
+        {
+          "id": "56e20a3ae3433e140042324e",
+          "annotation": "lost",
+          "transition": "right_to_wrong",
+          "position_changed": true,
+          "answer_changed": true,
+          "normalized_answer_changed": true,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": false
+        },
+        {
+          "id": "570611c475f01819005e793e",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": true,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "57114e8d50c2381900b54a5d",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "571155ae2419e31400955593",
+          "annotation": "lost",
+          "transition": "both_correct",
+          "position_changed": true,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": true,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "572650325951b619008f6fa9",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "572659535951b619008f7042",
+          "annotation": "lost",
+          "transition": "both_wrong",
+          "position_changed": true,
+          "answer_changed": true,
+          "normalized_answer_changed": true,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": false,
+          "first_correct": false
+        },
+        {
+          "id": "5725bc0338643c19005acc13",
+          "annotation": "lost",
+          "transition": "both_wrong",
+          "position_changed": true,
+          "answer_changed": true,
+          "normalized_answer_changed": true,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": false,
+          "first_correct": false
+        },
+        {
+          "id": "5726509bdd62a815002e815a",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "57265642f1498d1400e8dc6a",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "57268527708984140094c8c2",
+          "annotation": "lost",
+          "transition": "both_wrong",
+          "position_changed": true,
+          "answer_changed": true,
+          "normalized_answer_changed": true,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": false,
+          "first_correct": false
+        },
+        {
+          "id": "5726f0e35951b619008f82f7",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "57286bf84b864d19001649d2",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "57287b4a4b864d1900164a29",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "572915e43f37b31900478008",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "57291beb1d04691400779054",
+          "annotation": "lost",
+          "transition": "right_to_wrong",
+          "position_changed": true,
+          "answer_changed": true,
+          "normalized_answer_changed": true,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": false
+        },
+        {
+          "id": "5729727baf94a219006aa43b",
+          "annotation": "lost",
+          "transition": "right_to_wrong",
+          "position_changed": true,
+          "answer_changed": true,
+          "normalized_answer_changed": true,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": false
+        },
+        {
+          "id": "572fe92204bcaa1900d76e97",
+          "annotation": "lost",
+          "transition": "right_to_wrong",
+          "position_changed": true,
+          "answer_changed": true,
+          "normalized_answer_changed": true,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": false
+        },
+        {
+          "id": "573081c2069b531400832133",
+          "annotation": "lost",
+          "transition": "both_wrong",
+          "position_changed": true,
+          "answer_changed": true,
+          "normalized_answer_changed": true,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": false,
+          "first_correct": false
+        },
+        {
+          "id": "57308ddc396df919000961a8",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "5737804dc3c5551400e51f11",
+          "annotation": "lost",
+          "transition": "right_to_wrong",
+          "position_changed": true,
+          "answer_changed": true,
+          "normalized_answer_changed": true,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": false
+        }
+      ]
+    },
+    {
+      "dataset": "reconstructed",
+      "padding": "dynamic",
+      "direction": "all_to_first",
+      "questions": 24,
+      "repetitions": [
+        {
+          "repetition": 1,
+          "same_as_first_repetition": true,
+          "cross_tab": {
+            "lost": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 5,
+                "position_changed": 5,
+                "answer_changed": 5,
+                "normalized_answer_changed": 5,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 1,
+                "position_changed": 1,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              },
+              "both_wrong": {
+                "n": 4,
+                "position_changed": 4,
+                "answer_changed": 4,
+                "normalized_answer_changed": 4,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            },
+            "kept": {
+              "wrong_to_right": {
+                "n": 1,
+                "position_changed": 1,
+                "answer_changed": 1,
+                "normalized_answer_changed": 1,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 13,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            },
+            "absent_in_both": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            }
+          }
+        },
+        {
+          "repetition": 2,
+          "same_as_first_repetition": true,
+          "cross_tab": {
+            "lost": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 5,
+                "position_changed": 5,
+                "answer_changed": 5,
+                "normalized_answer_changed": 5,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 1,
+                "position_changed": 1,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              },
+              "both_wrong": {
+                "n": 4,
+                "position_changed": 4,
+                "answer_changed": 4,
+                "normalized_answer_changed": 4,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            },
+            "kept": {
+              "wrong_to_right": {
+                "n": 1,
+                "position_changed": 1,
+                "answer_changed": 1,
+                "normalized_answer_changed": 1,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 13,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            },
+            "absent_in_both": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            }
+          }
+        },
+        {
+          "repetition": 3,
+          "same_as_first_repetition": true,
+          "cross_tab": {
+            "lost": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 5,
+                "position_changed": 5,
+                "answer_changed": 5,
+                "normalized_answer_changed": 5,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 1,
+                "position_changed": 1,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              },
+              "both_wrong": {
+                "n": 4,
+                "position_changed": 4,
+                "answer_changed": 4,
+                "normalized_answer_changed": 4,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            },
+            "kept": {
+              "wrong_to_right": {
+                "n": 1,
+                "position_changed": 1,
+                "answer_changed": 1,
+                "normalized_answer_changed": 1,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 13,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            },
+            "absent_in_both": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            }
+          }
+        },
+        {
+          "repetition": 4,
+          "same_as_first_repetition": true,
+          "cross_tab": {
+            "lost": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 5,
+                "position_changed": 5,
+                "answer_changed": 5,
+                "normalized_answer_changed": 5,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 1,
+                "position_changed": 1,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              },
+              "both_wrong": {
+                "n": 4,
+                "position_changed": 4,
+                "answer_changed": 4,
+                "normalized_answer_changed": 4,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            },
+            "kept": {
+              "wrong_to_right": {
+                "n": 1,
+                "position_changed": 1,
+                "answer_changed": 1,
+                "normalized_answer_changed": 1,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 13,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            },
+            "absent_in_both": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            }
+          }
+        },
+        {
+          "repetition": 5,
+          "same_as_first_repetition": true,
+          "cross_tab": {
+            "lost": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 5,
+                "position_changed": 5,
+                "answer_changed": 5,
+                "normalized_answer_changed": 5,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 1,
+                "position_changed": 1,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              },
+              "both_wrong": {
+                "n": 4,
+                "position_changed": 4,
+                "answer_changed": 4,
+                "normalized_answer_changed": 4,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            },
+            "kept": {
+              "wrong_to_right": {
+                "n": 1,
+                "position_changed": 1,
+                "answer_changed": 1,
+                "normalized_answer_changed": 1,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 13,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 1
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            },
+            "absent_in_both": {
+              "wrong_to_right": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "right_to_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_correct": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              },
+              "both_wrong": {
+                "n": 0,
+                "position_changed": 0,
+                "answer_changed": 0,
+                "normalized_answer_changed": 0,
+                "same_gold_string_elsewhere_in_first": 0
+              }
+            }
+          }
+        }
+      ],
+      "first_repetition_examples": [
+        {
+          "id": "56be4db0acb8001400a502ec",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "56beae423aeaaa14008c91f4",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "56d9b4ebdc89441400fdb70c",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "56e0dbb57aa994140058e77b",
+          "annotation": "kept",
+          "transition": "wrong_to_right",
+          "position_changed": true,
+          "answer_changed": true,
+          "normalized_answer_changed": true,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": false,
+          "first_correct": true
+        },
+        {
+          "id": "56e20a3ae3433e140042324e",
+          "annotation": "lost",
+          "transition": "right_to_wrong",
+          "position_changed": true,
+          "answer_changed": true,
+          "normalized_answer_changed": true,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": false
+        },
+        {
+          "id": "570611c475f01819005e793e",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": true,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "57114e8d50c2381900b54a5d",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "571155ae2419e31400955593",
+          "annotation": "lost",
+          "transition": "both_correct",
+          "position_changed": true,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": true,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "572650325951b619008f6fa9",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "572659535951b619008f7042",
+          "annotation": "lost",
+          "transition": "both_wrong",
+          "position_changed": true,
+          "answer_changed": true,
+          "normalized_answer_changed": true,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": false,
+          "first_correct": false
+        },
+        {
+          "id": "5725bc0338643c19005acc13",
+          "annotation": "lost",
+          "transition": "both_wrong",
+          "position_changed": true,
+          "answer_changed": true,
+          "normalized_answer_changed": true,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": false,
+          "first_correct": false
+        },
+        {
+          "id": "5726509bdd62a815002e815a",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "57265642f1498d1400e8dc6a",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "57268527708984140094c8c2",
+          "annotation": "lost",
+          "transition": "both_wrong",
+          "position_changed": true,
+          "answer_changed": true,
+          "normalized_answer_changed": true,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": false,
+          "first_correct": false
+        },
+        {
+          "id": "5726f0e35951b619008f82f7",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "57286bf84b864d19001649d2",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "57287b4a4b864d1900164a29",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "572915e43f37b31900478008",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "57291beb1d04691400779054",
+          "annotation": "lost",
+          "transition": "right_to_wrong",
+          "position_changed": true,
+          "answer_changed": true,
+          "normalized_answer_changed": true,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": false
+        },
+        {
+          "id": "5729727baf94a219006aa43b",
+          "annotation": "lost",
+          "transition": "right_to_wrong",
+          "position_changed": true,
+          "answer_changed": true,
+          "normalized_answer_changed": true,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": false
+        },
+        {
+          "id": "572fe92204bcaa1900d76e97",
+          "annotation": "lost",
+          "transition": "right_to_wrong",
+          "position_changed": true,
+          "answer_changed": true,
+          "normalized_answer_changed": true,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": false
+        },
+        {
+          "id": "573081c2069b531400832133",
+          "annotation": "lost",
+          "transition": "both_wrong",
+          "position_changed": true,
+          "answer_changed": true,
+          "normalized_answer_changed": true,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": false,
+          "first_correct": false
+        },
+        {
+          "id": "57308ddc396df919000961a8",
+          "annotation": "kept",
+          "transition": "both_correct",
+          "position_changed": false,
+          "answer_changed": false,
+          "normalized_answer_changed": false,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": true
+        },
+        {
+          "id": "5737804dc3c5551400e51f11",
+          "annotation": "lost",
+          "transition": "right_to_wrong",
+          "position_changed": true,
+          "answer_changed": true,
+          "normalized_answer_changed": true,
+          "same_gold_string_elsewhere_in_first": false,
+          "full_correct": true,
+          "first_correct": false
+        }
+      ]
+    }
+  ]
+}

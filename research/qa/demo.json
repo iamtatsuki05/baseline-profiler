@@ -1,0 +1,574 @@
+[
+  {
+    "name": "all_fixed",
+    "args": {
+      "model": "distilbert/distilbert-base-cased-distilled-squad",
+      "max_length": 384,
+      "stride": 128,
+      "batch_size": 8,
+      "window_policy": "all",
+      "padding": "fixed"
+    },
+    "metrics": {
+      "seconds": 0.155613875,
+      "questions": 2,
+      "windows": 4,
+      "actual_tokens": 961,
+      "padding_tokens": 575,
+      "exact_match": 100.0,
+      "f1": 100.0,
+      "questions_per_second": 12.852324383028183
+    },
+    "profile": {
+      "schema": 1,
+      "duration_ns": 155613875,
+      "mode": "spans",
+      "events": [
+        {
+          "id": 0,
+          "parent": null,
+          "name": "tokenize_select",
+          "file": "research/qa/evaluate.py",
+          "line": 105,
+          "start_ns": 0,
+          "duration_ns": 1368042,
+          "thread": 0
+        },
+        {
+          "id": 1,
+          "parent": null,
+          "name": "inference",
+          "file": "research/qa/evaluate.py",
+          "line": 114,
+          "start_ns": 1368042,
+          "duration_ns": 147267917,
+          "thread": 0
+        },
+        {
+          "id": 2,
+          "parent": null,
+          "name": "decode",
+          "file": "research/qa/evaluate.py",
+          "line": 131,
+          "start_ns": 148635959,
+          "duration_ns": 6977916,
+          "thread": 0
+        }
+      ],
+      "sources": {
+        "research/qa/evaluate.py": "\"\"\"Reproducible bounded QA study; public output never includes SQuAD text.\"\"\"\nimport argparse\nimport collections\nimport hashlib\nimport json\nimport os\nfrom pathlib import Path\nimport platform\nimport random\nimport re\nimport statistics\nimport string\nimport time\nimport urllib.request\n\nMODEL = 'distilbert/distilbert-base-cased-distilled-squad'\nREVISION = '564e9b582944a57a3e586bbb98fd6f0a4118db7f'\nVARIANTS = [('all_fixed', False, 'max_length'), ('all_dynamic', False, True), ('first_fixed', True, 'max_length'), ('first_dynamic', True, True)]\n\n\ndef digest(value):\n    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()\n\n\ndef normalize(s):\n    return ' '.join(re.sub(r'\\b(a|an|the)\\b', ' ', ''.join(c for c in s.lower() if c not in string.punctuation)).split())\n\n\ndef score(pred, answers):\n    p = normalize(pred).split()\n    em = max(float(normalize(pred) == normalize(a)) for a in answers)\n    fs = []\n    for a in answers:\n        g = normalize(a).split()\n        n = sum((collections.Counter(p) & collections.Counter(g)).values())\n        fs.append(2 * n / (len(p) + len(g)) if p and g else float(p == g))\n    return em, max(fs)\n\n\ndef decode(start, end, offsets, sequence_ids):\n    best = None\n    for i, (a, b) in enumerate(offsets):\n        if sequence_ids[i] != 1 or a == b:\n            continue\n        for j in range(i, min(i + 30, len(offsets))):\n            if sequence_ids[j] != 1 or offsets[j][0] == offsets[j][1]:\n                break\n            item = (float(start[i] + end[j]), -i, -j, a, offsets[j][1])\n            if best is None or item[:3] > best[:3]:\n                best = item\n    return best[3], best[4], best[0]\n\n\ndef replay(windows, k):\n    return max(enumerate(windows[:k]), key=lambda x: (x[1]['score'], -x[0], -x[1]['answer_start'], -x[1]['answer_end']))[1]\n\n\ndef independent_replay(windows, k):\n    winner = windows[0]\n    for w in windows[1:k]:\n        if w['score'] > winner['score']:\n            winner = w\n    return winner\n\n\ndef synthetic():\n    prefix = 'The archive contains notebooks about rivers, forests, clouds, and old maps. ' * 40\n    context = prefix + 'The observatory was founded by Mira Chen in 1987. Its telescope is named Aurora. '\n    short = 'The garden gate is painted blue. The gardener is called Lina.'\n    return [dict(id='synthetic-late', question='Who founded the observatory?', context=context, answers=['Mira Chen'], gold=[[context.index('Mira Chen'), context.index('Mira Chen') + 9]]), dict(id='synthetic-short', question='What color is the garden gate?', context=short, answers=['blue'], gold=[[short.index('blue'), short.index('blue') + 4]])]\n\n\ndef squad(path, limit):\n    if not path.exists():\n        urllib.request.urlretrieve('https://rajpurkar.github.io/SQuAD-explorer/dataset/dev-v1.1.json', path)\n    raw = path.read_bytes()\n    data = json.loads(raw)\n    original, reconstructed = [], []\n    for article_idx, article in enumerate(data['data']):\n        paragraphs = article['paragraphs']\n        for block_start in range(0, len(paragraphs), 4):\n            block = paragraphs[block_start:block_start + 4]\n            joined = '\\n'.join(p['context'] for p in block)\n            shift = 0\n            for local_idx, p in enumerate(block):\n                for q in p['qas']:\n                    answers = [a['text'] for a in q['answers']]\n                    gold = [[a['answer_start'], a['answer_start'] + len(a['text'])] for a in q['answers']]\n                    for (a, b), text in zip(gold, answers):\n                        assert p['context'][a:b] == text\n                    base = dict(id=q['id'], question=q['question'], context=p['context'], answers=answers, gold=gold)\n                    original.append(base)\n                    rgold = [[a + shift, b + shift] for a, b in gold]\n                    assert all(joined[a:b] == text for (a, b), text in zip(rgold, answers))\n                    reconstructed.append(dict(base, context=joined, gold=rgold, source_paragraph=[article_idx, block_start + local_idx], block_start=block_start))\n                shift += len(p['context']) + 1\n    # Fixed seeded sampling across the full validation set; not selected by outcomes.\n    ids = sorted(random.Random(20261224).sample(range(len(original)), min(limit, len(original))))\n    return [original[i] for i in ids], [reconstructed[i] for i in ids], hashlib.sha256(raw).hexdigest()\n\n\ndef evaluate(model, tokenizer, examples, name, first, padding, batch_size):\n    import torch\n    begin = time.perf_counter_ns()\n    encoded = tokenizer([x['question'] for x in examples], [x['context'] for x in examples], truncation='only_second', max_length=384, stride=128, return_overflowing_tokens=True, return_offsets_mapping=True, padding=False)\n    mapping = encoded['overflow_to_sample_mapping']\n    selected, seen = [], set()\n    for idx, q in enumerate(mapping):\n        if not first or q not in seen:\n            selected.append(idx)\n        seen.add(q)\n    prepared = time.perf_counter_ns()\n    logits, fingerprints, actual_tokens, pad_tokens = [], [], 0, 0\n    with torch.inference_mode():\n        for pos in range(0, len(selected), batch_size):\n            indices = selected[pos:pos + batch_size]\n            rows = [{k: encoded[k][i] for k in ('input_ids', 'attention_mask')} for i in indices]\n            batch = tokenizer.pad(rows, padding=padding, max_length=384 if padding == 'max_length' else None, return_tensors='pt')\n            output = model(**batch)\n            for j, i in enumerate(indices):\n                n = len(encoded['input_ids'][i])\n                logits.append((output.start_logits[j, :n].tolist(), output.end_logits[j, :n].tolist()))\n                fingerprints.append([mapping[i], encoded['input_ids'][i], encoded['attention_mask'][i], encoded['offset_mapping'][i], encoded.sequence_ids(i)])\n                actual_tokens += n\n                pad_tokens += batch['input_ids'].shape[1] - n\n    inferred = time.perf_counter_ns()\n    records = [dict(id=x['id'], question=x['question'], context=x['context'], gold=x['gold'], windows=[]) for x in examples]\n    for i, (start, end) in zip(selected, logits):\n        offsets, seq = encoded['offset_mapping'][i], encoded.sequence_ids(i)\n        valid = [o for o, s in zip(offsets, seq) if s == 1 and o[0] != o[1]]\n        a, b, value = decode(start, end, offsets, seq)\n        records[mapping[i]]['windows'].append(dict(start=valid[0][0], end=valid[-1][1], answer_start=a, answer_end=b, score=value))\n    predictions = [replay(r['windows'], len(r['windows'])) for r in records]\n    finish = time.perf_counter_ns()\n    # Hashing, scoring, serialization are outside the measured interval.\n    scores = [score(x['context'][p['answer_start']:p['answer_end']], x['answers']) for x, p in zip(examples, predictions)]\n    source = Path(__file__).read_text()\n    stage_lines = [next(i for i, line in enumerate(source.splitlines(), 1) if marker in line) for marker in ['    encoded = tokenizer(', '    with torch.inference_mode():', '        a, b, value = decode(']]\n    events = [dict(id=i, parent=None, name=n, file='research/qa/evaluate.py', line=stage_lines[i], start_ns=s - begin, duration_ns=e - s, thread=0) for i, (n, s, e) in enumerate([('tokenize_select', begin, prepared), ('inference', prepared, inferred), ('decode', inferred, finish)])]\n    run = dict(name=name, args=dict(model=MODEL, max_length=384, stride=128, batch_size=batch_size, window_policy='first' if first else 'all', padding='fixed' if padding == 'max_length' else 'dynamic'), metrics=dict(seconds=(finish-begin)/1e9, questions=len(examples), windows=len(selected), actual_tokens=actual_tokens, padding_tokens=pad_tokens, exact_match=100*statistics.mean(s[0] for s in scores), f1=100*statistics.mean(s[1] for s in scores), questions_per_second=len(examples)/((finish-begin)/1e9)), profile=dict(schema=1, duration_ns=finish-begin, mode='spans', events=events, sources={'research/qa/evaluate.py': source}, series=[], dropped=0, qa=dict(examples=records)))\n    run['evidence'] = dict(input_hash=digest(fingerprints), source_hash=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), predictions=[dict(id=x['id'], context_hash=digest(x['context']), start=p['answer_start'], end=p['answer_end'], text_hash=digest(x['context'][p['answer_start']:p['answer_end']])) for x, p in zip(examples, predictions)], prefix_checks=sum(len(r['windows']) for r in records), replay_mismatches=sum(replay(r['windows'], k) != independent_replay(r['windows'], k) for r in records for k in range(1, len(r['windows'])+1)))\n    return run\n\n\ndef main():\n    parser = argparse.ArgumentParser()\n    parser.add_argument('--limit', type=int, default=24)\n    parser.add_argument('--repeats', type=int, default=5)\n    parser.add_argument('--batch-size', type=int, default=8)\n    parser.add_argument('--threads', type=int, default=4)\n    parser.add_argument('--demo-only', action='store_true')\n    args = parser.parse_args()\n    root = Path(__file__).resolve().parent\n    os.environ.setdefault('HF_HOME', str(root / '.cache/huggingface'))\n    os.environ.setdefault('TOKENIZERS_PARALLELISM', 'false')\n    import torch\n    import transformers\n    from transformers import AutoModelForQuestionAnswering, AutoTokenizer\n    torch.set_num_threads(args.threads)\n    tokenizer = AutoTokenizer.from_pretrained(MODEL, revision=REVISION)\n    model = AutoModelForQuestionAnswering.from_pretrained(MODEL, revision=REVISION).eval()\n    revision = model.config._commit_hash\n    synthetic_examples = synthetic()\n    evaluate(model, tokenizer, synthetic_examples[-1:], 'warmup', False, 'max_length', args.batch_size)\n    demo = [evaluate(model, tokenizer, synthetic_examples, n, f, p, args.batch_size) for n, f, p in VARIANTS]\n    for run in demo:\n        run['evidence'].update(model_revision=revision, dataset='authored-synthetic-v1', license='MIT', timing_scope='tokenize through decode, CPU; tensor-to-list recording included; scoring/hash/save excluded')\n    (root/'demo.json').write_text(json.dumps(demo, indent=2))\n    print('demo ready', flush=True)\n    if args.demo_only:\n        return\n    cache = root/'.cache'\n    cache.mkdir(exist_ok=True)\n    original, reconstructed, dataset_hash = squad(cache/'dev-v1.1.json', args.limit)\n    results = []\n    for dataset, examples in [('original', original), ('reconstructed', reconstructed), ('synthetic', synthetic_examples)]:\n        for rep in range(args.repeats):\n            variants = VARIANTS.copy()\n            random.Random(20261224 + rep).shuffle(variants)\n            full = {}\n            for name, first, padding in variants:\n                run = evaluate(model, tokenizer, examples, name, first, padding, args.batch_size)\n                full[name] = run\n                print(dataset, rep, name, round(run['metrics']['seconds'], 3), flush=True)\n            base = full['all_fixed']\n            bqa = base['profile']['qa']['examples']\n            for name, run in full.items():\n                qa = run['profile']['qa']['examples']\n                run['evidence'].update(same_input_as_base=run['evidence']['input_hash'] == base['evidence']['input_hash'], changed_predictions=sum(p != q for p, q in zip(run['evidence']['predictions'], base['evidence']['predictions'])), lost_gold=sum(any(w['start'] <= a and b <= w['end'] for w in y['windows'] for a,b in y['gold']) and not any(w['start'] <= a and b <= w['end'] for w in x['windows'] for a,b in x['gold']) for x,y in zip(qa,bqa)), first_actual_vs_replay_mismatches=sum((x['windows'][0]['answer_start'], x['windows'][0]['answer_end']) != (y['windows'][0]['answer_start'], y['windows'][0]['answer_end']) for x,y in zip(qa,bqa)))\n                run.pop('profile')\n                results.append(dict(dataset=dataset, repetition=rep+1, **run))\n            (root/'results.json').write_text(json.dumps(dict(environment=dict(python=platform.python_version(), torch=torch.__version__, transformers=transformers.__version__, device='cpu', machine=platform.machine(), threads=args.threads, model_revision=revision, dataset_sha256=dataset_hash), protocol=vars(args), runs=results), indent=2))\n    print('results ready', flush=True)\n\n\nif __name__ == '__main__':\n    main()\n"
+      },
+      "series": [],
+      "dropped": 0,
+      "qa": {
+        "examples": [
+          {
+            "id": "synthetic-late",
+            "question": "Who founded the observatory?",
+            "context": "The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The observatory was founded by Mira Chen in 1987. Its telescope is named Aurora. ",
+            "gold": [
+              [
+                3071,
+                3080
+              ]
+            ],
+            "windows": [
+              {
+                "start": 0,
+                "end": 1792,
+                "answer_start": 0,
+                "answer_end": 74,
+                "score": -22.641037940979004
+              },
+              {
+                "start": 1185,
+                "end": 2963,
+                "answer_start": 1185,
+                "answer_end": 1214,
+                "score": -11.69972276687622
+              },
+              {
+                "start": 2356,
+                "end": 3120,
+                "answer_start": 3071,
+                "answer_end": 3080,
+                "score": 25.47171115875244
+              }
+            ]
+          },
+          {
+            "id": "synthetic-short",
+            "question": "What color is the garden gate?",
+            "context": "The garden gate is painted blue. The gardener is called Lina.",
+            "gold": [
+              [
+                27,
+                31
+              ]
+            ],
+            "windows": [
+              {
+                "start": 0,
+                "end": 61,
+                "answer_start": 27,
+                "answer_end": 31,
+                "score": 21.50847339630127
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "evidence": {
+      "input_hash": "dc30689ad790834a13d541d0508f6a0c3510908e7e5ec5e456e0ad97eb486841",
+      "source_hash": "97dbbbeeb608a330fefc5db78b626986dc60132625035f77102032a51b598839",
+      "predictions": [
+        {
+          "id": "synthetic-late",
+          "context_hash": "976c6ebfa501df3da9fc9e96aadd8bceda29edbe2ef2967fea08015a1127f9dc",
+          "start": 3071,
+          "end": 3080,
+          "text_hash": "dec03f2088d684183312e73f9dced8beaf6ea9ed95d206955ce88d891ede1e17"
+        },
+        {
+          "id": "synthetic-short",
+          "context_hash": "2f0149cc036f643a0ab2d3adaa894771e0595c67ef9869e411f0379c258e531f",
+          "start": 27,
+          "end": 31,
+          "text_hash": "3aae004f448787fcf06c2d53933fff00a45fc5117c21e1070f967e37d43760ef"
+        }
+      ],
+      "prefix_checks": 4,
+      "replay_mismatches": 0,
+      "model_revision": "564e9b582944a57a3e586bbb98fd6f0a4118db7f",
+      "dataset": "authored-synthetic-v1",
+      "license": "MIT",
+      "timing_scope": "tokenize through decode, CPU; tensor-to-list recording included; scoring/hash/save excluded",
+      "original_measured_source_hash": "97dbbbeeb608a330fefc5db78b626986dc60132625035f77102032a51b598839",
+      "redistributed_source_hash": "12edbff52e590e3645723e64bdce28de8ac2eb6c09bd40dc0b6a4973bbbdcf7b",
+      "source_license_amendment": "Only the synthetic demo license assignment changed after measurement; source_hash remains the original measured source hash."
+    }
+  },
+  {
+    "name": "all_dynamic",
+    "args": {
+      "model": "distilbert/distilbert-base-cased-distilled-squad",
+      "max_length": 384,
+      "stride": 128,
+      "batch_size": 8,
+      "window_policy": "all",
+      "padding": "dynamic"
+    },
+    "metrics": {
+      "seconds": 0.222128916,
+      "questions": 2,
+      "windows": 4,
+      "actual_tokens": 961,
+      "padding_tokens": 575,
+      "exact_match": 100.0,
+      "f1": 100.0,
+      "questions_per_second": 9.003780489344305
+    },
+    "profile": {
+      "schema": 1,
+      "duration_ns": 222128916,
+      "mode": "spans",
+      "events": [
+        {
+          "id": 0,
+          "parent": null,
+          "name": "tokenize_select",
+          "file": "research/qa/evaluate.py",
+          "line": 105,
+          "start_ns": 0,
+          "duration_ns": 1220125,
+          "thread": 0
+        },
+        {
+          "id": 1,
+          "parent": null,
+          "name": "inference",
+          "file": "research/qa/evaluate.py",
+          "line": 114,
+          "start_ns": 1220125,
+          "duration_ns": 213040166,
+          "thread": 0
+        },
+        {
+          "id": 2,
+          "parent": null,
+          "name": "decode",
+          "file": "research/qa/evaluate.py",
+          "line": 131,
+          "start_ns": 214260291,
+          "duration_ns": 7868625,
+          "thread": 0
+        }
+      ],
+      "sources": {
+        "research/qa/evaluate.py": "\"\"\"Reproducible bounded QA study; public output never includes SQuAD text.\"\"\"\nimport argparse\nimport collections\nimport hashlib\nimport json\nimport os\nfrom pathlib import Path\nimport platform\nimport random\nimport re\nimport statistics\nimport string\nimport time\nimport urllib.request\n\nMODEL = 'distilbert/distilbert-base-cased-distilled-squad'\nREVISION = '564e9b582944a57a3e586bbb98fd6f0a4118db7f'\nVARIANTS = [('all_fixed', False, 'max_length'), ('all_dynamic', False, True), ('first_fixed', True, 'max_length'), ('first_dynamic', True, True)]\n\n\ndef digest(value):\n    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()\n\n\ndef normalize(s):\n    return ' '.join(re.sub(r'\\b(a|an|the)\\b', ' ', ''.join(c for c in s.lower() if c not in string.punctuation)).split())\n\n\ndef score(pred, answers):\n    p = normalize(pred).split()\n    em = max(float(normalize(pred) == normalize(a)) for a in answers)\n    fs = []\n    for a in answers:\n        g = normalize(a).split()\n        n = sum((collections.Counter(p) & collections.Counter(g)).values())\n        fs.append(2 * n / (len(p) + len(g)) if p and g else float(p == g))\n    return em, max(fs)\n\n\ndef decode(start, end, offsets, sequence_ids):\n    best = None\n    for i, (a, b) in enumerate(offsets):\n        if sequence_ids[i] != 1 or a == b:\n            continue\n        for j in range(i, min(i + 30, len(offsets))):\n            if sequence_ids[j] != 1 or offsets[j][0] == offsets[j][1]:\n                break\n            item = (float(start[i] + end[j]), -i, -j, a, offsets[j][1])\n            if best is None or item[:3] > best[:3]:\n                best = item\n    return best[3], best[4], best[0]\n\n\ndef replay(windows, k):\n    return max(enumerate(windows[:k]), key=lambda x: (x[1]['score'], -x[0], -x[1]['answer_start'], -x[1]['answer_end']))[1]\n\n\ndef independent_replay(windows, k):\n    winner = windows[0]\n    for w in windows[1:k]:\n        if w['score'] > winner['score']:\n            winner = w\n    return winner\n\n\ndef synthetic():\n    prefix = 'The archive contains notebooks about rivers, forests, clouds, and old maps. ' * 40\n    context = prefix + 'The observatory was founded by Mira Chen in 1987. Its telescope is named Aurora. '\n    short = 'The garden gate is painted blue. The gardener is called Lina.'\n    return [dict(id='synthetic-late', question='Who founded the observatory?', context=context, answers=['Mira Chen'], gold=[[context.index('Mira Chen'), context.index('Mira Chen') + 9]]), dict(id='synthetic-short', question='What color is the garden gate?', context=short, answers=['blue'], gold=[[short.index('blue'), short.index('blue') + 4]])]\n\n\ndef squad(path, limit):\n    if not path.exists():\n        urllib.request.urlretrieve('https://rajpurkar.github.io/SQuAD-explorer/dataset/dev-v1.1.json', path)\n    raw = path.read_bytes()\n    data = json.loads(raw)\n    original, reconstructed = [], []\n    for article_idx, article in enumerate(data['data']):\n        paragraphs = article['paragraphs']\n        for block_start in range(0, len(paragraphs), 4):\n            block = paragraphs[block_start:block_start + 4]\n            joined = '\\n'.join(p['context'] for p in block)\n            shift = 0\n            for local_idx, p in enumerate(block):\n                for q in p['qas']:\n                    answers = [a['text'] for a in q['answers']]\n                    gold = [[a['answer_start'], a['answer_start'] + len(a['text'])] for a in q['answers']]\n                    for (a, b), text in zip(gold, answers):\n                        assert p['context'][a:b] == text\n                    base = dict(id=q['id'], question=q['question'], context=p['context'], answers=answers, gold=gold)\n                    original.append(base)\n                    rgold = [[a + shift, b + shift] for a, b in gold]\n                    assert all(joined[a:b] == text for (a, b), text in zip(rgold, answers))\n                    reconstructed.append(dict(base, context=joined, gold=rgold, source_paragraph=[article_idx, block_start + local_idx], block_start=block_start))\n                shift += len(p['context']) + 1\n    # Fixed seeded sampling across the full validation set; not selected by outcomes.\n    ids = sorted(random.Random(20261224).sample(range(len(original)), min(limit, len(original))))\n    return [original[i] for i in ids], [reconstructed[i] for i in ids], hashlib.sha256(raw).hexdigest()\n\n\ndef evaluate(model, tokenizer, examples, name, first, padding, batch_size):\n    import torch\n    begin = time.perf_counter_ns()\n    encoded = tokenizer([x['question'] for x in examples], [x['context'] for x in examples], truncation='only_second', max_length=384, stride=128, return_overflowing_tokens=True, return_offsets_mapping=True, padding=False)\n    mapping = encoded['overflow_to_sample_mapping']\n    selected, seen = [], set()\n    for idx, q in enumerate(mapping):\n        if not first or q not in seen:\n            selected.append(idx)\n        seen.add(q)\n    prepared = time.perf_counter_ns()\n    logits, fingerprints, actual_tokens, pad_tokens = [], [], 0, 0\n    with torch.inference_mode():\n        for pos in range(0, len(selected), batch_size):\n            indices = selected[pos:pos + batch_size]\n            rows = [{k: encoded[k][i] for k in ('input_ids', 'attention_mask')} for i in indices]\n            batch = tokenizer.pad(rows, padding=padding, max_length=384 if padding == 'max_length' else None, return_tensors='pt')\n            output = model(**batch)\n            for j, i in enumerate(indices):\n                n = len(encoded['input_ids'][i])\n                logits.append((output.start_logits[j, :n].tolist(), output.end_logits[j, :n].tolist()))\n                fingerprints.append([mapping[i], encoded['input_ids'][i], encoded['attention_mask'][i], encoded['offset_mapping'][i], encoded.sequence_ids(i)])\n                actual_tokens += n\n                pad_tokens += batch['input_ids'].shape[1] - n\n    inferred = time.perf_counter_ns()\n    records = [dict(id=x['id'], question=x['question'], context=x['context'], gold=x['gold'], windows=[]) for x in examples]\n    for i, (start, end) in zip(selected, logits):\n        offsets, seq = encoded['offset_mapping'][i], encoded.sequence_ids(i)\n        valid = [o for o, s in zip(offsets, seq) if s == 1 and o[0] != o[1]]\n        a, b, value = decode(start, end, offsets, seq)\n        records[mapping[i]]['windows'].append(dict(start=valid[0][0], end=valid[-1][1], answer_start=a, answer_end=b, score=value))\n    predictions = [replay(r['windows'], len(r['windows'])) for r in records]\n    finish = time.perf_counter_ns()\n    # Hashing, scoring, serialization are outside the measured interval.\n    scores = [score(x['context'][p['answer_start']:p['answer_end']], x['answers']) for x, p in zip(examples, predictions)]\n    source = Path(__file__).read_text()\n    stage_lines = [next(i for i, line in enumerate(source.splitlines(), 1) if marker in line) for marker in ['    encoded = tokenizer(', '    with torch.inference_mode():', '        a, b, value = decode(']]\n    events = [dict(id=i, parent=None, name=n, file='research/qa/evaluate.py', line=stage_lines[i], start_ns=s - begin, duration_ns=e - s, thread=0) for i, (n, s, e) in enumerate([('tokenize_select', begin, prepared), ('inference', prepared, inferred), ('decode', inferred, finish)])]\n    run = dict(name=name, args=dict(model=MODEL, max_length=384, stride=128, batch_size=batch_size, window_policy='first' if first else 'all', padding='fixed' if padding == 'max_length' else 'dynamic'), metrics=dict(seconds=(finish-begin)/1e9, questions=len(examples), windows=len(selected), actual_tokens=actual_tokens, padding_tokens=pad_tokens, exact_match=100*statistics.mean(s[0] for s in scores), f1=100*statistics.mean(s[1] for s in scores), questions_per_second=len(examples)/((finish-begin)/1e9)), profile=dict(schema=1, duration_ns=finish-begin, mode='spans', events=events, sources={'research/qa/evaluate.py': source}, series=[], dropped=0, qa=dict(examples=records)))\n    run['evidence'] = dict(input_hash=digest(fingerprints), source_hash=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), predictions=[dict(id=x['id'], context_hash=digest(x['context']), start=p['answer_start'], end=p['answer_end'], text_hash=digest(x['context'][p['answer_start']:p['answer_end']])) for x, p in zip(examples, predictions)], prefix_checks=sum(len(r['windows']) for r in records), replay_mismatches=sum(replay(r['windows'], k) != independent_replay(r['windows'], k) for r in records for k in range(1, len(r['windows'])+1)))\n    return run\n\n\ndef main():\n    parser = argparse.ArgumentParser()\n    parser.add_argument('--limit', type=int, default=24)\n    parser.add_argument('--repeats', type=int, default=5)\n    parser.add_argument('--batch-size', type=int, default=8)\n    parser.add_argument('--threads', type=int, default=4)\n    parser.add_argument('--demo-only', action='store_true')\n    args = parser.parse_args()\n    root = Path(__file__).resolve().parent\n    os.environ.setdefault('HF_HOME', str(root / '.cache/huggingface'))\n    os.environ.setdefault('TOKENIZERS_PARALLELISM', 'false')\n    import torch\n    import transformers\n    from transformers import AutoModelForQuestionAnswering, AutoTokenizer\n    torch.set_num_threads(args.threads)\n    tokenizer = AutoTokenizer.from_pretrained(MODEL, revision=REVISION)\n    model = AutoModelForQuestionAnswering.from_pretrained(MODEL, revision=REVISION).eval()\n    revision = model.config._commit_hash\n    synthetic_examples = synthetic()\n    evaluate(model, tokenizer, synthetic_examples[-1:], 'warmup', False, 'max_length', args.batch_size)\n    demo = [evaluate(model, tokenizer, synthetic_examples, n, f, p, args.batch_size) for n, f, p in VARIANTS]\n    for run in demo:\n        run['evidence'].update(model_revision=revision, dataset='authored-synthetic-v1', license='MIT', timing_scope='tokenize through decode, CPU; tensor-to-list recording included; scoring/hash/save excluded')\n    (root/'demo.json').write_text(json.dumps(demo, indent=2))\n    print('demo ready', flush=True)\n    if args.demo_only:\n        return\n    cache = root/'.cache'\n    cache.mkdir(exist_ok=True)\n    original, reconstructed, dataset_hash = squad(cache/'dev-v1.1.json', args.limit)\n    results = []\n    for dataset, examples in [('original', original), ('reconstructed', reconstructed), ('synthetic', synthetic_examples)]:\n        for rep in range(args.repeats):\n            variants = VARIANTS.copy()\n            random.Random(20261224 + rep).shuffle(variants)\n            full = {}\n            for name, first, padding in variants:\n                run = evaluate(model, tokenizer, examples, name, first, padding, args.batch_size)\n                full[name] = run\n                print(dataset, rep, name, round(run['metrics']['seconds'], 3), flush=True)\n            base = full['all_fixed']\n            bqa = base['profile']['qa']['examples']\n            for name, run in full.items():\n                qa = run['profile']['qa']['examples']\n                run['evidence'].update(same_input_as_base=run['evidence']['input_hash'] == base['evidence']['input_hash'], changed_predictions=sum(p != q for p, q in zip(run['evidence']['predictions'], base['evidence']['predictions'])), lost_gold=sum(any(w['start'] <= a and b <= w['end'] for w in y['windows'] for a,b in y['gold']) and not any(w['start'] <= a and b <= w['end'] for w in x['windows'] for a,b in x['gold']) for x,y in zip(qa,bqa)), first_actual_vs_replay_mismatches=sum((x['windows'][0]['answer_start'], x['windows'][0]['answer_end']) != (y['windows'][0]['answer_start'], y['windows'][0]['answer_end']) for x,y in zip(qa,bqa)))\n                run.pop('profile')\n                results.append(dict(dataset=dataset, repetition=rep+1, **run))\n            (root/'results.json').write_text(json.dumps(dict(environment=dict(python=platform.python_version(), torch=torch.__version__, transformers=transformers.__version__, device='cpu', machine=platform.machine(), threads=args.threads, model_revision=revision, dataset_sha256=dataset_hash), protocol=vars(args), runs=results), indent=2))\n    print('results ready', flush=True)\n\n\nif __name__ == '__main__':\n    main()\n"
+      },
+      "series": [],
+      "dropped": 0,
+      "qa": {
+        "examples": [
+          {
+            "id": "synthetic-late",
+            "question": "Who founded the observatory?",
+            "context": "The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The observatory was founded by Mira Chen in 1987. Its telescope is named Aurora. ",
+            "gold": [
+              [
+                3071,
+                3080
+              ]
+            ],
+            "windows": [
+              {
+                "start": 0,
+                "end": 1792,
+                "answer_start": 0,
+                "answer_end": 74,
+                "score": -22.641037940979004
+              },
+              {
+                "start": 1185,
+                "end": 2963,
+                "answer_start": 1185,
+                "answer_end": 1214,
+                "score": -11.69972276687622
+              },
+              {
+                "start": 2356,
+                "end": 3120,
+                "answer_start": 3071,
+                "answer_end": 3080,
+                "score": 25.47171115875244
+              }
+            ]
+          },
+          {
+            "id": "synthetic-short",
+            "question": "What color is the garden gate?",
+            "context": "The garden gate is painted blue. The gardener is called Lina.",
+            "gold": [
+              [
+                27,
+                31
+              ]
+            ],
+            "windows": [
+              {
+                "start": 0,
+                "end": 61,
+                "answer_start": 27,
+                "answer_end": 31,
+                "score": 21.50847339630127
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "evidence": {
+      "input_hash": "dc30689ad790834a13d541d0508f6a0c3510908e7e5ec5e456e0ad97eb486841",
+      "source_hash": "97dbbbeeb608a330fefc5db78b626986dc60132625035f77102032a51b598839",
+      "predictions": [
+        {
+          "id": "synthetic-late",
+          "context_hash": "976c6ebfa501df3da9fc9e96aadd8bceda29edbe2ef2967fea08015a1127f9dc",
+          "start": 3071,
+          "end": 3080,
+          "text_hash": "dec03f2088d684183312e73f9dced8beaf6ea9ed95d206955ce88d891ede1e17"
+        },
+        {
+          "id": "synthetic-short",
+          "context_hash": "2f0149cc036f643a0ab2d3adaa894771e0595c67ef9869e411f0379c258e531f",
+          "start": 27,
+          "end": 31,
+          "text_hash": "3aae004f448787fcf06c2d53933fff00a45fc5117c21e1070f967e37d43760ef"
+        }
+      ],
+      "prefix_checks": 4,
+      "replay_mismatches": 0,
+      "model_revision": "564e9b582944a57a3e586bbb98fd6f0a4118db7f",
+      "dataset": "authored-synthetic-v1",
+      "license": "MIT",
+      "timing_scope": "tokenize through decode, CPU; tensor-to-list recording included; scoring/hash/save excluded",
+      "original_measured_source_hash": "97dbbbeeb608a330fefc5db78b626986dc60132625035f77102032a51b598839",
+      "redistributed_source_hash": "12edbff52e590e3645723e64bdce28de8ac2eb6c09bd40dc0b6a4973bbbdcf7b",
+      "source_license_amendment": "Only the synthetic demo license assignment changed after measurement; source_hash remains the original measured source hash."
+    }
+  },
+  {
+    "name": "first_fixed",
+    "args": {
+      "model": "distilbert/distilbert-base-cased-distilled-squad",
+      "max_length": 384,
+      "stride": 128,
+      "batch_size": 8,
+      "window_policy": "first",
+      "padding": "fixed"
+    },
+    "metrics": {
+      "seconds": 0.107521084,
+      "questions": 2,
+      "windows": 2,
+      "actual_tokens": 409,
+      "padding_tokens": 359,
+      "exact_match": 50.0,
+      "f1": 50.0,
+      "questions_per_second": 18.601002943757525
+    },
+    "profile": {
+      "schema": 1,
+      "duration_ns": 107521084,
+      "mode": "spans",
+      "events": [
+        {
+          "id": 0,
+          "parent": null,
+          "name": "tokenize_select",
+          "file": "research/qa/evaluate.py",
+          "line": 105,
+          "start_ns": 0,
+          "duration_ns": 1349792,
+          "thread": 0
+        },
+        {
+          "id": 1,
+          "parent": null,
+          "name": "inference",
+          "file": "research/qa/evaluate.py",
+          "line": 114,
+          "start_ns": 1349792,
+          "duration_ns": 103000292,
+          "thread": 0
+        },
+        {
+          "id": 2,
+          "parent": null,
+          "name": "decode",
+          "file": "research/qa/evaluate.py",
+          "line": 131,
+          "start_ns": 104350084,
+          "duration_ns": 3171000,
+          "thread": 0
+        }
+      ],
+      "sources": {
+        "research/qa/evaluate.py": "\"\"\"Reproducible bounded QA study; public output never includes SQuAD text.\"\"\"\nimport argparse\nimport collections\nimport hashlib\nimport json\nimport os\nfrom pathlib import Path\nimport platform\nimport random\nimport re\nimport statistics\nimport string\nimport time\nimport urllib.request\n\nMODEL = 'distilbert/distilbert-base-cased-distilled-squad'\nREVISION = '564e9b582944a57a3e586bbb98fd6f0a4118db7f'\nVARIANTS = [('all_fixed', False, 'max_length'), ('all_dynamic', False, True), ('first_fixed', True, 'max_length'), ('first_dynamic', True, True)]\n\n\ndef digest(value):\n    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()\n\n\ndef normalize(s):\n    return ' '.join(re.sub(r'\\b(a|an|the)\\b', ' ', ''.join(c for c in s.lower() if c not in string.punctuation)).split())\n\n\ndef score(pred, answers):\n    p = normalize(pred).split()\n    em = max(float(normalize(pred) == normalize(a)) for a in answers)\n    fs = []\n    for a in answers:\n        g = normalize(a).split()\n        n = sum((collections.Counter(p) & collections.Counter(g)).values())\n        fs.append(2 * n / (len(p) + len(g)) if p and g else float(p == g))\n    return em, max(fs)\n\n\ndef decode(start, end, offsets, sequence_ids):\n    best = None\n    for i, (a, b) in enumerate(offsets):\n        if sequence_ids[i] != 1 or a == b:\n            continue\n        for j in range(i, min(i + 30, len(offsets))):\n            if sequence_ids[j] != 1 or offsets[j][0] == offsets[j][1]:\n                break\n            item = (float(start[i] + end[j]), -i, -j, a, offsets[j][1])\n            if best is None or item[:3] > best[:3]:\n                best = item\n    return best[3], best[4], best[0]\n\n\ndef replay(windows, k):\n    return max(enumerate(windows[:k]), key=lambda x: (x[1]['score'], -x[0], -x[1]['answer_start'], -x[1]['answer_end']))[1]\n\n\ndef independent_replay(windows, k):\n    winner = windows[0]\n    for w in windows[1:k]:\n        if w['score'] > winner['score']:\n            winner = w\n    return winner\n\n\ndef synthetic():\n    prefix = 'The archive contains notebooks about rivers, forests, clouds, and old maps. ' * 40\n    context = prefix + 'The observatory was founded by Mira Chen in 1987. Its telescope is named Aurora. '\n    short = 'The garden gate is painted blue. The gardener is called Lina.'\n    return [dict(id='synthetic-late', question='Who founded the observatory?', context=context, answers=['Mira Chen'], gold=[[context.index('Mira Chen'), context.index('Mira Chen') + 9]]), dict(id='synthetic-short', question='What color is the garden gate?', context=short, answers=['blue'], gold=[[short.index('blue'), short.index('blue') + 4]])]\n\n\ndef squad(path, limit):\n    if not path.exists():\n        urllib.request.urlretrieve('https://rajpurkar.github.io/SQuAD-explorer/dataset/dev-v1.1.json', path)\n    raw = path.read_bytes()\n    data = json.loads(raw)\n    original, reconstructed = [], []\n    for article_idx, article in enumerate(data['data']):\n        paragraphs = article['paragraphs']\n        for block_start in range(0, len(paragraphs), 4):\n            block = paragraphs[block_start:block_start + 4]\n            joined = '\\n'.join(p['context'] for p in block)\n            shift = 0\n            for local_idx, p in enumerate(block):\n                for q in p['qas']:\n                    answers = [a['text'] for a in q['answers']]\n                    gold = [[a['answer_start'], a['answer_start'] + len(a['text'])] for a in q['answers']]\n                    for (a, b), text in zip(gold, answers):\n                        assert p['context'][a:b] == text\n                    base = dict(id=q['id'], question=q['question'], context=p['context'], answers=answers, gold=gold)\n                    original.append(base)\n                    rgold = [[a + shift, b + shift] for a, b in gold]\n                    assert all(joined[a:b] == text for (a, b), text in zip(rgold, answers))\n                    reconstructed.append(dict(base, context=joined, gold=rgold, source_paragraph=[article_idx, block_start + local_idx], block_start=block_start))\n                shift += len(p['context']) + 1\n    # Fixed seeded sampling across the full validation set; not selected by outcomes.\n    ids = sorted(random.Random(20261224).sample(range(len(original)), min(limit, len(original))))\n    return [original[i] for i in ids], [reconstructed[i] for i in ids], hashlib.sha256(raw).hexdigest()\n\n\ndef evaluate(model, tokenizer, examples, name, first, padding, batch_size):\n    import torch\n    begin = time.perf_counter_ns()\n    encoded = tokenizer([x['question'] for x in examples], [x['context'] for x in examples], truncation='only_second', max_length=384, stride=128, return_overflowing_tokens=True, return_offsets_mapping=True, padding=False)\n    mapping = encoded['overflow_to_sample_mapping']\n    selected, seen = [], set()\n    for idx, q in enumerate(mapping):\n        if not first or q not in seen:\n            selected.append(idx)\n        seen.add(q)\n    prepared = time.perf_counter_ns()\n    logits, fingerprints, actual_tokens, pad_tokens = [], [], 0, 0\n    with torch.inference_mode():\n        for pos in range(0, len(selected), batch_size):\n            indices = selected[pos:pos + batch_size]\n            rows = [{k: encoded[k][i] for k in ('input_ids', 'attention_mask')} for i in indices]\n            batch = tokenizer.pad(rows, padding=padding, max_length=384 if padding == 'max_length' else None, return_tensors='pt')\n            output = model(**batch)\n            for j, i in enumerate(indices):\n                n = len(encoded['input_ids'][i])\n                logits.append((output.start_logits[j, :n].tolist(), output.end_logits[j, :n].tolist()))\n                fingerprints.append([mapping[i], encoded['input_ids'][i], encoded['attention_mask'][i], encoded['offset_mapping'][i], encoded.sequence_ids(i)])\n                actual_tokens += n\n                pad_tokens += batch['input_ids'].shape[1] - n\n    inferred = time.perf_counter_ns()\n    records = [dict(id=x['id'], question=x['question'], context=x['context'], gold=x['gold'], windows=[]) for x in examples]\n    for i, (start, end) in zip(selected, logits):\n        offsets, seq = encoded['offset_mapping'][i], encoded.sequence_ids(i)\n        valid = [o for o, s in zip(offsets, seq) if s == 1 and o[0] != o[1]]\n        a, b, value = decode(start, end, offsets, seq)\n        records[mapping[i]]['windows'].append(dict(start=valid[0][0], end=valid[-1][1], answer_start=a, answer_end=b, score=value))\n    predictions = [replay(r['windows'], len(r['windows'])) for r in records]\n    finish = time.perf_counter_ns()\n    # Hashing, scoring, serialization are outside the measured interval.\n    scores = [score(x['context'][p['answer_start']:p['answer_end']], x['answers']) for x, p in zip(examples, predictions)]\n    source = Path(__file__).read_text()\n    stage_lines = [next(i for i, line in enumerate(source.splitlines(), 1) if marker in line) for marker in ['    encoded = tokenizer(', '    with torch.inference_mode():', '        a, b, value = decode(']]\n    events = [dict(id=i, parent=None, name=n, file='research/qa/evaluate.py', line=stage_lines[i], start_ns=s - begin, duration_ns=e - s, thread=0) for i, (n, s, e) in enumerate([('tokenize_select', begin, prepared), ('inference', prepared, inferred), ('decode', inferred, finish)])]\n    run = dict(name=name, args=dict(model=MODEL, max_length=384, stride=128, batch_size=batch_size, window_policy='first' if first else 'all', padding='fixed' if padding == 'max_length' else 'dynamic'), metrics=dict(seconds=(finish-begin)/1e9, questions=len(examples), windows=len(selected), actual_tokens=actual_tokens, padding_tokens=pad_tokens, exact_match=100*statistics.mean(s[0] for s in scores), f1=100*statistics.mean(s[1] for s in scores), questions_per_second=len(examples)/((finish-begin)/1e9)), profile=dict(schema=1, duration_ns=finish-begin, mode='spans', events=events, sources={'research/qa/evaluate.py': source}, series=[], dropped=0, qa=dict(examples=records)))\n    run['evidence'] = dict(input_hash=digest(fingerprints), source_hash=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), predictions=[dict(id=x['id'], context_hash=digest(x['context']), start=p['answer_start'], end=p['answer_end'], text_hash=digest(x['context'][p['answer_start']:p['answer_end']])) for x, p in zip(examples, predictions)], prefix_checks=sum(len(r['windows']) for r in records), replay_mismatches=sum(replay(r['windows'], k) != independent_replay(r['windows'], k) for r in records for k in range(1, len(r['windows'])+1)))\n    return run\n\n\ndef main():\n    parser = argparse.ArgumentParser()\n    parser.add_argument('--limit', type=int, default=24)\n    parser.add_argument('--repeats', type=int, default=5)\n    parser.add_argument('--batch-size', type=int, default=8)\n    parser.add_argument('--threads', type=int, default=4)\n    parser.add_argument('--demo-only', action='store_true')\n    args = parser.parse_args()\n    root = Path(__file__).resolve().parent\n    os.environ.setdefault('HF_HOME', str(root / '.cache/huggingface'))\n    os.environ.setdefault('TOKENIZERS_PARALLELISM', 'false')\n    import torch\n    import transformers\n    from transformers import AutoModelForQuestionAnswering, AutoTokenizer\n    torch.set_num_threads(args.threads)\n    tokenizer = AutoTokenizer.from_pretrained(MODEL, revision=REVISION)\n    model = AutoModelForQuestionAnswering.from_pretrained(MODEL, revision=REVISION).eval()\n    revision = model.config._commit_hash\n    synthetic_examples = synthetic()\n    evaluate(model, tokenizer, synthetic_examples[-1:], 'warmup', False, 'max_length', args.batch_size)\n    demo = [evaluate(model, tokenizer, synthetic_examples, n, f, p, args.batch_size) for n, f, p in VARIANTS]\n    for run in demo:\n        run['evidence'].update(model_revision=revision, dataset='authored-synthetic-v1', license='MIT', timing_scope='tokenize through decode, CPU; tensor-to-list recording included; scoring/hash/save excluded')\n    (root/'demo.json').write_text(json.dumps(demo, indent=2))\n    print('demo ready', flush=True)\n    if args.demo_only:\n        return\n    cache = root/'.cache'\n    cache.mkdir(exist_ok=True)\n    original, reconstructed, dataset_hash = squad(cache/'dev-v1.1.json', args.limit)\n    results = []\n    for dataset, examples in [('original', original), ('reconstructed', reconstructed), ('synthetic', synthetic_examples)]:\n        for rep in range(args.repeats):\n            variants = VARIANTS.copy()\n            random.Random(20261224 + rep).shuffle(variants)\n            full = {}\n            for name, first, padding in variants:\n                run = evaluate(model, tokenizer, examples, name, first, padding, args.batch_size)\n                full[name] = run\n                print(dataset, rep, name, round(run['metrics']['seconds'], 3), flush=True)\n            base = full['all_fixed']\n            bqa = base['profile']['qa']['examples']\n            for name, run in full.items():\n                qa = run['profile']['qa']['examples']\n                run['evidence'].update(same_input_as_base=run['evidence']['input_hash'] == base['evidence']['input_hash'], changed_predictions=sum(p != q for p, q in zip(run['evidence']['predictions'], base['evidence']['predictions'])), lost_gold=sum(any(w['start'] <= a and b <= w['end'] for w in y['windows'] for a,b in y['gold']) and not any(w['start'] <= a and b <= w['end'] for w in x['windows'] for a,b in x['gold']) for x,y in zip(qa,bqa)), first_actual_vs_replay_mismatches=sum((x['windows'][0]['answer_start'], x['windows'][0]['answer_end']) != (y['windows'][0]['answer_start'], y['windows'][0]['answer_end']) for x,y in zip(qa,bqa)))\n                run.pop('profile')\n                results.append(dict(dataset=dataset, repetition=rep+1, **run))\n            (root/'results.json').write_text(json.dumps(dict(environment=dict(python=platform.python_version(), torch=torch.__version__, transformers=transformers.__version__, device='cpu', machine=platform.machine(), threads=args.threads, model_revision=revision, dataset_sha256=dataset_hash), protocol=vars(args), runs=results), indent=2))\n    print('results ready', flush=True)\n\n\nif __name__ == '__main__':\n    main()\n"
+      },
+      "series": [],
+      "dropped": 0,
+      "qa": {
+        "examples": [
+          {
+            "id": "synthetic-late",
+            "question": "Who founded the observatory?",
+            "context": "The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The observatory was founded by Mira Chen in 1987. Its telescope is named Aurora. ",
+            "gold": [
+              [
+                3071,
+                3080
+              ]
+            ],
+            "windows": [
+              {
+                "start": 0,
+                "end": 1792,
+                "answer_start": 0,
+                "answer_end": 74,
+                "score": -22.641037940979004
+              }
+            ]
+          },
+          {
+            "id": "synthetic-short",
+            "question": "What color is the garden gate?",
+            "context": "The garden gate is painted blue. The gardener is called Lina.",
+            "gold": [
+              [
+                27,
+                31
+              ]
+            ],
+            "windows": [
+              {
+                "start": 0,
+                "end": 61,
+                "answer_start": 27,
+                "answer_end": 31,
+                "score": 21.50847339630127
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "evidence": {
+      "input_hash": "9b4a2f495ea64a5bcd8735b0a2311c6de6d37a5a41f0d9702282d3b8c83d5d10",
+      "source_hash": "97dbbbeeb608a330fefc5db78b626986dc60132625035f77102032a51b598839",
+      "predictions": [
+        {
+          "id": "synthetic-late",
+          "context_hash": "976c6ebfa501df3da9fc9e96aadd8bceda29edbe2ef2967fea08015a1127f9dc",
+          "start": 0,
+          "end": 74,
+          "text_hash": "b201868f77274b19a8535e4ffc752b871353c2f7ecd9d51d5e9b9f8475b0a8e9"
+        },
+        {
+          "id": "synthetic-short",
+          "context_hash": "2f0149cc036f643a0ab2d3adaa894771e0595c67ef9869e411f0379c258e531f",
+          "start": 27,
+          "end": 31,
+          "text_hash": "3aae004f448787fcf06c2d53933fff00a45fc5117c21e1070f967e37d43760ef"
+        }
+      ],
+      "prefix_checks": 2,
+      "replay_mismatches": 0,
+      "model_revision": "564e9b582944a57a3e586bbb98fd6f0a4118db7f",
+      "dataset": "authored-synthetic-v1",
+      "license": "MIT",
+      "timing_scope": "tokenize through decode, CPU; tensor-to-list recording included; scoring/hash/save excluded",
+      "original_measured_source_hash": "97dbbbeeb608a330fefc5db78b626986dc60132625035f77102032a51b598839",
+      "redistributed_source_hash": "12edbff52e590e3645723e64bdce28de8ac2eb6c09bd40dc0b6a4973bbbdcf7b",
+      "source_license_amendment": "Only the synthetic demo license assignment changed after measurement; source_hash remains the original measured source hash."
+    }
+  },
+  {
+    "name": "first_dynamic",
+    "args": {
+      "model": "distilbert/distilbert-base-cased-distilled-squad",
+      "max_length": 384,
+      "stride": 128,
+      "batch_size": 8,
+      "window_policy": "first",
+      "padding": "dynamic"
+    },
+    "metrics": {
+      "seconds": 0.093070375,
+      "questions": 2,
+      "windows": 2,
+      "actual_tokens": 409,
+      "padding_tokens": 359,
+      "exact_match": 50.0,
+      "f1": 50.0,
+      "questions_per_second": 21.489115091671223
+    },
+    "profile": {
+      "schema": 1,
+      "duration_ns": 93070375,
+      "mode": "spans",
+      "events": [
+        {
+          "id": 0,
+          "parent": null,
+          "name": "tokenize_select",
+          "file": "research/qa/evaluate.py",
+          "line": 105,
+          "start_ns": 0,
+          "duration_ns": 1368083,
+          "thread": 0
+        },
+        {
+          "id": 1,
+          "parent": null,
+          "name": "inference",
+          "file": "research/qa/evaluate.py",
+          "line": 114,
+          "start_ns": 1368083,
+          "duration_ns": 88588250,
+          "thread": 0
+        },
+        {
+          "id": 2,
+          "parent": null,
+          "name": "decode",
+          "file": "research/qa/evaluate.py",
+          "line": 131,
+          "start_ns": 89956333,
+          "duration_ns": 3114042,
+          "thread": 0
+        }
+      ],
+      "sources": {
+        "research/qa/evaluate.py": "\"\"\"Reproducible bounded QA study; public output never includes SQuAD text.\"\"\"\nimport argparse\nimport collections\nimport hashlib\nimport json\nimport os\nfrom pathlib import Path\nimport platform\nimport random\nimport re\nimport statistics\nimport string\nimport time\nimport urllib.request\n\nMODEL = 'distilbert/distilbert-base-cased-distilled-squad'\nREVISION = '564e9b582944a57a3e586bbb98fd6f0a4118db7f'\nVARIANTS = [('all_fixed', False, 'max_length'), ('all_dynamic', False, True), ('first_fixed', True, 'max_length'), ('first_dynamic', True, True)]\n\n\ndef digest(value):\n    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()\n\n\ndef normalize(s):\n    return ' '.join(re.sub(r'\\b(a|an|the)\\b', ' ', ''.join(c for c in s.lower() if c not in string.punctuation)).split())\n\n\ndef score(pred, answers):\n    p = normalize(pred).split()\n    em = max(float(normalize(pred) == normalize(a)) for a in answers)\n    fs = []\n    for a in answers:\n        g = normalize(a).split()\n        n = sum((collections.Counter(p) & collections.Counter(g)).values())\n        fs.append(2 * n / (len(p) + len(g)) if p and g else float(p == g))\n    return em, max(fs)\n\n\ndef decode(start, end, offsets, sequence_ids):\n    best = None\n    for i, (a, b) in enumerate(offsets):\n        if sequence_ids[i] != 1 or a == b:\n            continue\n        for j in range(i, min(i + 30, len(offsets))):\n            if sequence_ids[j] != 1 or offsets[j][0] == offsets[j][1]:\n                break\n            item = (float(start[i] + end[j]), -i, -j, a, offsets[j][1])\n            if best is None or item[:3] > best[:3]:\n                best = item\n    return best[3], best[4], best[0]\n\n\ndef replay(windows, k):\n    return max(enumerate(windows[:k]), key=lambda x: (x[1]['score'], -x[0], -x[1]['answer_start'], -x[1]['answer_end']))[1]\n\n\ndef independent_replay(windows, k):\n    winner = windows[0]\n    for w in windows[1:k]:\n        if w['score'] > winner['score']:\n            winner = w\n    return winner\n\n\ndef synthetic():\n    prefix = 'The archive contains notebooks about rivers, forests, clouds, and old maps. ' * 40\n    context = prefix + 'The observatory was founded by Mira Chen in 1987. Its telescope is named Aurora. '\n    short = 'The garden gate is painted blue. The gardener is called Lina.'\n    return [dict(id='synthetic-late', question='Who founded the observatory?', context=context, answers=['Mira Chen'], gold=[[context.index('Mira Chen'), context.index('Mira Chen') + 9]]), dict(id='synthetic-short', question='What color is the garden gate?', context=short, answers=['blue'], gold=[[short.index('blue'), short.index('blue') + 4]])]\n\n\ndef squad(path, limit):\n    if not path.exists():\n        urllib.request.urlretrieve('https://rajpurkar.github.io/SQuAD-explorer/dataset/dev-v1.1.json', path)\n    raw = path.read_bytes()\n    data = json.loads(raw)\n    original, reconstructed = [], []\n    for article_idx, article in enumerate(data['data']):\n        paragraphs = article['paragraphs']\n        for block_start in range(0, len(paragraphs), 4):\n            block = paragraphs[block_start:block_start + 4]\n            joined = '\\n'.join(p['context'] for p in block)\n            shift = 0\n            for local_idx, p in enumerate(block):\n                for q in p['qas']:\n                    answers = [a['text'] for a in q['answers']]\n                    gold = [[a['answer_start'], a['answer_start'] + len(a['text'])] for a in q['answers']]\n                    for (a, b), text in zip(gold, answers):\n                        assert p['context'][a:b] == text\n                    base = dict(id=q['id'], question=q['question'], context=p['context'], answers=answers, gold=gold)\n                    original.append(base)\n                    rgold = [[a + shift, b + shift] for a, b in gold]\n                    assert all(joined[a:b] == text for (a, b), text in zip(rgold, answers))\n                    reconstructed.append(dict(base, context=joined, gold=rgold, source_paragraph=[article_idx, block_start + local_idx], block_start=block_start))\n                shift += len(p['context']) + 1\n    # Fixed seeded sampling across the full validation set; not selected by outcomes.\n    ids = sorted(random.Random(20261224).sample(range(len(original)), min(limit, len(original))))\n    return [original[i] for i in ids], [reconstructed[i] for i in ids], hashlib.sha256(raw).hexdigest()\n\n\ndef evaluate(model, tokenizer, examples, name, first, padding, batch_size):\n    import torch\n    begin = time.perf_counter_ns()\n    encoded = tokenizer([x['question'] for x in examples], [x['context'] for x in examples], truncation='only_second', max_length=384, stride=128, return_overflowing_tokens=True, return_offsets_mapping=True, padding=False)\n    mapping = encoded['overflow_to_sample_mapping']\n    selected, seen = [], set()\n    for idx, q in enumerate(mapping):\n        if not first or q not in seen:\n            selected.append(idx)\n        seen.add(q)\n    prepared = time.perf_counter_ns()\n    logits, fingerprints, actual_tokens, pad_tokens = [], [], 0, 0\n    with torch.inference_mode():\n        for pos in range(0, len(selected), batch_size):\n            indices = selected[pos:pos + batch_size]\n            rows = [{k: encoded[k][i] for k in ('input_ids', 'attention_mask')} for i in indices]\n            batch = tokenizer.pad(rows, padding=padding, max_length=384 if padding == 'max_length' else None, return_tensors='pt')\n            output = model(**batch)\n            for j, i in enumerate(indices):\n                n = len(encoded['input_ids'][i])\n                logits.append((output.start_logits[j, :n].tolist(), output.end_logits[j, :n].tolist()))\n                fingerprints.append([mapping[i], encoded['input_ids'][i], encoded['attention_mask'][i], encoded['offset_mapping'][i], encoded.sequence_ids(i)])\n                actual_tokens += n\n                pad_tokens += batch['input_ids'].shape[1] - n\n    inferred = time.perf_counter_ns()\n    records = [dict(id=x['id'], question=x['question'], context=x['context'], gold=x['gold'], windows=[]) for x in examples]\n    for i, (start, end) in zip(selected, logits):\n        offsets, seq = encoded['offset_mapping'][i], encoded.sequence_ids(i)\n        valid = [o for o, s in zip(offsets, seq) if s == 1 and o[0] != o[1]]\n        a, b, value = decode(start, end, offsets, seq)\n        records[mapping[i]]['windows'].append(dict(start=valid[0][0], end=valid[-1][1], answer_start=a, answer_end=b, score=value))\n    predictions = [replay(r['windows'], len(r['windows'])) for r in records]\n    finish = time.perf_counter_ns()\n    # Hashing, scoring, serialization are outside the measured interval.\n    scores = [score(x['context'][p['answer_start']:p['answer_end']], x['answers']) for x, p in zip(examples, predictions)]\n    source = Path(__file__).read_text()\n    stage_lines = [next(i for i, line in enumerate(source.splitlines(), 1) if marker in line) for marker in ['    encoded = tokenizer(', '    with torch.inference_mode():', '        a, b, value = decode(']]\n    events = [dict(id=i, parent=None, name=n, file='research/qa/evaluate.py', line=stage_lines[i], start_ns=s - begin, duration_ns=e - s, thread=0) for i, (n, s, e) in enumerate([('tokenize_select', begin, prepared), ('inference', prepared, inferred), ('decode', inferred, finish)])]\n    run = dict(name=name, args=dict(model=MODEL, max_length=384, stride=128, batch_size=batch_size, window_policy='first' if first else 'all', padding='fixed' if padding == 'max_length' else 'dynamic'), metrics=dict(seconds=(finish-begin)/1e9, questions=len(examples), windows=len(selected), actual_tokens=actual_tokens, padding_tokens=pad_tokens, exact_match=100*statistics.mean(s[0] for s in scores), f1=100*statistics.mean(s[1] for s in scores), questions_per_second=len(examples)/((finish-begin)/1e9)), profile=dict(schema=1, duration_ns=finish-begin, mode='spans', events=events, sources={'research/qa/evaluate.py': source}, series=[], dropped=0, qa=dict(examples=records)))\n    run['evidence'] = dict(input_hash=digest(fingerprints), source_hash=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), predictions=[dict(id=x['id'], context_hash=digest(x['context']), start=p['answer_start'], end=p['answer_end'], text_hash=digest(x['context'][p['answer_start']:p['answer_end']])) for x, p in zip(examples, predictions)], prefix_checks=sum(len(r['windows']) for r in records), replay_mismatches=sum(replay(r['windows'], k) != independent_replay(r['windows'], k) for r in records for k in range(1, len(r['windows'])+1)))\n    return run\n\n\ndef main():\n    parser = argparse.ArgumentParser()\n    parser.add_argument('--limit', type=int, default=24)\n    parser.add_argument('--repeats', type=int, default=5)\n    parser.add_argument('--batch-size', type=int, default=8)\n    parser.add_argument('--threads', type=int, default=4)\n    parser.add_argument('--demo-only', action='store_true')\n    args = parser.parse_args()\n    root = Path(__file__).resolve().parent\n    os.environ.setdefault('HF_HOME', str(root / '.cache/huggingface'))\n    os.environ.setdefault('TOKENIZERS_PARALLELISM', 'false')\n    import torch\n    import transformers\n    from transformers import AutoModelForQuestionAnswering, AutoTokenizer\n    torch.set_num_threads(args.threads)\n    tokenizer = AutoTokenizer.from_pretrained(MODEL, revision=REVISION)\n    model = AutoModelForQuestionAnswering.from_pretrained(MODEL, revision=REVISION).eval()\n    revision = model.config._commit_hash\n    synthetic_examples = synthetic()\n    evaluate(model, tokenizer, synthetic_examples[-1:], 'warmup', False, 'max_length', args.batch_size)\n    demo = [evaluate(model, tokenizer, synthetic_examples, n, f, p, args.batch_size) for n, f, p in VARIANTS]\n    for run in demo:\n        run['evidence'].update(model_revision=revision, dataset='authored-synthetic-v1', license='MIT', timing_scope='tokenize through decode, CPU; tensor-to-list recording included; scoring/hash/save excluded')\n    (root/'demo.json').write_text(json.dumps(demo, indent=2))\n    print('demo ready', flush=True)\n    if args.demo_only:\n        return\n    cache = root/'.cache'\n    cache.mkdir(exist_ok=True)\n    original, reconstructed, dataset_hash = squad(cache/'dev-v1.1.json', args.limit)\n    results = []\n    for dataset, examples in [('original', original), ('reconstructed', reconstructed), ('synthetic', synthetic_examples)]:\n        for rep in range(args.repeats):\n            variants = VARIANTS.copy()\n            random.Random(20261224 + rep).shuffle(variants)\n            full = {}\n            for name, first, padding in variants:\n                run = evaluate(model, tokenizer, examples, name, first, padding, args.batch_size)\n                full[name] = run\n                print(dataset, rep, name, round(run['metrics']['seconds'], 3), flush=True)\n            base = full['all_fixed']\n            bqa = base['profile']['qa']['examples']\n            for name, run in full.items():\n                qa = run['profile']['qa']['examples']\n                run['evidence'].update(same_input_as_base=run['evidence']['input_hash'] == base['evidence']['input_hash'], changed_predictions=sum(p != q for p, q in zip(run['evidence']['predictions'], base['evidence']['predictions'])), lost_gold=sum(any(w['start'] <= a and b <= w['end'] for w in y['windows'] for a,b in y['gold']) and not any(w['start'] <= a and b <= w['end'] for w in x['windows'] for a,b in x['gold']) for x,y in zip(qa,bqa)), first_actual_vs_replay_mismatches=sum((x['windows'][0]['answer_start'], x['windows'][0]['answer_end']) != (y['windows'][0]['answer_start'], y['windows'][0]['answer_end']) for x,y in zip(qa,bqa)))\n                run.pop('profile')\n                results.append(dict(dataset=dataset, repetition=rep+1, **run))\n            (root/'results.json').write_text(json.dumps(dict(environment=dict(python=platform.python_version(), torch=torch.__version__, transformers=transformers.__version__, device='cpu', machine=platform.machine(), threads=args.threads, model_revision=revision, dataset_sha256=dataset_hash), protocol=vars(args), runs=results), indent=2))\n    print('results ready', flush=True)\n\n\nif __name__ == '__main__':\n    main()\n"
+      },
+      "series": [],
+      "dropped": 0,
+      "qa": {
+        "examples": [
+          {
+            "id": "synthetic-late",
+            "question": "Who founded the observatory?",
+            "context": "The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The archive contains notebooks about rivers, forests, clouds, and old maps. The observatory was founded by Mira Chen in 1987. Its telescope is named Aurora. ",
+            "gold": [
+              [
+                3071,
+                3080
+              ]
+            ],
+            "windows": [
+              {
+                "start": 0,
+                "end": 1792,
+                "answer_start": 0,
+                "answer_end": 74,
+                "score": -22.641037940979004
+              }
+            ]
+          },
+          {
+            "id": "synthetic-short",
+            "question": "What color is the garden gate?",
+            "context": "The garden gate is painted blue. The gardener is called Lina.",
+            "gold": [
+              [
+                27,
+                31
+              ]
+            ],
+            "windows": [
+              {
+                "start": 0,
+                "end": 61,
+                "answer_start": 27,
+                "answer_end": 31,
+                "score": 21.50847339630127
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "evidence": {
+      "input_hash": "9b4a2f495ea64a5bcd8735b0a2311c6de6d37a5a41f0d9702282d3b8c83d5d10",
+      "source_hash": "97dbbbeeb608a330fefc5db78b626986dc60132625035f77102032a51b598839",
+      "predictions": [
+        {
+          "id": "synthetic-late",
+          "context_hash": "976c6ebfa501df3da9fc9e96aadd8bceda29edbe2ef2967fea08015a1127f9dc",
+          "start": 0,
+          "end": 74,
+          "text_hash": "b201868f77274b19a8535e4ffc752b871353c2f7ecd9d51d5e9b9f8475b0a8e9"
+        },
+        {
+          "id": "synthetic-short",
+          "context_hash": "2f0149cc036f643a0ab2d3adaa894771e0595c67ef9869e411f0379c258e531f",
+          "start": 27,
+          "end": 31,
+          "text_hash": "3aae004f448787fcf06c2d53933fff00a45fc5117c21e1070f967e37d43760ef"
+        }
+      ],
+      "prefix_checks": 2,
+      "replay_mismatches": 0,
+      "model_revision": "564e9b582944a57a3e586bbb98fd6f0a4118db7f",
+      "dataset": "authored-synthetic-v1",
+      "license": "MIT",
+      "timing_scope": "tokenize through decode, CPU; tensor-to-list recording included; scoring/hash/save excluded",
+      "original_measured_source_hash": "97dbbbeeb608a330fefc5db78b626986dc60132625035f77102032a51b598839",
+      "redistributed_source_hash": "12edbff52e590e3645723e64bdce28de8ac2eb6c09bd40dc0b6a4973bbbdcf7b",
+      "source_license_amendment": "Only the synthetic demo license assignment changed after measurement; source_hash remains the original measured source hash."
+    }
+  }
+]
