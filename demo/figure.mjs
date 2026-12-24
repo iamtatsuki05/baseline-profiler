@@ -1,0 +1,10 @@
+import {open,shot,save} from './capture-lib.mjs';
+const {browser,context,page,errors}=await open();
+await page.getByRole('button',{name:/QA/}).first().click();
+await page.locator('#qa-example').selectOption('synthetic-late');
+await page.getByRole('button',{name:'Focus annotated passages',exact:true}).click();
+await page.getByRole('button',{name:/^Keep first 3 windows/}).click();
+await page.waitForTimeout(500);
+await shot(page,'paper-qa-full');
+await save('figure-state.json',{text:await page.locator('body').innerText(),errors});
+await context.close();await browser.close();

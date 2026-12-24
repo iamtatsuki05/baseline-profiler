@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Baseline Profiler — Inspect Python runs, from calls to code</title>
+    <meta name="description" content="A local Python profiler with a Rust CLI. Explore a real trace, compare runs, and inspect the Python source behind a call, directly in your browser.">
+    <meta property="og:title" content="Baseline Profiler">
+    <meta property="og:description" content="Open a recorded Python trace and follow a call into the code.">
+    <meta property="og:image" content="https://iamtatsuki05.github.io/baseline-profiler/preview.png">
+    <link rel="icon" href="./mark.svg">
+    <link rel="stylesheet" href="./site.css">
+  </head>
+  <body>
+    <header class="wrap top">
+      <a class="brand" href="./"><img alt="" src="./mark.svg" width="37" height="37">Baseline Profiler</a>
+      <nav aria-label="Main">
+        <a href="./demo/">Demo</a>
+        <a href="./docs/">Docs</a>
+        <a href="./docs/quickstart.ja.html" lang="ja">日本語</a>
+        <a href="https://github.com/iamtatsuki05/baseline-profiler" class="git">GitHub <span aria-hidden="true">↗</span></a>
+      </nav>
+    </header>
+    <main>
+      <section class="wrap hero">
+        <div class="intro">
+          <div class="eyebrow"><span class="signal"></span> Python profiler <b>/</b> Open source</div>
+          <h1>From a slow run<br>to a <em>line of code.</em></h1>
+          <p>Trace Python calls, compare runs and see what changed. Explore the same recording in your browser or from the Rust CLI.</p>
+          <div class="actions">
+            <a class="primary" href="./demo/">Explore a trace <span aria-hidden="true">↗</span></a>
+            <a href="#start">Get started <span aria-hidden="true">↓</span></a>
+          </div>
+        </div>
+        <div class="instrument">
+          <div id="trace"></div>
+          <div class="hint"><span>Choose a call to see its source.</span><a href="./report.json" download>Download JSON ↓</a></div>
+        </div>
+      </section>
+      <section class="examples">
+        <div class="wrap examples-row">
+          <h2>Recorded examples</h2>
+          <a href="./demo/"><small>01</small> Batch job <span>↗</span></a>
+          <a href="./demo/?sample=api"><small>02</small> Web API <span>↗</span></a>
+          <a href="./demo/?sample=qa"><small>03</small> Question answering <span>↗</span></a>
+        </div>
+      </section>
+      <section id="start" class="wrap guide">
+        <div>
+          <p class="section-id">Get started</p>
+          <h2>Record your own run.</h2>
+          <p>Build the profiler from source with Rust and Bun. The Python package is being prepared for its first release.</p>
+          <div class="links"><a href="./docs/quickstart.html">Quick start →</a><a href="./docs/release-notes.html">Release notes →</a></div>
+        </div>
+        <div class="terminal">
+          <div class="switch"><div role="group" aria-label="Example commands">
+            <button data-example="build" aria-pressed="true">Build</button>
+            <button data-example="trace" aria-pressed="false">Profile</button>
+            <button data-example="agent" aria-pressed="false">Agent</button>
+          </div><button id="copy" type="button">Copy</button></div>
+          <pre><code id="commands">git clone https://github.com/iamtatsuki05/baseline-profiler
+cd baseline-profiler
+(cd web &amp;&amp; bun install --frozen-lockfile &amp;&amp; bun run build)
+cargo build --release --locked
+export PATH="$PWD/target/release:$PATH"</code></pre>
+          <div id="tip">Run each step in the same shell on macOS or Linux.</div>
+        </div>
+      </section>
+      <section class="wrap walkthrough">
+        <div>
+          <p class="section-id">System demonstration</p>
+          <h2>What did the faster run skip?</h2>
+          <p>Two runs return two answers. One reads only half the input windows. Restore the missing windows and see when the answer changes, using saved predictions.</p>
+          <div class="links"><a href="./demo/?sample=qa">Open QA example →</a><a href="https://github.com/iamtatsuki05/baseline-profiler/blob/main/research/qa/RESULTS.md">Read the study ↗</a></div>
+        </div>
+        <video controls playsinline preload="none" poster="./poster.png" aria-label="Recorded question answering workflow, with English on-screen explanations" src="./demo.mp4"></video>
+      </section>
+    </main>
+    <footer>
+      <div class="wrap foot">
+        <a class="brand" href="./"><img alt="" src="./mark.svg" width="32" height="32">Baseline Profiler</a>
+        <a href="./baseline-profiler.html" download>Offline viewer ↓</a>
+        <a href="./docs/agent.html">Agent guide</a>
+        <a href="https://github.com/iamtatsuki05/baseline-profiler/issues">Issues</a>
+        <a href="https://github.com/iamtatsuki05/baseline-profiler/blob/main/LICENSE">MIT License</a>
+      </div>
+    </footer>
+    <script type="module" src="./landing.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,34 @@
+WEBVTT
+
+00:00:00.028 --> 00:00:08.839
+A faster run can hide a smaller input. Inspect the evidence before accepting the gain.
+
+00:00:08.839 --> 00:00:19.029
+This real CPU pilot keeps two questions, but the first-window variant processes fewer windows.
+
+00:00:19.029 --> 00:00:28.838
+Recorded stage spans connect the run to its captured implementation. These are pilot observations.
+
+00:00:28.838 --> 00:00:37.915
+This redistributable synthetic example places the annotated answer in a later window.
+
+00:00:37.915 --> 00:00:48.122
+The annotated answer is outside the retained input. A prediction still exists.
+
+00:00:48.122 --> 00:00:58.324
+The replayed answer changes, while the annotated answer remains outside the retained input.
+
+00:00:58.324 --> 00:01:08.607
+Mira Chen is now covered, and the replay reproduces the full-window prediction.
+
+00:01:08.607 --> 00:01:19.058
+Replay selects among frozen scores. It does not rerun inference or estimate intermediate latency.
+
+00:01:19.058 --> 00:01:29.224
+Open the captured source at the recorded stage. Source and event remain linked.
+
+00:01:29.224 --> 00:01:39.451
+The saved run exposes metrics, profile events, sources, and QA candidates as structured JSON.
+
+00:01:39.451 --> 00:01:47.032
+Connect timing, input coverage, predictions, and code — before accepting a faster run.

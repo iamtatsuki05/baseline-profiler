@@ -1,0 +1,29 @@
+:root,[data-bs-theme=light] {
+  --bs-body-bg:#f8f9f4;
+  --bs-body-color:#18201d;
+  --bs-link-color-rgb:26,103,72;
+  --bs-link-hover-color-rgb:23,74,54;
+  --bs-border-color:#d6ded6;
+}
+[data-bs-theme=dark] {
+  --bs-body-bg:#131715;
+  --bs-body-color:#e2e8e2;
+  --bs-link-color-rgb:196,247,112;
+  --bs-link-hover-color-rgb:218,255,171;
+}
+body {font-family:system-ui,sans-serif;line-height:1.65}
+body::before {background:var(--bs-body-bg)}
+.navbar.fixed-top.bg-primary {background:#131916!important;padding-block:12px;font-size:.89rem}
+.navbar .navbar-brand {font-weight:750;letter-spacing:-.03em}
+.navbar .navbar-brand::before {content:'///';color:#c4f770;font-style:italic;margin-right:10px;letter-spacing:-.08em}
+body > .container {margin-top:2.5rem}
+h1,h2,h3 {letter-spacing:-.035em;font-weight:700}
+h1 {font-size:clamp(30px,4vw,42px);margin-bottom:1rem}
+h2 {font-size:1.6rem;margin-top:2rem}
+h3 {font-size:1.25rem;margin-top:1.6rem}
+a {text-underline-offset:.18em}
+.bs-sidebar.card {border:0;border-left:1px solid var(--bs-border-color);border-radius:0;background:transparent!important}
+.bs-sidebar .nav-link {font-size:.93rem;color:rgb(var(--bs-link-color-rgb))}
+.bs-sidebar .nav-link.active {color:var(--bs-body-color)}
+pre {border:0;border-radius:9px}
+pre code {color:#e9f3e4;background:#161c19;padding:18px;font-size:13px;line-height:1.7}

@@ -1,0 +1,45 @@
+site_name: Baseline Profiler
+site_description: Inspect recorded Python execution and compare experiment runs.
+repo_url: https://github.com/iamtatsuki05/baseline-profiler
+repo_name: baseline-profiler
+edit_uri: edit/main/docs/
+docs_dir: docs
+site_dir: site
+use_directory_urls: false
+exclude_docs: |
+  requirements.in
+  requirements.txt
+extra_css:
+  - prof.css
+theme:
+  name: mkdocs
+  highlightjs: false
+  color_mode: auto
+  user_color_mode_toggle: true
+nav:
+  - Overview: index.md
+  - Start:
+      - Quickstart: quickstart.md
+      - 日本語: quickstart.ja.md
+  - Guides:
+      - Capture Python: capture.md
+      - Inspect a profile: inspect.md
+      - Web dashboard: web.md
+      - CLI and server: cli-server.md
+      - Monitor a process: monitor.md
+      - Agent workflow: agent.md
+      - Integrations: integrations.md
+  - Reference:
+      - Data format: data-format.md
+      - Architecture: architecture.md
+  - Releases:
+      - 0.1.0 preview: release-notes.md
+      - Packaging and publishing: releasing.md
+  - Roadmap: roadmap.md
+validation:
+  nav:
+    omitted_files: warn
+    not_found: warn
+  links:
+    not_found: warn
+    anchors: warn
