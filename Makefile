@@ -1,7 +1,7 @@
 PYTHON ?= python3
 DOCS_PYTHON ?= .venv-docs/bin/python
 
-.PHONY: check check-web check-rust check-python docs-install docs docs-serve
+.PHONY: build build-web web-deps check check-web check-rust check-python docs-install docs docs-serve
 
 check:
 	$(MAKE) check-web
@@ -9,11 +9,23 @@ check:
 	$(MAKE) check-python
 	$(MAKE) docs
 
-check-web:
+# Keep the Apple SDK linker ahead of Nix cc, as in serve.sh.
+ifeq ($(shell uname -s),Darwin)
+BUILD_ENV = PATH="/usr/bin:/bin:$$PATH"
+endif
+
+build: build-web
+	$(BUILD_ENV) cargo build --release --locked
+
+web-deps:
 	cd web && bun install --frozen-lockfile
+
+build-web: web-deps
+	cd web && bun run build
+
+check-web: build-web
 	cd web && bun run typecheck
 	cd web && bun run test
-	cd web && bun run build
 	cd web && bun run offline
 
 check-rust:
@@ -40,12 +52,11 @@ docs-serve:
 
 .PHONY: pages dist
 
-pages: docs
-	cd web && bun install --frozen-lockfile && bun run offline && bun run pages
+pages: docs web-deps
+	cd web && bun run offline && bun run pages
 	$(PYTHON) scripts/check-docs.py pages
 
-dist:
-	cd web && bun install --frozen-lockfile && bun run build
+dist: build-web
 	RUSTFLAGS="--remap-path-prefix=$$HOME=/build/home --remap-path-prefix=$$PWD=/build/source" uv build --no-sources --python 3.13
 	uvx --from twine==6.2.0 twine check --strict dist/*
 	uv run --no-project --python 3.13 scripts/check-package.py --dist dist --python 3.13

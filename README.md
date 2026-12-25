@@ -32,13 +32,12 @@ The examples run in your browser. [Download the standalone viewer](https://iamta
 
 ## Start locally
 
-**0.1.0 is in preparation.** The package has not been published to PyPI. To build the CLI and its embedded viewer, use Rust, Bun 1.5.0 and Python 3.9+ on macOS or Linux.
+**0.1.0 is in preparation.** The package has not been published to PyPI. To build the CLI and its embedded viewer, use Make, Rust, Bun 1.5.0 and Python 3.9+ on macOS or Linux.
 
 ```sh
 git clone https://github.com/iamtatsuki05/baseline-profiler
 cd baseline-profiler
-(cd web && bun install --frozen-lockfile && bun run build)
-cargo build --release --locked
+make build
 export PATH="$PWD/target/release:$PATH"
 
 prof --trace python --output run.json python/examples/report.py

@@ -4,17 +4,13 @@ Build Baseline Profiler, open the browser, and load recorded results. This tutor
 
 ## Build the app
 
-Start in a checkout of this repository. You need Rust with Cargo and Bun 1.5.0.
+Start in a checkout of this repository. You need Make, Rust with Cargo and Bun 1.5.0.
 
 ```sh
-cd web
-bun install --frozen-lockfile
-bun run build
-cd ..
-cargo build --release --locked
+make build
 ```
 
-The executable is `target/release/prof`. The web build is embedded in that executable. If you change the browser code, run both builds again.
+The executable is `target/release/prof`. The build installs locked web dependencies, bundles the viewer and embeds it in the Rust binary. Run `make build` again after changing the browser code.
 
 ## Start a local server
 

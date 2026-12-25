@@ -9,10 +9,7 @@ The distribution contains the Python SDK, the `prof` executable and the dashboar
 Use uv, Bun 1.5.0, Rust 1.100.1 and a C build toolchain. From the repository root, run `make dist` or build the UI before the distribution.
 
 ```sh
-cd web
-bun install --frozen-lockfile
-bun run build
-cd ..
+make build-web
 RUSTFLAGS="--remap-path-prefix=$HOME=/build/home --remap-path-prefix=$PWD=/build/source" uv build --no-sources --python 3.13
 uvx --from twine==6.2.0 twine check --strict dist/*
 uv run --no-project --python 3.13 scripts/check-package.py --dist dist --python 3.13
