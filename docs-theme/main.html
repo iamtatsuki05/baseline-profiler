@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+
+{% block extrahead %}
+  {{ super() }}
+  {# MkDocs switches these sheets even without Highlight.js. Inlining keeps both palettes ready. #}
+  <style id="hljs-light">{% include "light.css" %}</style>
+  <style id="hljs-dark">{% include "dark.css" %}</style>
+{% endblock %}

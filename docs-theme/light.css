@@ -1,0 +1,16 @@
+:root {
+  --page: #ffffff;
+  --heading: #162321;
+  --text: #2d3b41;
+  --muted: #51616a;
+  --panel: #f3f6f7;
+  --rule: #d8e0e3;
+  --link: #096347;
+  --hover: #064531;
+  --current: #e1f4e9;
+  --inline: #164d63;
+  --inline-bg: #edf3f7;
+  --code: #e8f2f5;
+  --code-bg: #17232c;
+  --focus: #0969ba;
+}
