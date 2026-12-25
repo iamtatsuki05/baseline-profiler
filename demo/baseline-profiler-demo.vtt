@@ -1,34 +1,136 @@
 WEBVTT
 
-00:00:00.028 --> 00:00:08.839
-A faster run can hide a smaller input. Inspect the evidence before accepting the gain.
+00:00.417 --> 00:02.967
+Two runs answer the same two questions.
 
-00:00:08.839 --> 00:00:19.029
-This real CPU pilot keeps two questions, but the first-window variant processes fewer windows.
+00:03.217 --> 00:04.567
+One finishes sooner.
 
-00:00:19.029 --> 00:00:28.838
-Recorded stage spans connect the run to its captured implementation. These are pilot observations.
+00:04.977 --> 00:07.207
+But did the model read the same text?
 
-00:00:28.838 --> 00:00:37.915
-This redistributable synthetic example places the annotated answer in a later window.
+00:07.537 --> 00:10.087
+Here's how to check
+with Baseline Profiler.
 
-00:00:37.915 --> 00:00:48.122
-The annotated answer is outside the retained input. A prediction still exists.
+00:10.250 --> 00:14.360
+Let's compare two recorded runs
+on short and long passages.
 
-00:00:48.122 --> 00:00:58.324
-The replayed answer changes, while the annotated answer remains outside the retained input.
+00:14.490 --> 00:17.120
+Both use the same model and fixed padding.
 
-00:00:58.324 --> 00:01:08.607
-Mira Chen is now covered, and the replay reproduces the full-window prediction.
+00:17.530 --> 00:19.030
+Look at the window count.
 
-00:01:08.607 --> 00:01:19.058
-Replay selects among frozen scores. It does not rerun inference or estimate intermediate latency.
+00:19.050 --> 00:21.750
+The first run processes four windows.
 
-00:01:19.058 --> 00:01:29.224
-Open the captured source at the recorded stage. Source and event remain linked.
+00:21.770 --> 00:24.320
+The faster one processes just two.
 
-00:01:29.224 --> 00:01:39.451
-The saved run exposes metrics, profile events, sources, and QA candidates as structured JSON.
+00:24.500 --> 00:28.720
+A window is the part of a passage
+the model sees at one time.
 
-00:01:39.451 --> 00:01:47.032
-Connect timing, input coverage, predictions, and code — before accepting a faster run.
+00:28.740 --> 00:31.280
+The short passage fits in one window.
+
+00:31.300 --> 00:33.200
+The long one needs three.
+
+00:33.220 --> 00:36.970
+Keeping only the first window
+cuts off the end of the story.
+
+00:37.125 --> 00:38.435
+Here's the question.
+
+00:38.565 --> 00:40.315
+Who founded the observatory?
+
+00:40.805 --> 00:44.555
+With one window, the model picks
+a sentence about notebooks.
+
+00:44.645 --> 00:47.435
+Add a second window,
+and the answer changes.
+
+00:47.525 --> 00:48.715
+It's still wrong.
+
+00:49.045 --> 00:50.475
+Now bring back the third.
+
+00:50.805 --> 00:53.195
+There's the founder, Mira Chen.
+
+00:53.375 --> 00:55.725
+Drag the slider back and forth.
+
+00:55.855 --> 00:59.525
+Each step ranks the candidates
+that were saved during inference.
+
+00:59.615 --> 01:03.925
+You can see exactly when the answer
+changes, without running the model again.
+
+01:04.167 --> 01:05.757
+Where did those windows go?
+
+01:06.087 --> 01:07.837
+Open the recorded source.
+
+01:08.007 --> 01:11.117
+The timeline links each
+stage to the code that ran.
+
+01:11.447 --> 01:14.477
+Here, the tokenizer
+builds all the windows.
+
+01:14.567 --> 01:17.437
+This line selects which
+ones reach the model.
+
+01:17.583 --> 01:21.373
+A coding agent can check the same
+example from the command line.
+
+01:21.503 --> 01:25.173
+With three windows, the winning
+answer comes from window three.
+
+01:25.503 --> 01:29.173
+The command also returns the
+exact character positions.
+
+01:29.333 --> 01:33.763
+Does losing an annotated answer
+always mean the model gets it wrong?
+
+01:34.053 --> 01:38.443
+We joined neighboring paragraphs for a
+stress test with twenty-four questions.
+
+01:38.933 --> 01:41.483
+Ten lost every annotated answer.
+
+01:41.893 --> 01:44.123
+Five went from right to wrong.
+
+01:44.453 --> 01:46.123
+Four were already wrong.
+
+01:46.533 --> 01:50.123
+One stayed correct because the
+same answer appeared elsewhere.
+
+01:50.375 --> 01:52.765
+Try the recorded example in your browser.
+
+01:53.095 --> 01:58.215
+Then open your own profile, and check
+what changed before you call it a speedup.

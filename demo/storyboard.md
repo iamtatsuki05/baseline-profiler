@@ -1,4 +1,4 @@
-# Baseline Profiler: recording storyboard
+# Rehearsal storyboard for the silent UI capture
 
 Target: approximately 120 seconds, silent, English captions, actual application interaction.
 
