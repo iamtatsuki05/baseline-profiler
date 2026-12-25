@@ -80,8 +80,40 @@ try {
   await page.getByRole('button', { name: 'Agent', exact: true }).click()
   assert.match(await page.locator('#commands').innerText(), /prof explain/)
   assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth))
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.goto(base + 'docs/quickstart.html')
+  const theme = page.locator('#theme-menu')
+  const choose = async (mode: string) => {
+    await theme.click()
+    await page.locator(`[data-bs-theme-value="${mode}"]`).click()
+  }
+  const palette = () =>
+    page.evaluate(() => {
+      const body = getComputedStyle(document.body)
+      const code = getComputedStyle(document.querySelector('pre code')!)
+      return [body.backgroundColor, body.color, code.backgroundColor, code.color]
+    })
+  const light = await palette()
+  await choose('dark')
+  await page.waitForFunction(() => document.documentElement.dataset.bsTheme === 'dark')
+  await page.reload()
+  assert.equal(await page.locator('html').getAttribute('data-bs-theme'), 'dark')
+  const dark = await palette()
+  assert(
+    dark.every((color, i) => color !== light[i]),
+    'Both page and code colors must switch',
+  )
+  await choose('light')
+  assert.deepEqual(await palette(), light)
+  await choose('auto')
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.waitForFunction(() => document.documentElement.dataset.bsTheme === 'dark')
+  assert.deepEqual(await palette(), dark)
   assert.deepEqual(errors, [])
-  console.log('Project page passed: source links, API axes, QA replay and mobile navigation.')
+  console.log(
+    'Project page passed: source links, API axes, QA replay, mobile navigation and documentation themes.',
+  )
 } finally {
   await browser.close()
   server?.httpServer.close()
