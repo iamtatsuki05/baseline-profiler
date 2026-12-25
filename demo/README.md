@@ -1,20 +1,31 @@
-# Local demo recording
+# Baseline Profiler demo
 
-The recording uses the running application and imported measured runs. It does not fabricate results or generate audio. Caption overlays are presentation-only and do not alter app data.
+[Watch the narrated walkthrough](https://iamtatsuki05.github.io/baseline-profiler/demo.mp4) · [Try the example](https://iamtatsuki05.github.io/baseline-profiler/demo/?sample=qa)
 
-Prerequisites: Bun 1.5.0, Playwright with Chromium, and FFmpeg. Run `bun install --frozen-lockfile` in `web`, then `bunx playwright install chromium`. Start the app on port 4173 with `bun run dev -- --port 4173` in `web`. In another terminal at the repository root, run the following commands.
+The public video runs for 1 minute 59 seconds. It uses the ElevenLabs Bella stock voice for English narration. The on-screen notes highlight key steps. The MP4 contains English subtitles and nine chapters. The project page also serves the subtitles as WebVTT for browsers that use a separate captions track.
+
+The video follows the recorded `synthetic-late` example from a run comparison into the selected windows, model predictions and Python source. It uses captured UI states with edited cursor movements and zooms. The terminal sequence presents selected fields from the actual CLI output. Restoring a window ranks saved candidates without rerunning the model. The 24-question stress test is separate from the two-question example. See the [pilot results](../research/qa/RESULTS.md).
+
+## Check a public cut
+
+Keep `baseline-profiler-demo.mp4`, its matching `.vtt` and `preview.png` together. Extract the web captions from the final MP4 using FFmpeg, verify the streams and decode the recording. Run from the repository root.
+
+```sh
+ffmpeg -i demo/baseline-profiler-demo.mp4 -map 0:s:0 -f webvtt demo/baseline-profiler-demo.vtt
+python3 demo/verify.py demo/baseline-profiler-demo.mp4
+ffmpeg -v error -xerror -i demo/baseline-profiler-demo.mp4 -f null -
+```
+
+## Record a silent rehearsal
+
+The screen capture scripts make a separate silent take for reviewing the UI. They do not generate the narrated edit. Use Bun 1.5.0, Chromium, Python and FFmpeg. Run `make build-web` at the repository root. In `web/`, run `bunx playwright install chromium` and then `bun run dev --port 4173`.
+
+In another terminal at the repository root, run the following commands. Replace `RECORDED_FILE.webm` with the file printed by the recorder.
 
 ```sh
 DEMO_URL='http://127.0.0.1:4173/?demo&run=1' bun demo/record.mjs
-# Use the raw .webm path printed by the recorder:
 sh demo/encode.sh artifacts/raw/RECORDED_FILE.webm
 python3 demo/captions.py
 ```
 
-Optional `PLAYWRIGHT_MODULE` supplies an existing Playwright module path; optional `CHROMIUM_PATH` selects an installed Chromium executable. No browser account or credentials are used.
-
-This independent exploratory CPU pilot is not confirmation pair 1. The demo uses the redistributable synthetic example `synthetic-late`, whose late annotated span is absent from the first window. The candidate scores come from actual model inference. Prefix replay selects among frozen candidates; it neither reruns the model nor estimates latency for intermediate prefixes. Measured full-run metrics cover both bundled questions; they are not per-question latency or a confirmed speedup result.
-
-The deliverable is a silent H.264 MP4 with English captions, under 150 seconds. The raw recording, scene screenshots, contact sheet, frame probes, and JSON verification are private artifacts next to this script.
-
-Verification uses FFprobe for duration, dimensions, codec, and audio-stream absence, then fully decodes the MP4. The 10-second contact sheet is accompanied by one screenshot per scene. `REHEARSE=1` shortens caption holds for a control-flow rehearsal; rehearsal output is not the deliverable.
+The silent MP4, captions and verification report stay under `artifacts/`. Use `REHEARSE=1` only for a short control-flow check. That capture is too short for the duration check.
