@@ -42,10 +42,7 @@ jobs:
         with:
           bun-version: '1.5.0'
       - name: Build embedded dashboard
-        working-directory: web
-        run: |
-          bun install --frozen-lockfile
-          bun run build
+        run: make build-web
       - name: Install Rust for macOS
         if: runner.os == 'macOS'
         run: |

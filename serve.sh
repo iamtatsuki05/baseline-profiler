@@ -6,7 +6,7 @@ if [ "$(uname -s)" = Darwin ]; then
     export PATH="/usr/bin:/bin:$PATH"
 fi
 if [ ! -f web/dist/index.html ]; then
-    echo "Build the web assets first with (cd web && bun install --frozen-lockfile && bun run build)" >&2
+    echo "Build the web assets first with make build-web" >&2
     exit 1
 fi
 exec cargo run --locked --bin prof -- serve "$@"

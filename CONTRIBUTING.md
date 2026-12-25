@@ -10,17 +10,13 @@ Wait for CI on the current head and resolve review findings before merging throu
 
 ## Build from source
 
-You need Rust with Cargo, Bun 1.5.0, and Python 3 for the Python and documentation checks. Node.js 24 is used by the Vitest test runner. Work from the repository root.
+You need Make, Rust with Cargo, Bun 1.5.0, and Python 3 for the Python and documentation checks. Node.js 24 is used by the Vitest test runner. Work from the repository root.
 
 ```sh
-cd web
-bun install --frozen-lockfile
-bun run build
-cd ..
-cargo build --release --locked
+make build
 ```
 
-Build the web app before Rust. The server embeds `web/dist`; a Rust rebuild alone does not rebuild the browser. Start a local workspace with `./target/release/prof serve --data-dir .prof`.
+`make build` installs locked dependencies, builds the viewer with Vite, then compiles the release binary with the viewer embedded. Use `make build-web` for just the web assets. Start a local workspace with `./target/release/prof serve --data-dir .prof`.
 
 ## Run checks
 

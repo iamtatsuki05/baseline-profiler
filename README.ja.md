@@ -32,13 +32,12 @@
 
 ## 手元で使う
 
-**0.1.0 はリリース準備中です。** PyPI には未公開です。macOS または Linux に Rust、Bun 1.5.0、Python 3.9 以上を用意して、閲覧画面を組み込んだ CLI をビルドします。
+**0.1.0 はリリース準備中です。** PyPI には未公開です。macOS または Linux に Make、Rust、Bun 1.5.0、Python 3.9 以上を用意して、閲覧画面を組み込んだ CLI をビルドします。
 
 ```sh
 git clone https://github.com/iamtatsuki05/baseline-profiler
 cd baseline-profiler
-(cd web && bun install --frozen-lockfile && bun run build)
-cargo build --release --locked
+make build
 export PATH="$PWD/target/release:$PATH"
 
 prof --trace python --output run.json python/examples/report.py

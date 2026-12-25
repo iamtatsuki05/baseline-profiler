@@ -4,17 +4,13 @@ Baseline Profiler をビルドし、ブラウザで実行結果を開きます�
 
 ## アプリをビルドする
 
-取得済みのリポジトリで実行します。Rust と Cargo、Bun 1.5.0 が必要です。
+取得済みのリポジトリで実行します。Make、Rust と Cargo、Bun 1.5.0 が必要です。
 
 ```sh
-cd web
-bun install --frozen-lockfile
-bun run build
-cd ..
-cargo build --release --locked
+make build
 ```
 
-実行ファイルは `target/release/prof` に生成されます。画面のビルド結果もこのファイルに含まれます。画面のコードを変更した場合は、両方を再ビルドしてください。
+実行ファイルは `target/release/prof` に生成されます。画面のビルド結果もこのファイルに含まれます。画面のコードを変更した場合も、`make build` で更新できます。
 
 ## ローカルサーバーを起動する
 
