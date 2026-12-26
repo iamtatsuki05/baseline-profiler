@@ -1,5 +1,7 @@
 # Rust capture cost
 
+The [Linux clock study](clocks/README.md) compares monotonic timestamps with CPU counters. Its [paired results](clocks/results.md) measure full capture.
+
 The [clock and queue benchmark](transport/README.md) measures the cost of recording and processing every transition on Linux.
 
 The [Linux measurements](linux/README.md) cover hook cost, Cargo startup, symbol resolution and the 10% target.
