@@ -237,12 +237,17 @@ impl Timeline {
         }
         let stamp = |call: &Call| (call.start, call.id);
         let tail = self.calls.len() - self.suffix;
-        // Select boundaries on compact keys. Each retained frame moves at
-        // most once per pass, independent of the partitioning order.
-        self.keys.clear();
-        self.keys.extend(self.calls.iter().map(stamp));
-        let upper = *self.keys.select_nth_unstable(tail).1;
-        let lower = *self.keys[..tail].select_nth_unstable(self.prefix).1;
+        // An ordered stream has both boundary keys in place. Nested calls
+        // and multiple queues can finish out of order, even at equal times.
+        let (lower, upper) = if self.calls.is_sorted_by_key(stamp) {
+            (stamp(&self.calls[self.prefix]), stamp(&self.calls[tail]))
+        } else {
+            self.keys.clear();
+            self.keys.extend(self.calls.iter().map(stamp));
+            let upper = *self.keys.select_nth_unstable(tail).1;
+            let lower = *self.keys[..tail].select_nth_unstable(self.prefix).1;
+            (lower, upper)
+        };
         let edge = |c: &Call| stamp(c) < lower || stamp(c) >= upper;
         let budget = self.limit - self.prefix - self.suffix;
         if budget == 0 {
@@ -797,6 +802,38 @@ mod tests {
         assert_eq!(c.lost, 2);
         let (totals, _) = c.finish();
         assert!(totals.is_empty());
+    }
+
+    #[test]
+    fn sorted_and_shuffled_batches_keep_the_same_ties_and_spike() {
+        for limit in [1, 2, 3, 9, 23, 257, 20_000] {
+            let compact = |reversed: bool| {
+                let mut timeline = Timeline::new(limit);
+                let len = 2 * limit as u64;
+                for i in 0..len {
+                    let id = if reversed { len - 1 - i } else { i };
+                    let own = if id == len / 2 { 1000 } else { id % 7 };
+                    timeline.push(Call {
+                        id,
+                        pc: 1,
+                        thread: 1,
+                        parent: None,
+                        start: id / 3,
+                        elapsed: Some(own),
+                        own,
+                    });
+                }
+                if !reversed {
+                    assert_eq!(timeline.keys.capacity(), 0);
+                }
+                timeline
+                    .into_calls()
+                    .into_iter()
+                    .map(|c| c.id)
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(compact(false), compact(true));
+        }
     }
 
     #[test]
