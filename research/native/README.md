@@ -1,5 +1,7 @@
 # Rust capture cost
 
+The [clock and queue benchmark](transport/README.md) measures the cost of recording and processing every transition on Linux.
+
 The [Linux measurements](linux/README.md) cover hook cost, Cargo startup, symbol resolution and the 10% target.
 
 See the [follow-up on reader performance](reader/README.md) for the Linux and macOS loop results and new application measurements. The [GPT-2 benchmark](../gpu/README.md) reports synchronized GPU workloads and command times separately.
