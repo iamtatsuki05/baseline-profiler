@@ -1,3 +1,4 @@
+import { duration } from './duration'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { SavedRun, Run, Profile, TraceEvent, Scalar, AsyncTask } from '../types'
 import { QaReplay } from './qa'
@@ -8,12 +9,6 @@ import './console.css'
 type Page = 'Runs' | 'Profile' | 'System' | 'QA'
 type View = 'Timeline' | 'Calls' | 'Tasks' | 'System' | 'Agent JSON'
 const colors = ['#c2f87a', '#71cafa', '#b29aff', '#ffa36f', '#f1cc71']
-const duration = (ns: number) =>
-  ns >= 1e9
-    ? `${(ns / 1e9).toFixed(2)} s`
-    : ns >= 1e6
-      ? `${(ns / 1e6).toFixed(2)} ms`
-      : `${(ns / 1e3).toFixed(1)} µs`
 const number = (n: number) =>
   Number.isInteger(n)
     ? n.toLocaleString('en-US')
@@ -793,7 +788,7 @@ function Inspector({
   const derived = useMemo(() => (profile ? profileIndex(profile) : undefined), [profile])
   const [view, setView] = useState<View>(initialView)
   const [selected, setSelected] = useState(initialEvent ?? derived?.firstEvent)
-  const [zoom, setZoom] = useState<[number, number]>([0, profile?.duration_ns || 1])
+  const [zoom, setZoom] = useState<[number, number]>(derived?.initialRange ?? [0, 1])
   const [search, setSearch] = useState('')
   const event = selected === undefined ? undefined : derived?.byId.get(selected)
   const [file, setFile] = useState(event?.file ?? derived?.sourceFiles[0] ?? '')
@@ -983,7 +978,7 @@ function Inspector({
           <>
             <div class="pc-row pc-timeline-tools">
               <span class="pc-dim">
-                {duration(zoom[0])} – {duration(zoom[1])}
+                {duration(zoom[0], zoom[1] - zoom[0])} – {duration(zoom[1], zoom[1] - zoom[0])}
               </span>
               <button
                 class="pc-push"
@@ -1010,7 +1005,9 @@ function Inspector({
               <div class="pc-timeline" style={{ height: Math.max(130, total * 30 + 35) }}>
                 {[0, 1, 2, 3, 4].map((t) => (
                   <div class="pc-time-grid" key={t} style={{ left: `${t * 25}%` }}>
-                    <span>{duration(zoom[0] + ((zoom[1] - zoom[0]) * t) / 4)}</span>
+                    <span>
+                      {duration(zoom[0] + ((zoom[1] - zoom[0]) * t) / 4, (zoom[1] - zoom[0]) / 4)}
+                    </span>
                   </div>
                 ))}
                 {threads.map((t) => (

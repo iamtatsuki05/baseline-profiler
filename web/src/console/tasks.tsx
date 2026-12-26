@@ -1,3 +1,4 @@
+import { duration } from './duration'
 import { useMemo, useState } from 'preact/hooks'
 import type { AsyncTask, Profile, TraceEvent } from '../types'
 
@@ -33,13 +34,6 @@ export function firstTaskEvents(events: TraceEvent[]) {
   }
   return first
 }
-
-const duration = (ns: number) =>
-  ns >= 1e9
-    ? `${(ns / 1e9).toFixed(2)} s`
-    : ns >= 1e6
-      ? `${(ns / 1e6).toFixed(2)} ms`
-      : `${(ns / 1e3).toFixed(1)} µs`
 
 export function Tasks({
   profile,
