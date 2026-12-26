@@ -101,3 +101,5 @@ CSV, nonfinite values, successful query output, and subprocess timeout cleanup. 
 series and monotonic timestamps. Linux GPU parsing is fixture-tested; hardware
 availability must be verified on a Linux NVIDIA machine before claiming live
 GPU validation.
+
+Long recordings keep at most 100,000 points per series. Older points are progressively thinned while preserving the first point and the latest observation. The field `sampling_stride` reports this thinning factor and `point_limit_reached` indicates that compaction occurred. Use the timestamps for actual spacing. The monitor targets a 250 ms cycle including collection time, although slow sensors and scheduling can extend it.
