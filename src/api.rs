@@ -3,7 +3,7 @@ use crate::{
     store::{self, Error, Store},
 };
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::{DefaultBodyLimit, Path, Request, State},
     http::{HeaderMap, StatusCode, header},
     middleware::{self, Next},
@@ -41,9 +41,12 @@ impl IntoResponse for Error {
 }
 async fn add_runs(
     State(db): State<Store>,
+    Extension(limit): Extension<ProfileLimit>,
     Json(batch): Json<Batch>,
 ) -> Result<impl IntoResponse, Error> {
-    let ids = db.query(move |conn, _| store::insert(conn, batch)).await?;
+    let ids = db
+        .query(move |conn, _| store::insert_with_limit(conn, batch, limit.0))
+        .await?;
     Ok((StatusCode::CREATED, Json(json!({"ids":ids}))))
 }
 async fn list_runs(State(db): State<Store>) -> Result<impl IntoResponse, Error> {
@@ -93,7 +96,15 @@ pub(crate) async fn protect(req: Request, next: Next) -> Response {
     response
 }
 
+#[derive(Clone, Copy)]
+pub struct ProfileLimit(pub usize);
+
+#[cfg(test)]
 pub fn router(db: Store) -> Router {
+    router_with_limit(db, ProfileLimit(4_194_304))
+}
+pub fn router_with_limit(db: Store, limit: ProfileLimit) -> Router {
+    let body_limit = (limit.0 + 1_048_576).max(16_777_216);
     let admin_routes = Router::new()
         .route("/runs", get(list_runs).post(add_runs))
         .route("/shares", get(list_links).post(publish))
@@ -104,12 +115,13 @@ pub fn router(db: Store) -> Router {
             "/api/v1",
             admin_routes
                 .route("/shared", get(read_share))
-                .layer(DefaultBodyLimit::max(1_048_576)),
+                .layer(DefaultBodyLimit::max(body_limit)),
         )
         .route(
             "/api/v2/{*path}",
-            any(crate::v2::handle).layer(DefaultBodyLimit::max(16_777_216)),
+            any(crate::v2::handle).layer(DefaultBodyLimit::max(body_limit)),
         )
         .layer(middleware::from_fn(protect))
+        .layer(Extension(limit))
         .with_state(db)
 }

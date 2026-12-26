@@ -16,7 +16,7 @@ A run is a JSON object. The same fields describe imported results and captured p
 
 `name`, `args`, and `metrics` are required. Metrics must not be empty. JSON does not allow `NaN` or infinity. Arguments are scalar values, not arrays or nested objects. Put structured records in `profile` or `evidence`.
 
-The API limits a profile and an evidence object to 4 MiB each, with a 16 MiB limit on a v2 import batch. Additional field validation applies at import. See the [server guide](cli-server.md) for request envelopes and error handling.
+By default the API limits a profile and an evidence object to 4 MiB each, with a 16 MiB request limit. A server administrator can [increase the profile limit](cli-server.md#import-sizes) independently. Additional field validation applies at import. See the [server guide](cli-server.md) for request envelopes and error handling.
 
 ## Profile schema 1
 

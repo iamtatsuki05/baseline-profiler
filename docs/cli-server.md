@@ -63,7 +63,7 @@ printf '%s\n' '{"name":"trial","args":{"batch":2},"metrics":{"ms":10}}' |
   prof import --project 1 --group 1 --request-id import-2 --json
 ```
 
-`-` selects standard input explicitly. Omitted input also selects standard input. The client rejects interactive terminal input rather than prompting. Imports accept 1 to 100 runs and at most 16 MiB of input.
+`-` selects standard input explicitly. Omitted input also selects standard input. The client rejects interactive terminal input rather than prompting. Imports accept 1 to 100 runs. See [import sizes](#import-sizes) for the client and server limits.
 
 ## Scoped keys
 
@@ -105,3 +105,20 @@ prof import run.json --project 1 --group 2 --dry-run --json
 ## Verification
 
 `cargo test --test cli_commands` runs the compiled CLI against loopback HTTP fixtures and a temporary real server. The real-server test creates projects and groups, imports private data, moves and stars runs, compares a share preview with its issued snapshot, revokes a share and a key, checks scoped reads and denied writes, and exports the recorded run. It stops its server and removes its temporary workspace on completion.
+
+## Import sizes
+
+By default, both API versions accept request bodies up to 16 MiB. Each profile and evidence object remains limited to 4 MiB. A request that exceeds either limit fails without partially importing its runs. For larger local recordings, use the offline viewer or reduce the retained detail budget.
+
+Scoped readers without private access receive projected records. Their arguments, context, profile and evidence are removed in the database query before JSON decoding.
+
+For a trusted workspace that needs profiles larger than 4 MiB, start it with
+`prof serve --max-profile-mib 16`. The value accepts 4 through 64 MiB and applies
+to each run's profile on both API versions. The default remains 4 MiB. Evidence
+objects remain limited to 4 MiB. The request budget is the larger of 16 MiB and
+the configured profile limit plus 1 MiB, so upload large runs individually.
+This option increases peak request memory. Shared snapshots remain limited to 1 MiB.
+Check `max_profile_bytes` in `prof capabilities --json` to see the active profile limit.
+
+The import CLI reads at most 65 MiB. The receiving server enforces its configured
+request and profile limits, including when a CLI uses the higher local ceiling.
