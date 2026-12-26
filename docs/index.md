@@ -13,6 +13,7 @@ The [browser guide](web.md) explains the views and selection controls. The [CLI 
 ## Record and investigate
 
 - [Capture a Python program](capture.md).
+- [Record a Rust program](rust.md).
 - [Inspect a saved profile](inspect.md).
 - [Record system measurements](monitor.md).
 - [Connect application code](integrations.md).

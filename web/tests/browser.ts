@@ -112,6 +112,31 @@ try {
       .innerText(),
     'Mira Chen',
   )
+  const manifest = resolve('../crates/baseline-profiler/Cargo.toml')
+  const output = execFileSync(
+    'cargo',
+    ['run', '--quiet', '--locked', '--manifest-path', manifest, '--example', 'report'],
+    { cwd: temp, encoding: 'utf8' },
+  )
+  assert.equal(output.trim(), 'total=528')
+  const input = join(temp, 'run.json')
+  const explain = JSON.parse(
+    execFileSync(binary, ['explain', '--input', input, '--event', '2', '--json'], {
+      encoding: 'utf8',
+    }),
+  )
+  assert.equal(explain.event.name, 'summarize')
+  assert.equal(explain.parent_event.name, 'report')
+  assert.equal(explain.source.callsite.captured, true)
+  const hotspots = JSON.parse(
+    execFileSync(binary, ['hotspots', '--input', input, '--json'], { encoding: 'utf8' }),
+  )
+  assert.equal(hotspots.mode, 'spans')
+  assert.equal(hotspots.total_groups, 4)
+  await local.locator('input[type=file]').setInputFiles(input)
+  await local.getByRole('button', { name: 'Profile daily-report', exact: true }).click()
+  await local.getByRole('button', { name: 'Event 2: summarize', exact: true }).click()
+  await local.locator('.pc-source-active').filter({ hasText: 'run.span("summarize")' }).waitFor()
   await offline.close()
   assert.deepEqual(errors, [])
   console.log(

@@ -24,6 +24,7 @@ nav:
       - 日本語: quickstart.ja.md
   - Guides:
       - Capture Python: capture.md
+      - Record Rust: rust.md
       - Inspect a profile: inspect.md
       - Web dashboard: web.md
       - CLI and server: cli-server.md

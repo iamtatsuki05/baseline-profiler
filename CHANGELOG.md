@@ -8,6 +8,8 @@ The [0.1.0 release preview](docs/release-notes.md) describes the first planned d
 
 ### Added
 
+- An independent [Rust SDK](docs/rust.md) for recording nested synchronous spans, typed arguments, scalar metrics and optional source snapshots.
+
 - A single native Python wheel containing the SDK, Rust CLI and embedded web viewer, plus a source distribution with the compiled frontend.
 - A [project page](https://iamtatsuki05.github.io/baseline-profiler/) with a source-linked trace, three recorded examples, the offline viewer and documentation.
 - Testable Linux and macOS distribution builds and a separate manual TestPyPI and PyPI workflow.

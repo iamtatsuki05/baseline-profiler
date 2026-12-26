@@ -18,6 +18,10 @@ make build
 
 `make build` installs locked dependencies, builds the viewer with Vite, then compiles the release binary with the viewer embedded. Use `make build-web` for just the web assets. Start a local workspace with `./target/release/prof serve --data-dir .prof`.
 
+## Rust SDK
+
+The recorder in `crates/baseline-profiler` is an independent Cargo package. Run `make check-sdk` without building the browser. For a preflight, run `cargo package --list` and `cargo publish --dry-run --locked` inside the crate with a clean working tree. Inspect the packaged sources and test a separate consumer before any release. The base `prof` package stays private. The Python release workflow does not publish Rust crates.
+
 ## Run checks
 
 Install documentation dependencies into a repository-local virtual environment:

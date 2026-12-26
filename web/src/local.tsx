@@ -15,6 +15,7 @@ export function Local({
   query: URLSearchParams
 }) {
   const [rows, setRows] = useState<SavedRun[]>([])
+  const [importId, setImportId] = useState(0)
   const [message, setMessage] = useState('')
   const file = useRef<HTMLInputElement>(null)
   useEffect(() => {
@@ -43,6 +44,8 @@ export function Local({
     try {
       const all = await Promise.all(Array.from(files, async (f) => parseFile(await f.text())))
       setRows(asRows(all.flat()))
+      // Local IDs start at one in each file set. Never reuse the previous selection.
+      setImportId((id) => id + 1)
       setMessage('')
     } catch {
       setMessage('Cannot load file. Use Run JSON from prof.')
@@ -75,10 +78,11 @@ export function Local({
       {message && <p role="alert">{message}</p>}
       {rows.length ? (
         <Console
+          key={importId}
           records={rows}
           onImport={() => file.current?.click()}
-          initialRun={Number(query.get('run')) || 1}
-          initialEvent={query.has('event') ? Number(query.get('event')) : undefined}
+          initialRun={importId === 0 ? Number(query.get('run')) || 1 : 1}
+          initialEvent={importId === 0 && query.has('event') ? Number(query.get('event')) : undefined}
         />
       ) : (
         <div class="gate">
