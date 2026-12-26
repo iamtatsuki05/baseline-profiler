@@ -1,4 +1,4 @@
-"""Collect pinned dependency notices for the Linux and macOS distributions."""
+"""Collect pinned dependency notices for the Linux, macOS and Windows builds."""
 import hashlib
 import json
 from pathlib import Path
@@ -7,7 +7,7 @@ import urllib.request
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TARGETS = ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu")
+TARGETS = ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc")
 UPSTREAM = {
     "include_dir": ("Michael-F-Bryan/include_dir", "LICENSE"),
     "include_dir_macros": ("Michael-F-Bryan/include_dir", "LICENSE"),
@@ -65,7 +65,7 @@ def main():
                            any(k["kind"] != "dev" for k in d["dep_kinds"]))
         packages.update({p["id"]: p for p in metadata["packages"] if p["id"] in reached and p["source"]})
     blocks = ["Baseline Profiler third-party notices\n\n"
-              "This file covers the locked runtime and build dependency graphs for Linux x86-64 and macOS arm64, "
+              "This file covers the locked runtime and build dependency graphs for Linux x86-64, macOS arm64 and Windows x86-64, "
               "including optional dependencies retained by Cargo metadata, plus the Preact and Zod code in the viewer. "
               "Not every listed component is linked on every platform. Upstream notices are reproduced below.\n\n"
               "Regenerate with python3 scripts/collect-licenses.py after installing the locked web dependencies.\n"

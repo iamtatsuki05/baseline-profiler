@@ -17,7 +17,7 @@ pub struct CaptureArgs {
     #[arg(long, default_value = "prof-run.json")]
     pub output: PathBuf,
     /// Python interpreter from the target environment.
-    #[arg(long, default_value = "python3")]
+    #[arg(long, default_value = if cfg!(windows) { "python" } else { "python3" })]
     pub python: OsString,
     /// Omit all source bodies; retain relative file labels and line numbers.
     #[arg(long)]
@@ -310,7 +310,7 @@ mod tests {
         let code = run(
             CaptureArgs {
                 output: output.clone(),
-                python: "python3".into(),
+                python: if cfg!(windows) { "python" } else { "python3" }.into(),
                 no_source: true,
                 include_dependencies: false,
                 no_system: true,
