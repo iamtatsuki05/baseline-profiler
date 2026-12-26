@@ -91,8 +91,9 @@ impl Instrument {
                 ::baseline_profiler::__private::instrument(#name, #location, async move #original).await
             });
         } else {
-            let guard = Ident::new("__baseline_profiler_guard", Span::mixed_site());
-            let stmt = syn::parse_quote!(let #guard = ::baseline_profiler::__private::enter(#name, #location););
+            // Borrowing extends the guard to block exit without introducing a
+            // binding that can shadow an argument after file tokens are reparsed.
+            let stmt = syn::parse_quote!(let _ = &::baseline_profiler::__private::enter(#name, #location););
             block.stmts.insert(0, stmt);
         }
     }

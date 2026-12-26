@@ -161,7 +161,7 @@ fn source_tree_retains_file_labels_and_real_lines() {
         include_str!("fixtures/auto_module.rs"),
     )
     .unwrap();
-    run.scope(|| assert_eq!(from_file::value(), 42));
+    run.scope(|| assert_eq!(from_file::value(1), 43));
     let record = serde_json::to_value(run.finish().unwrap()).unwrap();
     let profile = &record["profile"];
     let items = profile["events"].as_array().unwrap();
@@ -186,5 +186,6 @@ fn source_tree_retains_file_labels_and_real_lines() {
     ] {
         let child = items.iter().find(|e| e["file"] == path).unwrap();
         assert_eq!(child["line"], 1);
+        assert_eq!(child["parent"], root["id"]);
     }
 }
