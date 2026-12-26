@@ -36,8 +36,8 @@ Keep the data directory private. The server validates Windows permissions and wi
 With Python installed, you can also capture Python calls. Choose a private output folder and an unused filename.
 
 ```powershell
-& $prof --trace python --python python --no-system --output .\run.json .\app.py
+& $prof --trace python --python python --output .\run.json .\app.py
 & $prof hotspots --input .\run.json --json
 ```
 
-File permissions for exported runs follow Windows inheritance. These commands measure Python events without hardware counters. Linux GPU support does not imply Windows GPU support.
+File permissions for exported runs follow Windows inheritance. The monitor aligns host and process observations with Python events using the Windows performance counter. Very short scripts may finish between samples. Use `--no-system` before the script path to disable collection. Linux-specific GPU and sensor queries do not run on Windows.

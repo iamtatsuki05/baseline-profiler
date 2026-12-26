@@ -14,7 +14,7 @@ No missing samples are replaced with zeros. `sampling_interval_ns` is the target
 wait interval, not an assertion of exact spacing. At 100,000 points per series,
 recording of that series stops and `point_limit_reached` becomes true.
 
-## Linux and macOS
+## Linux, macOS and Windows
 
 The `sysinfo` crate reads native operating-system counters without elevated
 privileges. Metrics are:
