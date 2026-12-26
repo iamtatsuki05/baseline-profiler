@@ -39,15 +39,15 @@ pub unsafe extern "C" fn __sanitizer_cov_trace_pc_entry() {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn __sanitizer_cov_trace_pc_exit() {
-    record::<true>(0);
+    record(0);
 }
 
 extern "C" fn record_entry(pc: usize) {
-    record::<false>(pc.saturating_sub(1) as u64);
+    record(pc.saturating_sub(1) as u64);
 }
 
 #[inline(always)]
-fn record<const EXIT: bool>(pc: u64) {
+fn record(pc: u64) {
     if STATE.load(Ordering::Acquire) != RUNNING && !initialize() {
         return;
     }
@@ -55,7 +55,11 @@ fn record<const EXIT: bool>(pc: u64) {
     let log = unsafe { &*LOG.load(Ordering::Relaxed) };
     // Timestamp an exit before queue backpressure can extend the function.
     // Entries are timestamped after waiting, just before returning to user code.
-    let exit_stamp = if EXIT { platform::stamp() } else { None };
+    let exit_stamp = if pc == 0 { platform::stamp() } else { None };
+    if pc == 0 && exit_stamp.is_none() {
+        fail(log);
+        return;
+    }
     let tid = platform::thread();
     let queue = &log.queues[channel::shard(tid)];
     let index = queue.next.0.fetch_add(1, Ordering::Relaxed);
@@ -64,7 +68,7 @@ fn record<const EXIT: bool>(pc: u64) {
     {
         return;
     }
-    let Some(stamp) = (if EXIT { exit_stamp } else { platform::stamp() }) else {
+    let Some(stamp) = exit_stamp.or_else(platform::stamp) else {
         fail(log);
         return;
     };
@@ -89,7 +93,6 @@ fn fail(log: &Log) {
 }
 
 #[cold]
-#[inline(never)]
 fn wait_for_reader(log: &Log, queue: &channel::Queue, index: u64) -> bool {
     // Bounded backpressure keeps a stalled or killed runner from hanging the
     // user's program. A stalled recording is rejected, never reported as whole.
@@ -138,7 +141,6 @@ fn wait_for_reader(log: &Log, queue: &channel::Queue, index: u64) -> bool {
 }
 
 #[cold]
-#[inline(never)]
 fn initialize() -> bool {
     match STATE.compare_exchange(OFF, INITIALIZING, Ordering::AcqRel, Ordering::Acquire) {
         Ok(_) => (),

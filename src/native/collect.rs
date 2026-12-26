@@ -236,13 +236,20 @@ impl Timeline {
     }
 }
 
+const DIRECT_SLOTS: usize = 256;
+
+fn slot(pc: u64) -> usize {
+    (pc.wrapping_mul(0x9e3779b97f4a7c15) >> (64 - DIRECT_SLOTS.ilog2())) as usize
+}
+
 pub(super) struct Capture {
     pub base: u64,
     pub lost: u64,
     pub waits: u64,
     pub wait_ns: u64,
     pub total: u64,
-    pub totals: HashMap<u64, Totals>,
+    direct: Box<[(u64, Totals)]>,
+    collisions: HashMap<u64, Totals>,
     lanes: HashMap<u64, usize>,
     stacks: Vec<Vec<Frame>>,
     last_lane: Option<(u64, usize)>,
@@ -258,7 +265,8 @@ impl Capture {
             waits: 0,
             wait_ns: 0,
             total: 0,
-            totals: HashMap::new(),
+            direct: (0..DIRECT_SLOTS).map(|_| (0, Totals::default())).collect(),
+            collisions: HashMap::new(),
             lanes: HashMap::new(),
             stacks: Vec::new(),
             last_lane: None,
@@ -307,7 +315,17 @@ impl Capture {
                 // Reuse shallow stacks without retaining deep recursion on idle lanes.
                 stack.shrink_to(64);
             }
-            let stat = self.totals.entry(frame.pc).or_default();
+            // A slot keeps its first nonzero address until the end of the run.
+            // Colliding addresses always use the map, so totals never need merging.
+            let (pc, direct) = &mut self.direct[slot(frame.pc)];
+            if *pc == 0 {
+                *pc = frame.pc;
+            }
+            let stat = if *pc == frame.pc {
+                direct
+            } else {
+                self.collisions.entry(frame.pc).or_default()
+            };
             stat.count += 1;
             stat.inclusive = stat.inclusive.checked_add(elapsed).ok_or("time overflow")?;
             stat.own += own;
@@ -330,7 +348,7 @@ impl Capture {
     pub fn incomplete(&self) -> usize {
         self.stacks.iter().map(Vec::len).sum()
     }
-    pub fn calls(mut self) -> Vec<Call> {
+    pub fn finish(mut self) -> (HashMap<u64, Totals>, Vec<Call>) {
         for (lane, stack) in self.stacks.into_iter().enumerate() {
             let mut parent = None;
             for frame in stack {
@@ -346,7 +364,13 @@ impl Capture {
                 parent = Some(frame.id);
             }
         }
-        self.timeline.into_calls()
+        self.collisions.extend(
+            self.direct
+                .into_vec()
+                .into_iter()
+                .filter(|(pc, _)| *pc != 0),
+        );
+        (self.collisions, self.timeline.into_calls())
     }
 }
 
@@ -367,10 +391,6 @@ mod tests {
         }
         assert_eq!(c.threads(), 2);
         assert_eq!(c.incomplete(), 0);
-        assert_eq!(c.totals[&100].count, 300);
-        assert_eq!(c.totals[&100].inclusive, 900);
-        assert_eq!(c.totals[&100].own, 600);
-        assert_eq!(c.totals[&200].own, 300);
         for depth in 0..256 {
             c.record(1, 300, 1000 + depth).unwrap();
         }
@@ -379,6 +399,40 @@ mod tests {
         }
         assert!(c.stacks.iter().all(|stack| stack.capacity() <= 64));
         assert_eq!(c.total, 856);
+        let (totals, _) = c.finish();
+        assert_eq!(totals[&100].count, 300);
+        assert_eq!(totals[&100].inclusive, 900);
+        assert_eq!(totals[&100].own, 600);
+        assert_eq!(totals[&200].own, 300);
+    }
+
+    #[test]
+    fn colliding_addresses_keep_distinct_totals_across_threads_and_recursion() {
+        let a = 1;
+        let b = (2..).find(|&pc| slot(pc) == slot(a)).unwrap();
+        let mut capture = Capture::new(2);
+        for i in 0..1000 {
+            let t = 10 * i;
+            for (thread, pc, time) in [
+                (1, a, t),
+                (2, b, t),
+                (1, b, t + 1),
+                (1, b, t + 2),
+                (1, 0, t + 3),
+                (1, 0, t + 4),
+                (2, 0, t + 6),
+                (1, 0, t + 8),
+            ] {
+                capture.record(thread, pc, time).unwrap();
+            }
+        }
+        let (stats, calls) = capture.finish();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(stats.len(), 2);
+        for (pc, expected) in [(a, (1000, 8000, 5000)), (b, (3000, 10000, 9000))] {
+            let s = &stats[&pc];
+            assert_eq!((s.count, s.inclusive, s.own), expected);
+        }
     }
 
     #[test]
@@ -397,11 +451,11 @@ mod tests {
             c.record(1, 0, 150_006).unwrap();
             assert_eq!(c.total, 50_003);
             assert_eq!(c.incomplete(), 0);
-            assert_eq!(c.totals[&300].count, 50_000);
-            assert_eq!(c.totals[&300].own, 100_000);
-            assert_eq!(c.totals[&100].own, 50_004);
-            assert_eq!(c.totals[&200].inclusive, 150_001);
-            let calls = c.calls();
+            let (totals, calls) = c.finish();
+            assert_eq!(totals[&300].count, 50_000);
+            assert_eq!(totals[&300].own, 100_000);
+            assert_eq!(totals[&100].own, 50_004);
+            assert_eq!(totals[&200].inclusive, 150_001);
             assert!(calls.len() <= limit);
             assert!(calls.iter().all(|call| call.elapsed.is_some()));
             assert_eq!(calls.last().unwrap().pc, 400);
@@ -423,7 +477,7 @@ mod tests {
                 capture.record(i, i, i * 10).unwrap();
                 capture.record(i, 0, i * 10 + 1).unwrap();
             }
-            let mut calls = capture.calls();
+            let (_, mut calls) = capture.finish();
             calls.sort_by_key(|c| c.start);
             assert!(calls.len() <= limit);
             assert_eq!(calls.last().unwrap().pc, 100);
@@ -470,12 +524,12 @@ mod tests {
         assert_eq!(capture.total, 4);
         assert_eq!(capture.incomplete(), 0);
         assert_eq!(capture.lost, 0);
-        assert_eq!(capture.totals[&100].inclusive, 12);
-        assert_eq!(capture.totals[&100].own, 10);
-        assert_eq!(capture.totals[&101].own, 8);
-        assert_eq!(capture.totals[&102].own, 2);
-        assert_eq!(capture.totals[&103].own, 9);
-        let mut calls = capture.calls();
+        let (totals, mut calls) = capture.finish();
+        assert_eq!(totals[&100].inclusive, 12);
+        assert_eq!(totals[&100].own, 10);
+        assert_eq!(totals[&101].own, 8);
+        assert_eq!(totals[&102].own, 2);
+        assert_eq!(totals[&103].own, 9);
         calls.sort_by_key(|c| c.start);
         assert_eq!(calls.iter().map(|c| c.pc).collect::<Vec<_>>(), [103, 102]);
     }
@@ -496,10 +550,10 @@ mod tests {
             }
             queue.next.0.store(4, Ordering::Relaxed);
             let c = q.collect(1, 10, &AtomicBool::new(true)).unwrap();
-            assert_eq!(c.totals[&100].own, (4 * n / d) - (2 * n / d));
-            assert_eq!(c.totals[&101].count, 1);
-            assert_eq!(c.totals[&101].inclusive, 0);
-            let calls = c.calls();
+            let (totals, calls) = c.finish();
+            assert_eq!(totals[&100].own, (4 * n / d) - (2 * n / d));
+            assert_eq!(totals[&101].count, 1);
+            assert_eq!(totals[&101].inclusive, 0);
             assert_eq!(calls[1].parent, Some(0));
             assert_eq!(calls[0].start, 2 * n / d - 1);
         }
@@ -521,7 +575,8 @@ mod tests {
         assert_eq!(c.total, 1);
         assert_eq!(c.incomplete(), 1);
         assert_eq!(c.lost, 2);
-        assert!(c.totals.is_empty());
+        let (totals, _) = c.finish();
+        assert!(totals.is_empty());
     }
 
     #[test]
@@ -539,8 +594,8 @@ mod tests {
         }
         c.record(1, 0, now).unwrap();
         c.record(1, 0, now + 1).unwrap();
-        assert_eq!(c.totals[&900].count, 1);
-        let calls = c.calls();
+        let (totals, calls) = c.finish();
+        assert_eq!(totals[&900].count, 1);
         assert!(calls.len() <= 64);
         assert_eq!(calls.iter().filter(|c| c.pc == 900).count(), 1);
         assert!(calls.windows(2).all(|p| p[0].id < p[1].id));
