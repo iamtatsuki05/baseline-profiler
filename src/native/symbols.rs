@@ -119,7 +119,7 @@ pub fn resolve(binary: &Path, pcs: Vec<u64>) -> Result<BTreeMap<u64, Frame>> {
     #[cfg(any(target_os = "macos", windows))]
     let base = 0;
     let mut out = BTreeMap::new();
-    for group in pcs.chunks(512) {
+    for group in pcs.chunks(if cfg!(windows) { 512 } else { 4096 }) {
         let frames = batch(binary, group, base)?;
         if frames.len() != group.len() {
             return Err("incomplete native symbolization".into());

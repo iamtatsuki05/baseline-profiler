@@ -3,7 +3,7 @@
 use super::channel::{ACTIVE, BYTES, CAPACITY, FAILED, Log, READY};
 use memmap2::MmapRaw;
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::HashMap,
     fs::OpenOptions,
     io,
     path::Path,
@@ -52,41 +52,76 @@ impl Channel {
 
 fn drain(log: &Log, origin: u64, limit: usize, done: &AtomicBool) -> Result<Capture, &'static str> {
     let mut capture = Capture::new(limit);
-    let mut cursor = 0;
+    let mut ratio = None;
+    let mut cursors = [0; super::channel::SHARDS];
     loop {
         let finished = done.load(Ordering::Acquire);
-        let end = log.next.0.load(Ordering::Relaxed);
-        let from = cursor;
-        while cursor < end {
-            let row = &log.rows[cursor as usize % CAPACITY];
-            let stamp = row[0].load(Ordering::Acquire);
-            if stamp == 0 {
-                break;
+        let mut any = false;
+        for (lane, (queue, at)) in log.queues.iter().zip(cursors.iter_mut()).enumerate() {
+            let mut cursor = *at;
+            let end = queue.next.0.load(Ordering::Relaxed);
+            let end = if finished {
+                end
+            } else {
+                end.min(cursor + 1024)
+            };
+            let from = cursor;
+            while cursor < end {
+                let row = &queue.rows[cursor as usize % CAPACITY];
+                let stamp = row[0].load(Ordering::Acquire);
+                if stamp == 0 {
+                    break;
+                }
+                // The probe publishes its scale before the first timestamp. Convert
+                // absolute ticks before subtracting the origin to preserve rounding.
+                let (n, d) = *ratio.get_or_insert_with(|| {
+                    let n = log.numerator.load(Ordering::Relaxed);
+                    let d = log.denominator.load(Ordering::Relaxed);
+                    if d != 0 && n.is_multiple_of(d) {
+                        (n / d, 1)
+                    } else {
+                        (n, d)
+                    }
+                });
+                if n == 0 || d == 0 {
+                    return Err("invalid native clock scale");
+                }
+                let ns = if d == 1 {
+                    stamp.checked_mul(n).ok_or("native clock overflow")?
+                } else {
+                    super::scale::nanoseconds(stamp, n, d)
+                };
+                let time = ns.checked_sub(origin).ok_or("invalid native clock")?;
+                let tid = row[1].load(Ordering::Relaxed);
+                debug_assert_eq!(super::channel::shard(tid), lane);
+                let pc = row[2].load(Ordering::Relaxed);
+                capture.record(tid, pc, time)?;
+                row[0].store(0, Ordering::Relaxed);
+                cursor += 1;
+                if cursor.is_multiple_of(256) {
+                    queue.consumed.0.store(cursor, Ordering::Release);
+                }
             }
-            let time = stamp.checked_sub(origin).ok_or("invalid native clock")?;
-            let tid = row[1].load(Ordering::Relaxed);
-            let pc = row[2].load(Ordering::Relaxed);
-            capture.record(tid, pc, time)?;
-            row[0].store(0, Ordering::Relaxed);
-            cursor += 1;
-            if cursor.is_multiple_of(256) {
-                log.consumed.0.store(cursor, Ordering::Release);
+            if cursor != from {
+                queue.consumed.0.store(cursor, Ordering::Release);
             }
-        }
-        if cursor != from {
-            log.consumed.0.store(cursor, Ordering::Release);
+            any |= from != cursor;
+            *at = cursor;
+            if finished {
+                capture.lost += end - cursor;
+            }
         }
         if finished {
-            if log.state.load(Ordering::Acquire) != ACTIVE || cursor == 0 {
+            if log.state.load(Ordering::Acquire) != ACTIVE || capture.total == 0 {
                 return Err("native trace did not start or its reader stalled");
             }
             capture.base = log.base.load(Ordering::Relaxed);
-            capture.lost = end - cursor;
+
             capture.waits = log.wait_count.load(Ordering::Relaxed);
             capture.wait_ns = log.wait_ns.load(Ordering::Relaxed);
             return Ok(capture);
         }
-        if cursor == from {
+        if !any {
             thread::park_timeout(Duration::from_micros(250));
         }
     }
@@ -113,121 +148,91 @@ pub(super) struct Call {
     pub parent: Option<u64>,
     pub start: u64,
     pub elapsed: Option<u64>,
+    own: u64,
 }
 
-// Keep the first and most recent ranges at full resolution. As older calls
-// leave the tail, retain progressively sparser blocks of adjacent entries.
+// A slow worker can publish old calls after another queue has drained.
+// Keep both ends by timestamp, independent of arrival and completion order.
 struct Timeline {
-    head: Vec<Call>,
-    middle: Vec<Call>,
-    tail: VecDeque<Call>,
+    calls: Vec<Call>,
+    limit: usize,
     prefix: usize,
-    budget: usize,
     suffix: usize,
-    stride: u64,
     block: u64,
-    longest: Option<(u64, Call)>,
+    stride: u64,
 }
+
 impl Timeline {
     fn new(limit: usize) -> Self {
         let prefix = (limit / 8).max(1).min(limit - 1);
         let suffix = (limit / 4).max(1);
-        let budget = limit - prefix - suffix;
         Self {
-            head: Vec::new(),
-            middle: Vec::new(),
-            tail: VecDeque::new(),
+            calls: Vec::new(),
+            limit,
             prefix,
-            budget,
             suffix,
+            block: ((limit - prefix - suffix) / 32).clamp(1, 32) as u64,
             stride: 1,
-            longest: None,
-            block: (budget / 32).clamp(1, 32) as u64,
         }
     }
 
     fn push(&mut self, call: Call) {
-        if self.head.len() < self.prefix {
-            self.head.push(call);
+        self.calls.push(call);
+        if self.calls.len() >= self.limit * 2 {
+            self.compact();
+        }
+    }
+
+    fn compact(&mut self) {
+        if self.calls.len() <= self.limit {
             return;
         }
-        self.tail.push_back(call);
-        if self.tail.len() <= self.suffix {
-            return;
+        let stamp = |call: &Call| (call.start, call.id);
+        let tail = self.calls.len() - self.suffix;
+        self.calls.select_nth_unstable_by_key(tail, stamp);
+        self.calls[..tail].select_nth_unstable_by_key(self.prefix, stamp);
+        let budget = self.limit - self.prefix - self.suffix;
+        let middle = &mut self.calls[self.prefix..tail];
+        // Retain one spike by self time, not the duration of an enclosing root.
+        let protect = usize::from(budget > 0);
+        if protect != 0 {
+            let index = middle
+                .iter()
+                .enumerate()
+                .max_by_key(|(_, c)| (c.own, c.id))
+                .unwrap()
+                .0;
+            middle.swap(0, index);
         }
-        let old = self.tail.pop_front().unwrap();
-        if self.budget == 0 {
-            return;
+        let middle = &mut middle[protect..];
+        let mut keep = middle.len();
+        if budget == protect {
+            keep = 0;
         }
-        // Mix block indices so doubling the stride cannot phase-lock to a
-        // power-of-two workload period. Whole-run totals never use this selection.
-        let block = |id: u64| {
-            let mut x = (id - self.prefix as u64) / self.block;
-            x = x.wrapping_add(0x9e3779b97f4a7c15);
-            x = (x ^ (x >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
-            x = (x ^ (x >> 27)).wrapping_mul(0x94d049bb133111eb);
-            x ^ (x >> 31)
-        };
-        if !block(old.id).is_multiple_of(self.stride) {
-            return;
-        }
-        while self.middle.len() >= self.budget {
-            self.stride *= 2;
-            self.middle
-                .retain(|c| block(c.id).is_multiple_of(self.stride));
-            if !block(old.id).is_multiple_of(self.stride) {
-                return;
+        while keep > budget - protect {
+            let mut i = 0;
+            for j in 0..keep {
+                // Mix block indices to avoid aliasing with periodic workloads.
+                let mut x = (middle[j].id / self.block).wrapping_add(0x9e3779b97f4a7c15);
+                x = (x ^ (x >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+                x = (x ^ (x >> 27)).wrapping_mul(0x94d049bb133111eb);
+                if (x ^ (x >> 31)).is_multiple_of(self.stride) {
+                    middle.swap(i, j);
+                    i += 1;
+                }
+            }
+            keep = i;
+            if keep > budget - protect {
+                self.stride *= 2;
             }
         }
-        self.middle.push(old);
-    }
-
-    fn finish(&mut self, id: u64, elapsed: u64) {
-        let call = if id < self.head.len() as u64 {
-            self.head.get_mut(id as usize)
-        } else if let Some(first) = self.tail.front()
-            && id >= first.id
-        {
-            self.tail.get_mut((id - first.id) as usize)
-        } else {
-            self.middle
-                .binary_search_by_key(&id, |c| c.id)
-                .ok()
-                .map(|i| &mut self.middle[i])
-        };
-        if let Some(call) = call {
-            call.elapsed = Some(elapsed);
-        }
-    }
-
-    fn observe_duration(&mut self, call: Call, own: u64) {
-        if call.id >= self.prefix as u64
-            && self.budget > 0
-            && self.longest.as_ref().is_none_or(|(time, _)| own > *time)
-        {
-            self.longest = Some((own, call));
-        }
+        self.calls.drain(self.prefix + protect + keep..tail);
     }
 
     fn into_calls(mut self) -> Vec<Call> {
-        if let Some((_, call)) = self.longest.take() {
-            let present = self
-                .head
-                .iter()
-                .chain(&self.middle)
-                .chain(&self.tail)
-                .any(|c| c.id == call.id);
-            if !present {
-                if self.middle.len() == self.budget {
-                    self.middle.pop();
-                }
-                let at = self.middle.partition_point(|c| c.id < call.id);
-                self.middle.insert(at, call);
-            }
-        }
-        self.head.append(&mut self.middle);
-        self.head.extend(self.tail);
-        self.head
+        self.compact();
+        self.calls.sort_unstable_by_key(|c| c.id);
+        self.calls
     }
 }
 
@@ -240,6 +245,7 @@ pub(super) struct Capture {
     pub totals: HashMap<u64, Totals>,
     lanes: HashMap<u64, usize>,
     stacks: Vec<Vec<Frame>>,
+    last_lane: Option<(u64, usize)>,
     timeline: Timeline,
     pub last: u64,
 }
@@ -255,6 +261,7 @@ impl Capture {
             totals: HashMap::new(),
             lanes: HashMap::new(),
             stacks: Vec::new(),
+            last_lane: None,
             timeline: Timeline::new(limit),
             last: 0,
         }
@@ -262,22 +269,21 @@ impl Capture {
 
     fn record(&mut self, tid: u64, pc: u64, time: u64) -> Result<(), &'static str> {
         self.last = self.last.max(time);
-        let lane = *self.lanes.entry(tid).or_insert_with(|| {
-            self.stacks.push(Vec::new());
-            self.stacks.len() - 1
-        });
+        let lane = match self.last_lane {
+            Some((previous, lane)) if previous == tid => lane,
+            _ => {
+                let lane = *self.lanes.entry(tid).or_insert_with(|| {
+                    self.stacks.push(Vec::new());
+                    self.stacks.len() - 1
+                });
+                self.last_lane = Some((tid, lane));
+                lane
+            }
+        };
         let stack = &mut self.stacks[lane];
         if pc != 0 {
             let id = self.total;
             self.total += 1;
-            self.timeline.push(Call {
-                id,
-                pc,
-                thread: lane + 1,
-                parent: stack.last().map(|f| f.id),
-                start: time,
-                elapsed: None,
-            });
             stack.push(Frame {
                 id,
                 pc,
@@ -297,26 +303,23 @@ impl Capture {
                     .children
                     .checked_add(elapsed)
                     .ok_or("time overflow")?;
-            } else {
-                // The OS can retire this thread before another entry arrives.
-                stack.shrink_to_fit();
+            } else if stack.capacity() > 64 {
+                // Reuse shallow stacks without retaining deep recursion on idle lanes.
+                stack.shrink_to(64);
             }
             let stat = self.totals.entry(frame.pc).or_default();
             stat.count += 1;
             stat.inclusive = stat.inclusive.checked_add(elapsed).ok_or("time overflow")?;
             stat.own += own;
-            self.timeline.finish(frame.id, elapsed);
-            self.timeline.observe_duration(
-                Call {
-                    id: frame.id,
-                    pc: frame.pc,
-                    thread: lane + 1,
-                    parent: stack.last().map(|f| f.id),
-                    start: frame.start,
-                    elapsed: Some(elapsed),
-                },
+            self.timeline.push(Call {
+                id: frame.id,
+                pc: frame.pc,
+                thread: lane + 1,
+                parent: stack.last().map(|f| f.id),
+                start: frame.start,
+                elapsed: Some(elapsed),
                 own,
-            );
+            });
         }
         Ok(())
     }
@@ -327,7 +330,22 @@ impl Capture {
     pub fn incomplete(&self) -> usize {
         self.stacks.iter().map(Vec::len).sum()
     }
-    pub fn calls(self) -> Vec<Call> {
+    pub fn calls(mut self) -> Vec<Call> {
+        for (lane, stack) in self.stacks.into_iter().enumerate() {
+            let mut parent = None;
+            for frame in stack {
+                self.timeline.push(Call {
+                    id: frame.id,
+                    pc: frame.pc,
+                    thread: lane + 1,
+                    parent,
+                    start: frame.start,
+                    elapsed: None,
+                    own: 0,
+                });
+                parent = Some(frame.id);
+            }
+        }
         self.timeline.into_calls()
     }
 }
@@ -335,6 +353,33 @@ impl Capture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn root_reuse_and_thread_switches_preserve_totals() {
+        let mut c = Capture::new(200);
+        for i in 0..100 {
+            for tid in [1, 2, 1] {
+                c.record(tid, 100, i * 4).unwrap();
+                c.record(tid, 200, i * 4 + 1).unwrap();
+                c.record(tid, 0, i * 4 + 2).unwrap();
+                c.record(tid, 0, i * 4 + 3).unwrap();
+            }
+        }
+        assert_eq!(c.threads(), 2);
+        assert_eq!(c.incomplete(), 0);
+        assert_eq!(c.totals[&100].count, 300);
+        assert_eq!(c.totals[&100].inclusive, 900);
+        assert_eq!(c.totals[&100].own, 600);
+        assert_eq!(c.totals[&200].own, 300);
+        for depth in 0..256 {
+            c.record(1, 300, 1000 + depth).unwrap();
+        }
+        for depth in 0..256 {
+            c.record(1, 0, 2000 + depth).unwrap();
+        }
+        assert!(c.stacks.iter().all(|stack| stack.capacity() <= 64));
+        assert_eq!(c.total, 856);
+    }
 
     #[test]
     fn whole_run_totals_survive_compaction_and_interleaved_threads() {
@@ -371,15 +416,107 @@ mod tests {
     }
 
     #[test]
+    fn out_of_order_queues_keep_chronological_edges() {
+        for limit in [1, 2, 3, 8, 32, 100] {
+            let mut capture = Capture::new(limit);
+            for i in (1..=100).rev() {
+                capture.record(i, i, i * 10).unwrap();
+                capture.record(i, 0, i * 10 + 1).unwrap();
+            }
+            let mut calls = capture.calls();
+            calls.sort_by_key(|c| c.start);
+            assert!(calls.len() <= limit);
+            assert_eq!(calls.last().unwrap().pc, 100);
+            if limit >= 2 {
+                assert_eq!(calls[0].pc, 1);
+            }
+            if limit == 100 {
+                assert_eq!(calls.len(), 100);
+            }
+        }
+    }
+
+    #[test]
+    fn colliding_threads_and_reversed_queue_order_preserve_times() {
+        use super::super::channel::shard;
+        let dir = tempfile::tempdir().unwrap();
+        let q = Channel::create(&dir.path().join("queue")).unwrap();
+        let log = q.log();
+        log.numerator.store(1, Ordering::Relaxed);
+        log.denominator.store(1, Ordering::Relaxed);
+        log.state.store(ACTIVE, Ordering::Release);
+        let a = 1;
+        let b = (2..100).find(|&t| shard(t) == shard(a)).unwrap();
+        let c = (2..100).find(|&t| shard(t) > shard(a)).unwrap();
+        for (tid, pc, stamp) in [
+            (a, 100, 12),
+            (b, 101, 14),
+            (a, 102, 18),
+            (a, 0, 20),
+            (b, 0, 22),
+            (a, 0, 24),
+            (c, 103, 1),
+            (c, 0, 10),
+        ] {
+            let queue = &log.queues[shard(tid)];
+            let i = queue.next.0.fetch_add(1, Ordering::Relaxed);
+            let row = &queue.rows[i as usize];
+            row[1].store(tid, Ordering::Relaxed);
+            row[2].store(pc, Ordering::Relaxed);
+            row[0].store(stamp, Ordering::Release);
+        }
+        let capture = q.collect(0, 2, &AtomicBool::new(true)).unwrap();
+        assert_eq!(capture.threads(), 3);
+        assert_eq!(capture.total, 4);
+        assert_eq!(capture.incomplete(), 0);
+        assert_eq!(capture.lost, 0);
+        assert_eq!(capture.totals[&100].inclusive, 12);
+        assert_eq!(capture.totals[&100].own, 10);
+        assert_eq!(capture.totals[&101].own, 8);
+        assert_eq!(capture.totals[&102].own, 2);
+        assert_eq!(capture.totals[&103].own, 9);
+        let mut calls = capture.calls();
+        calls.sort_by_key(|c| c.start);
+        assert_eq!(calls.iter().map(|c| c.pc).collect::<Vec<_>>(), [103, 102]);
+    }
+
+    #[test]
+    fn scaling_preserves_absolute_rounding_and_zero_length_intervals() {
+        for (n, d) in [(125, 3), (1, 1), (1_000_000_000, 10_000_000)] {
+            let dir = tempfile::tempdir().unwrap();
+            let q = Channel::create(&dir.path().join("queue")).unwrap();
+            let log = q.log();
+            log.numerator.store(n, Ordering::Relaxed);
+            log.denominator.store(d, Ordering::Relaxed);
+            log.state.store(ACTIVE, Ordering::Release);
+            let queue = &log.queues[0];
+            for (i, (ticks, pc)) in [(2, 100), (3, 101), (3, 0), (4, 0)].into_iter().enumerate() {
+                queue.rows[i][2].store(pc, Ordering::Relaxed);
+                queue.rows[i][0].store(ticks, Ordering::Release);
+            }
+            queue.next.0.store(4, Ordering::Relaxed);
+            let c = q.collect(1, 10, &AtomicBool::new(true)).unwrap();
+            assert_eq!(c.totals[&100].own, (4 * n / d) - (2 * n / d));
+            assert_eq!(c.totals[&101].count, 1);
+            assert_eq!(c.totals[&101].inclusive, 0);
+            let calls = c.calls();
+            assert_eq!(calls[1].parent, Some(0));
+            assert_eq!(calls[0].start, 2 * n / d - 1);
+        }
+    }
+
+    #[test]
     fn interrupted_publication_is_not_a_completed_call() {
         let dir = tempfile::tempdir().unwrap();
         let q = Channel::create(&dir.path().join("queue")).unwrap();
         let log = q.log();
+        log.numerator.store(1, Ordering::Relaxed);
+        log.denominator.store(1, Ordering::Relaxed);
         log.state.store(ACTIVE, Ordering::Release);
-        log.next.0.store(3, Ordering::Relaxed);
-        log.rows[0][2].store(101, Ordering::Relaxed);
-        log.rows[0][0].store(42, Ordering::Release);
-        log.rows[2][0].store(48, Ordering::Release);
+        log.queues[0].next.0.store(3, Ordering::Relaxed);
+        log.queues[0].rows[0][2].store(101, Ordering::Relaxed);
+        log.queues[0].rows[0][0].store(42, Ordering::Release);
+        log.queues[0].rows[2][0].store(48, Ordering::Release);
         let c = q.collect(40, 100, &AtomicBool::new(true)).unwrap();
         assert_eq!(c.total, 1);
         assert_eq!(c.incomplete(), 1);

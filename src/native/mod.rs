@@ -2,6 +2,7 @@
 mod channel;
 mod collect;
 mod report;
+mod scale;
 mod symbols;
 
 use crate::capture;
@@ -18,6 +19,7 @@ use std::{
 };
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const PROBE: &str = include_str!("probe.rs");
+const SCALE: &str = include_str!("scale.rs");
 const CHANNEL: &str = include_str!("channel.rs");
 const OBJECT: &str = "PROF_NATIVE_OBJECT";
 const FLAGS: &[&str] = &[
@@ -62,6 +64,42 @@ fn exit(status: ExitStatus) -> i32 {
     status.code().unwrap_or(1)
 }
 
+// Cargo can start several target compilers at once. Build one probe per
+// invocation, and none on a warm run where Cargo never calls the wrapper.
+fn prepare_probe(rustc: &OsStr, object: &Path) -> Result<()> {
+    if object.is_file() {
+        return Ok(());
+    }
+    let dir = object.parent().ok_or("invalid probe path")?;
+    let lock = fs::File::create(dir.join("compile.lock"))?;
+    lock.lock()?;
+    if object.is_file() {
+        return Ok(());
+    }
+    let source = dir.join("probe.rs");
+    fs::write(&source, PROBE)?;
+    fs::write(dir.join("scale.rs"), SCALE)?;
+    fs::write(dir.join("channel.rs"), CHANNEL)?;
+    let status = Command::new(rustc)
+        .args([
+            "--edition=2024",
+            "--crate-type=lib",
+            "--emit=obj",
+            "-Cpanic=abort",
+            "-Copt-level=3",
+        ])
+        .arg(&source)
+        .arg("-o")
+        .arg(dir.join("building.o"))
+        .env_remove(OBJECT)
+        .status()?;
+    if !status.success() {
+        return Err("could not build the native recorder".into());
+    }
+    fs::rename(dir.join("building.o"), object)?;
+    Ok(())
+}
+
 fn compiler(rustc: &OsStr, args: &[OsString], object: &OsStr) -> Result<i32> {
     let mut command = Command::new(rustc);
     command.args(args).env_remove(OBJECT);
@@ -80,6 +118,7 @@ fn compiler(rustc: &OsStr, args: &[OsString], object: &OsStr) -> Result<i32> {
         {
             return Err("Windows tracing requires a project already configured with panic = \"abort\" (LLVM cannot trace MSVC unwind)".into());
         }
+        prepare_probe(rustc, Path::new(object))?;
         command.args(FLAGS);
         if cfg!(target_os = "macos") {
             command.arg("-Csplit-debuginfo=packed");
@@ -230,24 +269,6 @@ pub fn run(args: Args) -> Result<i32> {
     symbols::check()?;
     let dir = capture::scratch()?;
     let object = dir.0.join("probe.o");
-    let source = dir.0.join("probe.rs");
-    fs::write(&source, PROBE)?;
-    fs::write(dir.0.join("channel.rs"), CHANNEL)?;
-    let status = Command::new(&rustc)
-        .args([
-            "--edition=2024",
-            "--crate-type=lib",
-            "--emit=obj",
-            "-Cpanic=abort",
-            "-Copt-level=3",
-        ])
-        .arg(&source)
-        .arg("-o")
-        .arg(&object)
-        .status()?;
-    if !status.success() {
-        return Err("could not build the native recorder".into());
-    }
     let exe = env::current_exe()?;
     let config = format!(
         "target.{host}.runner={}",
@@ -260,7 +281,7 @@ pub fn run(args: Args) -> Result<i32> {
     capture::private_write(&dir.0.join("options"), &settings)?;
     // Cargo does not fingerprint flags inserted by a wrapper. Keep these artifacts
     // separate from normal builds and invalidate them with the injected code.
-    let key: String = Sha256::digest([PROBE, CHANNEL, include_str!("mod.rs")].concat())[..8]
+    let key: String = Sha256::digest([PROBE, CHANNEL, SCALE, include_str!("mod.rs")].concat())[..8]
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
