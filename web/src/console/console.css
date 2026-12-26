@@ -547,6 +547,16 @@
 .pc-call-table td button {
   font: inherit;
 }
+.pc-call-table td:nth-child(-n + 2) button {
+  max-width: clamp(200px, 36vw, 72ch);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+.pc-call-table td:nth-child(2) button {
+  max-width: clamp(160px, 20vw, 40ch);
+}
 .pc-json {
   padding: 18px;
 }

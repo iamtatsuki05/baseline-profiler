@@ -320,6 +320,10 @@ fn cargo_capture_preserves_program_behavior_and_records_dependency_calls() {
     let p = &run["profile"];
     let events = p["events"].as_array().unwrap();
     assert!(events.len() <= 512);
+    assert!(events.windows(2).all(|pair| {
+        pair[0]["start_ns"].as_u64().unwrap() <= pair[1]["start_ns"].as_u64().unwrap()
+    }));
+    assert_eq!(p["summary"]["incomplete_calls"], 0);
     assert_eq!(named(events, "finalize").len(), 1);
     assert_eq!(p["summary"]["lost_transitions"], 0);
     assert!(p["summary"]["threads"].as_u64().unwrap() >= 4);

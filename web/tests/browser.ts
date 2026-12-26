@@ -202,6 +202,22 @@ try {
   await processRow.getByText('25,001').waitFor()
   await local.getByRole('button', { name: 'Hotspot process', exact: true }).click()
   await local.locator('.pc-source-active').filter({ hasText: 'def process():' }).waitFor()
+  const longName = 'parser::' + 'nested_type::'.repeat(60) + 'render'
+  const large = JSON.parse(await readFile(loop, 'utf8'))
+  large.name = 'long-symbols'
+  large.profile.summary.functions[0].name = longName
+  const largeInput = join(temp, 'long-symbols.json')
+  await writeFile(largeInput, JSON.stringify(large))
+  await local.locator('input[type=file]').setInputFiles(largeInput)
+  await local.getByRole('button', { name: 'Profile long-symbols', exact: true }).click()
+  await local.getByRole('button', { name: 'Hotspots', exact: true }).click()
+  const longButton = local.getByRole('button', { name: 'Hotspot ' + longName, exact: true })
+  assert.equal(await longButton.getAttribute('title'), longName)
+  const fitsTable = await longButton.evaluate((button) => {
+    const pane = button.closest('.pc-table-scroll')!
+    return button.clientWidth < button.scrollWidth && pane.scrollWidth <= pane.clientWidth
+  })
+  assert(fitsTable)
   await offline.close()
   assert.deepEqual(errors, [])
   console.log(
