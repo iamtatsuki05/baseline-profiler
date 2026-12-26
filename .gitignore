@@ -30,3 +30,4 @@ prof-run.json
 /crates/baseline-profiler/target/
 /crates/baseline-profiler-macros/target/
 /examples/rust-tasks/target/
+/research/gpu/native/target/
