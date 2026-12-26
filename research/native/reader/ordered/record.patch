@@ -1,0 +1,44 @@
+--- a/src/native/collect.rs
++++ b/src/native/collect.rs
+@@ -200,6 +200,7 @@
+ // A slow worker can publish old calls after another queue has drained.
+ // Keep both ends by timestamp, independent of arrival and completion order.
+ struct Timeline {
++    stream: std::io::BufWriter<std::fs::File>,
+     calls: Vec<Call>,
+     keys: Vec<(u64, u64)>,
+     limit: usize,
+@@ -214,6 +215,13 @@
+         let prefix = (limit / 8).max(1).min(limit - 1);
+         let suffix = (limit / 4).max(1);
+         Self {
++            stream: std::io::BufWriter::with_capacity(
++                1 << 20,
++                std::fs::File::create_new(
++                    std::env::var_os("BENCH_ORDER_FILE").expect("set BENCH_ORDER_FILE"),
++                )
++                .expect("create a new decision stream"),
++            ),
+             calls: Vec::new(),
+             keys: Vec::new(),
+             limit,
+@@ -225,6 +233,10 @@
+     }
+
+     fn push(&mut self, call: Call) {
++        use std::io::Write;
++        for x in [call.id, call.start, call.own] {
++            self.stream.write_all(&x.to_le_bytes()).unwrap();
++        }
+         self.calls.push(call);
+         if self.calls.len() >= self.limit * 2 {
+             self.compact();
+@@ -286,6 +298,8 @@
+     }
+
+     fn into_calls(mut self) -> Vec<Call> {
++        use std::io::Write;
++        self.stream.flush().unwrap();
+         self.compact();
+         self.calls.sort_unstable_by_key(|c| c.id);
+         self.calls

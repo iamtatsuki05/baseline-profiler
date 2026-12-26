@@ -4,6 +4,8 @@ The [reader change](https://github.com/iamtatsuki05/baseline-profiler/commit/b6b
 
 The new reader gives the first address in each of 256 slots its own counters. Other addresses go to a map keyed by the full address. This costs 8 KiB per recording while collecting. A single address never has two sets of totals. The timeline still thins blocks by powers of two, now using a bit mask. The hooks, timestamps, thread queues, compiler options and default 20,000-call timeline budget are unchanged. The retained timeline can be smaller than the full set of calls.
 
+The [ordered reader experiment](ordered/README.md) checks whether faster timeline processing also speeds up the profiled application. It includes a direct replay of the same completion order.
+
 ## One million calls
 
 [Loop observations](loop.csv), trial `reader`. Each time is the median of 15 warm runs in milliseconds. The overhead is the ratio of the two body medians minus one. The [same loop](../workload.rs) sums 256 integers per call. It checks the result and the profiled runs check one million calls to `work`, one call each to `halfway` and `finalize`, and zero lost transitions or incomplete calls.

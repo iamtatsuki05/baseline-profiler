@@ -1,0 +1,119 @@
+--- a/src/native/collect.rs
++++ b/src/native/collect.rs
+@@ -191,10 +191,18 @@
+     pub id: u64,
+     pub pc: u64,
+     pub thread: usize,
+-    pub parent: Option<u64>,
++    parent_gap: u64,
+     pub start: u64,
+     pub elapsed: Option<u64>,
+     own: u64,
++}
++
++impl Call {
++    // A parent always has a smaller ID. Zero is free for roots and saves
++    // the discriminant of Option<u64> in each buffered call.
++    pub fn parent(&self) -> Option<u64> {
++        (self.parent_gap != 0).then(|| self.id - self.parent_gap)
++    }
+ }
+
+ // A slow worker can publish old calls after another queue has drained.
+@@ -432,7 +440,7 @@
+             id: frame.id,
+             pc: frame.pc,
+             thread: lane + 1,
+-            parent: stack.last().map(|f| f.id),
++            parent_gap: stack.last().map_or(0, |p| frame.id - p.id),
+             start: frame.start,
+             elapsed: Some(elapsed),
+             own,
+@@ -454,7 +462,7 @@
+                     id: frame.id,
+                     pc: frame.pc,
+                     thread: lane + 1,
+-                    parent,
++                    parent_gap: parent.map_or(0, |p| frame.id - p),
+                     start: frame.start,
+                     elapsed: None,
+                     own: 0,
+@@ -678,7 +686,7 @@
+             assert_eq!(totals[&100].own, (4 * n / d) - (2 * n / d));
+             assert_eq!(totals[&101].count, 1);
+             assert_eq!(totals[&101].inclusive, 0);
+-            assert_eq!(calls[1].parent, Some(0));
++            assert_eq!(calls[1].parent(), Some(0));
+             assert_eq!(calls[0].start, 2 * n / d - 1);
+         }
+     }
+@@ -724,7 +732,7 @@
+             let v = &actual[&pc];
+             assert_eq!((s.count, s.inclusive, s.own), (v.count, v.inclusive, v.own));
+         }
+-        let signature = |e: &Call| (e.id, e.thread, e.pc, e.parent, e.start, e.elapsed, e.own);
++        let signature = |e: &Call| (e.id, e.thread, e.pc, e.parent(), e.start, e.elapsed, e.own);
+         assert!(calls.iter().map(signature).eq(got.iter().map(signature)));
+     }
+
+@@ -828,7 +836,7 @@
+                         id,
+                         pc: 1,
+                         thread: 1,
+-                        parent: None,
++                        parent_gap: 0,
+                         start: id / 3,
+                         elapsed: Some(own),
+                         own,
+@@ -845,6 +853,22 @@
+             };
+             assert_eq!(compact(false), compact(true));
+         }
++    }
++
++    #[test]
++    fn parent_ids_survive_nested_calls_across_threads_and_incomplete_stacks() {
++        let mut capture = Capture::new(100);
++        capture.record(100, 1, 0).unwrap();
++        capture.record(200, 2, 1).unwrap();
++        capture.record(100, 3, 2).unwrap();
++        capture.record(200, 4, 3).unwrap();
++        capture.record(100, 0, 4).unwrap();
++        capture.record(100, 0, 5).unwrap();
++        let (_, calls) = capture.finish();
++        let parents: Vec<_> = calls.iter().map(Call::parent).collect();
++        assert_eq!(parents, [None, None, Some(0), Some(1)]);
++        assert_eq!(calls[2].elapsed, Some(2));
++        assert_eq!(calls[3].elapsed, None);
+     }
+
+     #[test]
+@@ -862,7 +886,7 @@
+                         id: i as u64,
+                         pc: 1,
+                         thread: 1,
+-                        parent: None,
++                        parent_gap: 0,
+                         start: 0,
+                         elapsed: Some(own),
+                         own,
+@@ -883,7 +907,7 @@
+                 id,
+                 pc: 1,
+                 thread: 1,
+-                parent: None,
++                parent_gap: 0,
+                 start: (id * 179 % 1000) / 3,
+                 elapsed: Some(own),
+                 own,
+--- a/src/native/report.rs
++++ b/src/native/report.rs
+@@ -225,7 +225,7 @@
+                 line,
+                 kind: "trace",
+                 parent: c
+-                    .parent
++                    .parent()
+                     .filter(|parent| calls.binary_search_by_key(parent, |e| e.id).is_ok()),
+                 start_ns: c.start,
+                 duration_ns: c.elapsed.unwrap_or(0),
