@@ -39,15 +39,15 @@ pub unsafe extern "C" fn __sanitizer_cov_trace_pc_entry() {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn __sanitizer_cov_trace_pc_exit() {
-    record(0);
+    record::<true>(0);
 }
 
 extern "C" fn record_entry(pc: usize) {
-    record(pc.saturating_sub(1) as u64);
+    record::<false>(pc.saturating_sub(1) as u64);
 }
 
 #[inline(always)]
-fn record(pc: u64) {
+fn record<const EXIT: bool>(pc: u64) {
     if STATE.load(Ordering::Acquire) != RUNNING && !initialize() {
         return;
     }
@@ -55,34 +55,77 @@ fn record(pc: u64) {
     let log = unsafe { &*LOG.load(Ordering::Relaxed) };
     // Timestamp an exit before queue backpressure can extend the function.
     // Entries are timestamped after waiting, just before returning to user code.
-    let exit_stamp = if pc == 0 { platform::stamp() } else { None };
-    if pc == 0 && exit_stamp.is_none() {
-        fail(log);
-        return;
-    }
+    let exit_stamp = if EXIT {
+        let Some(stamp) = platform::stamp() else {
+            fail(log);
+            return;
+        };
+        stamp
+    } else {
+        0
+    };
     let tid = platform::thread();
     let lane = log.shard(tid);
-    let queue = &log.queues[lane];
-    let index = reserve(queue, lane);
-    if index >= queue.consumed.0.load(Ordering::Acquire) + CAPACITY as u64
-        && !wait_for_reader(log, queue, index)
-    {
-        return;
+    // The dedicated producer never needs a thread ID after choosing its
+    // queue. Keep it out of the clock call's live register set.
+    if channel::single_writer(lane) {
+        submit::<true, EXIT>(log, &log.queues[0], tid, pc, exit_stamp);
+    } else {
+        submit::<false, EXIT>(log, &log.queues[lane], tid, pc, exit_stamp);
     }
-    let Some(stamp) = exit_stamp.or_else(platform::stamp) else {
-        fail(log);
-        return;
-    };
-    let slot = &queue.rows[index as usize % CAPACITY];
-    slot[1].store(tid, Ordering::Relaxed);
-    slot[2].store(pc, Ordering::Relaxed);
-    slot[0].store(stamp, Ordering::Release);
 }
 
 #[inline(always)]
-fn reserve(queue: &channel::Queue, _lane: usize) -> u64 {
+fn submit<const PRIMARY: bool, const EXIT: bool>(
+    log: &Log,
+    queue: &channel::Queue,
+    tid: u64,
+    pc: u64,
+    exit_stamp: u64,
+) {
+    let index = reserve(queue, PRIMARY);
+    if !has_room::<PRIMARY>(log, queue, index) {
+        return;
+    }
+    let stamp = if EXIT {
+        exit_stamp
+    } else {
+        let Some(stamp) = platform::stamp() else {
+            fail(log);
+            return;
+        };
+        stamp
+    };
+    let (row, thread) = queue.slot(index, PRIMARY);
+    if let Some(thread) = thread {
+        thread.store(tid, Ordering::Relaxed);
+    }
+    row[1].store(pc, Ordering::Relaxed);
+    #[cfg(target_os = "linux")]
+    let stamp = stamp | channel::phase(index);
+    row[0].store(stamp, Ordering::Release);
+}
+
+#[inline(always)]
+fn has_room<const PRIMARY: bool>(log: &Log, queue: &channel::Queue, index: u64) -> bool {
+    // A stale local bound can only trigger an earlier acquire. Only the
+    // initial pthread uses this cache, including its reentrant reservations.
+    static LIMIT: core::sync::atomic::AtomicU64 =
+        core::sync::atomic::AtomicU64::new(CAPACITY as u64);
+    if PRIMARY && index < LIMIT.load(Ordering::Relaxed) {
+        return true;
+    }
+    let limit = queue.consumed.0.load(Ordering::Acquire) + CAPACITY as u64;
+    if PRIMARY {
+        LIMIT.store(limit, Ordering::Relaxed);
+    }
+    index < limit || wait_for_reader(log, queue, index)
+}
+
+#[inline(always)]
+fn reserve(queue: &channel::Queue, _primary: bool) -> u64 {
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    if _lane == 0 {
+    if _primary {
         // Only the initializing pthread writes this aligned counter. A single
         // xadd cannot be interrupted halfway by a signal on that thread. Other
         // CPUs only read the counter. The release store to the row publishes it.
@@ -324,14 +367,14 @@ mod platform {
             Some((1, 1))
         }
         pub fn stamp() -> Option<u64> {
-            let mut stamp = Timespec {
-                seconds: 0,
-                nanos: 0,
-            };
-            if unsafe { clock_gettime(1, &mut stamp) } != 0 {
+            let mut stamp = core::mem::MaybeUninit::<Timespec>::uninit();
+            if unsafe { clock_gettime(1, stamp.as_mut_ptr()) } != 0 {
                 return None;
             }
-            Some(stamp.seconds as u64 * 1_000_000_000 + stamp.nanos as u64)
+            // CLOCK_MONOTONIC initializes both fields on success.
+            let stamp = unsafe { stamp.assume_init() };
+            let ns = stamp.seconds as u64 * 1_000_000_000 + stamp.nanos as u64;
+            (ns <= i64::MAX as u64).then_some(ns)
         }
 
         pub fn base() -> u64 {

@@ -4,7 +4,7 @@ use core::sync::atomic::AtomicU64;
 
 pub const SHARDS: usize = 8;
 pub const CAPACITY: usize = 32_768;
-pub const READY: u64 = 0x50524f4635;
+pub const READY: u64 = 0x50524f4636;
 pub const ACTIVE: u64 = READY + 1;
 pub const FAILED: u64 = READY + 2;
 
@@ -27,7 +27,8 @@ pub struct Log {
 pub struct Queue {
     pub next: Counter,
     pub consumed: Counter,
-    pub rows: [[AtomicU64; 3]; CAPACITY],
+    rows: [[AtomicU64; 2]; CAPACITY],
+    threads: [AtomicU64; CAPACITY],
 }
 pub const BYTES: usize = core::mem::size_of::<Log>();
 
@@ -47,5 +48,28 @@ impl Log {
         {
             (hash >> (64 - SHARDS.ilog2())) as usize
         }
+    }
+}
+
+// On Linux the high bit of a non-negative ktime_t is free. The phase
+// alternates every lap and starts at one so zero-filled slots are empty.
+// A producer cannot lap an unconsumed row: consumed is released only after
+// all its fields have been read.
+#[cfg(target_os = "linux")]
+#[inline(always)]
+pub fn phase(index: u64) -> u64 {
+    (!index << (63 - CAPACITY.ilog2())) & (1 << 63)
+}
+
+#[inline(always)]
+pub fn single_writer(lane: usize) -> bool {
+    cfg!(all(target_os = "linux", target_arch = "x86_64")) && lane == 0
+}
+
+impl Queue {
+    #[inline(always)]
+    pub fn slot(&self, index: u64, primary: bool) -> (&[AtomicU64; 2], Option<&AtomicU64>) {
+        let at = index as usize % CAPACITY;
+        (&self.rows[at], (!primary).then_some(&self.threads[at]))
     }
 }
