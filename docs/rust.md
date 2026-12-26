@@ -47,7 +47,7 @@ One reader drains eight shared queues of 32,768 transitions each. The queues res
 
 Memory also depends on the number of distinct functions and threads, the depth of active stacks and the timeline budget. A full queue slows producers until the reader catches up. The run metrics `native_queue_waits` and `native_queue_wait_ns` count waits and their total nanoseconds across producers. Exit timestamps are taken before waiting. A wait inside a child can still affect the parent's timing, and waits on multiple threads can overlap. Do not subtract the total from wall time. If a full buffer stops draining for two seconds, the profiler stops collecting and reports a failed capture. The target can continue without waiting indefinitely.
 
-See the [native benchmark](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/native) for a comparison on source search, Markdown rendering and a million-call loop. The results distinguish time inside the target from end-to-end command latency.
+See the [native benchmark](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/native) for a comparison on source search, Markdown rendering and a million-call loop. The [reader measurements](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/native/reader) distinguish time inside the target from end-to-end command latency on Linux and macOS.
 
 ### Source and privacy
 

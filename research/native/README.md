@@ -1,5 +1,7 @@
 # Rust capture cost
 
+See the [follow-up on reader performance](reader/README.md) for the Linux and macOS loop results and new application measurements.
+
 The native recorder added **17.9%** to the median time of a million-call loop on an Apple M1 Max. The previous recorder added 27.9% on the same run of the benchmark. In a four-thread search of 46.27 MB of Rust source, median time for the full profiling command fell from 1,129 ms to 708 ms.
 
 This compares [the previous recorder](https://github.com/iamtatsuki05/baseline-profiler/commit/1e5ef12) and [the revised recorder](https://github.com/iamtatsuki05/baseline-profiler/commit/f7a6367). The two versions used the same compiler, instrumentation flags and event budget. Each workload had one warm-up per mode and nine measured rounds, rotating and reversing the order of ordinary Cargo, previous recorder and revised recorder. All builds were release builds. The runs used warm build caches, default source settings, 20,000 timeline details and `--no-system`.
