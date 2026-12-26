@@ -30,3 +30,16 @@ overhead. This crate does not sample functions or collect hardware counters.
 A recording contains call-site file labels and line numbers. Source text is
 opt-in. Review source, names and values before sharing. The example under
 `examples/report.rs` shows how to attach a known file at compile time.
+
+## Async tasks and automatic functions
+
+Enable the optional `auto` feature for `Recorder::task`, `Recorder::scope` and
+`track_task`. The default path uses a local recorder. Only the optional mode
+shares recording state between workers. The runtime depends on Serde and
+serde_json, with no executor or background sampler. For automatic function
+instrumentation add the separate `baseline-profiler-macros` crate and apply
+`#[profile]` to an inline module or `profile_file!` to a module tree.
+
+See the [Rust guide](https://iamtatsuki05.github.io/baseline-profiler/docs/rust.html)
+for installation, a runnable Tokio example, cancellation, coverage limits and
+the distinction between task lifetimes and poll intervals.

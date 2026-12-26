@@ -3,6 +3,8 @@
 
 use serde::Serialize;
 use serde_json::Value;
+use std::borrow::Cow;
+#[cfg(not(feature = "auto"))]
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs::OpenOptions;
@@ -10,6 +12,16 @@ use std::io::{self, BufWriter, Write};
 use std::panic::Location;
 use std::path::Path;
 use std::time::Instant;
+
+#[cfg(feature = "auto")]
+mod tasks;
+#[cfg(feature = "auto")]
+pub use tasks::track_task;
+#[cfg(feature = "auto")]
+#[doc(hidden)]
+pub mod __private {
+    pub use crate::tasks::{enter, instrument};
+}
 
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 const MAX_EVENTS: usize = 20_000;
@@ -65,12 +77,15 @@ fn label(file: &str) -> &str {
 struct Event {
     id: usize,
     parent: Option<usize>,
-    name: String,
+    name: Cow<'static, str>,
+    #[cfg(feature = "auto")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    task_id: Option<usize>,
     file: &'static str,
     line: u32,
     start_ns: u64,
     duration_ns: u64,
-    thread: u8,
+    thread: u64,
     kind: &'static str,
     complete: bool,
 }
@@ -82,6 +97,9 @@ struct Profile {
     collector: &'static str,
     duration_ns: u64,
     events: Vec<Event>,
+    #[cfg(feature = "auto")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tasks: Vec<tasks::Task>,
     sources: BTreeMap<&'static str, String>,
     series: [(); 0],
     dropped: u64,
@@ -121,14 +139,21 @@ impl Recording {
 
 struct State {
     run: Recording,
+    #[cfg(not(feature = "auto"))]
     current: Option<usize>,
     invalid_order: bool,
     // Keep original paths out of the serialized recording.
     labels: BTreeMap<&'static str, &'static str>,
+    last_file: Option<(&'static str, &'static str)>,
 }
 
 impl State {
     fn register_file(&mut self, file: &'static str) -> io::Result<&'static str> {
+        if let Some((previous, name)) = self.last_file
+            && std::ptr::eq(previous, file)
+        {
+            return Ok(name);
+        }
         let name = label(file);
         check_name(name, 4096)?;
         if *self.labels.entry(name).or_insert(file) != file {
@@ -136,14 +161,18 @@ impl State {
                 "distinct call sites have the same redacted file label",
             ));
         }
+        self.last_file = Some((file, name));
         Ok(name)
     }
 }
 
-/// One synchronous sequence of nested spans. No global hooks or background tasks.
+/// An in-memory recorder. No global hooks or background tasks.
 pub struct Recorder {
     origin: Instant,
+    #[cfg(not(feature = "auto"))]
     state: RefCell<State>,
+    #[cfg(feature = "auto")]
+    state: tasks::Shared,
 }
 
 impl Recorder {
@@ -157,23 +186,46 @@ impl Recorder {
             profile: Profile {
                 schema: 1,
                 mode: "spans",
-                collector: "rust-explicit-spans",
+                collector: if cfg!(feature = "auto") {
+                    "rust-instrumented"
+                } else {
+                    "rust-explicit-spans"
+                },
                 duration_ns: 0,
                 events: Vec::new(),
+                #[cfg(feature = "auto")]
+                tasks: Vec::new(),
                 sources: BTreeMap::new(),
                 series: [],
                 dropped: 0,
             },
         };
+        let state = State {
+            run,
+            #[cfg(not(feature = "auto"))]
+            current: None,
+            invalid_order: false,
+            labels: BTreeMap::new(),
+            last_file: None,
+        };
         Ok(Self {
             origin: Instant::now(),
-            state: RefCell::new(State {
-                run,
-                current: None,
-                invalid_order: false,
-                labels: BTreeMap::new(),
-            }),
+            #[cfg(not(feature = "auto"))]
+            state: RefCell::new(state),
+            #[cfg(feature = "auto")]
+            state: tasks::Shared::new(state.into()),
         })
+    }
+
+    fn state(&self) -> impl std::ops::DerefMut<Target = State> + '_ {
+        #[cfg(not(feature = "auto"))]
+        {
+            self.state.borrow_mut()
+        }
+        #[cfg(feature = "auto")]
+        {
+            self.state.lock().expect("recorder lock poisoned")
+        }
     }
 
     /// Record a configuration value once. Accepts a string, boolean or finite number.
@@ -190,7 +242,7 @@ impl Recorder {
                 "expected a short string, boolean or JSON-safe number",
             ));
         }
-        let args = &mut self.state.borrow_mut().run.args;
+        let args = &mut self.state().run.args;
         if args.len() >= 64 || args.contains_key(key) {
             return Err(invalid(
                 "expected up to 64 distinct arguments, each set once",
@@ -209,7 +261,7 @@ impl Recorder {
                 "expected a JSON-safe number and a non-reserved metric name",
             ));
         }
-        let metrics = &mut self.state.borrow_mut().run.metrics;
+        let metrics = &mut self.state().run.metrics;
         if metrics.len() >= 63 && !metrics.contains_key(key) {
             return Err(invalid("at most 63 explicit metrics per recording"));
         }
@@ -220,8 +272,14 @@ impl Recorder {
     /// Attach text for the file calling this method. No file is read automatically.
     #[track_caller]
     pub fn source(&self, text: &str) -> io::Result<()> {
-        let mut state = self.state.borrow_mut();
-        let file = state.register_file(Location::caller().file())?;
+        self.source_named(Location::caller().file(), text)
+    }
+
+    /// Attach a known source snapshot for a file instrumented by `profile_file!`.
+    /// Supply the same package-relative path used in the macro. No disk access occurs.
+    pub fn source_named(&self, file: &'static str, text: &str) -> io::Result<()> {
+        let mut state = self.state();
+        let file = state.register_file(file)?;
         let sources = &mut state.run.profile.sources;
         if sources.contains_key(file) {
             return Err(invalid("source already attached for this file"));
@@ -234,39 +292,54 @@ impl Recorder {
     #[track_caller]
     pub fn span(&self, name: &str) -> io::Result<Span<'_>> {
         check_name(name, 4096)?;
-        let mut state = self.state.borrow_mut();
-        if state.invalid_order {
-            return Err(invalid("span guards were dropped out of order"));
-        }
-        let id = state.run.profile.events.len();
-        if id >= MAX_EVENTS {
-            state.run.profile.dropped += 1;
-            return Err(invalid("recording limit of 20000 spans reached"));
-        }
         let caller = Location::caller();
-        let file = state.register_file(caller.file())?;
-        let parent = state.current;
-        state.run.profile.events.push(Event {
-            id,
-            parent,
-            file,
-            line: caller.line(),
-            name: name.to_owned(),
-            start_ns: self.origin.elapsed().as_nanos() as u64,
-            duration_ns: 0,
-            thread: 1,
-            kind: "span",
-            complete: false,
-        });
-        state.current = Some(id);
-        Ok(Span { recorder: self, id })
+        #[cfg(feature = "auto")]
+        return tasks::manual(self, name, caller);
+        #[cfg(not(feature = "auto"))]
+        {
+            let mut state = self.state();
+            if state.invalid_order {
+                return Err(invalid("span guards were dropped out of order"));
+            }
+            let id = state.run.profile.events.len();
+            if id >= MAX_EVENTS {
+                state.run.profile.dropped += 1;
+                return Err(invalid("recording limit of 20000 spans reached"));
+            }
+            let file = state.register_file(caller.file())?;
+            let parent = state.current;
+            state.run.profile.events.push(Event {
+                id,
+                parent,
+                file,
+                line: caller.line(),
+                name: Cow::Owned(name.to_owned()),
+                start_ns: self.origin.elapsed().as_nanos() as u64,
+                duration_ns: 0,
+                thread: 1,
+                kind: "span",
+                complete: false,
+            });
+            state.current = Some(id);
+            Ok(Span { recorder: self, id })
+        }
     }
 
     /// Consume this recorder. Fails for unclosed or incorrectly nested spans.
     pub fn finish(self) -> io::Result<Recording> {
-        let elapsed = self.origin.elapsed();
+        #[cfg(feature = "auto")]
+        let mut state = std::sync::Arc::try_unwrap(self.state)
+            .map_err(|_| invalid("finish or cancel all tracked tasks before finish"))?
+            .into_inner()
+            .map_err(|_| invalid("recorder lock poisoned"))?;
+        #[cfg(not(feature = "auto"))]
         let mut state = self.state.into_inner();
-        if state.invalid_order || state.current.is_some() {
+        let elapsed = self.origin.elapsed();
+        #[cfg(not(feature = "auto"))]
+        if state.current.is_some() {
+            return Err(invalid("open spans at finish"));
+        }
+        if state.invalid_order {
             return Err(invalid("spans must close in reverse order before finish"));
         }
         if elapsed.as_nanos() > MAX_SAFE_INTEGER as u128 {
@@ -286,10 +359,17 @@ impl Recorder {
 /// A scoped timing guard. It cannot cross threads or outlive its recorder.
 #[must_use = "bind the guard to a variable for the duration of the operation"]
 pub struct Span<'a> {
+    #[cfg(not(feature = "auto"))]
     recorder: &'a Recorder,
+    #[cfg(not(feature = "auto"))]
     id: usize,
+    #[cfg(feature = "auto")]
+    _guard: tasks::Guard,
+    #[cfg(feature = "auto")]
+    _borrow: std::marker::PhantomData<&'a Recorder>,
 }
 
+#[cfg(not(feature = "auto"))]
 impl Drop for Span<'_> {
     fn drop(&mut self) {
         let now = self.recorder.origin.elapsed().as_nanos() as u64;
@@ -320,7 +400,7 @@ mod tests {
     #[test]
     fn redaction_cannot_link_an_event_to_an_unrelated_source() {
         let run = Recorder::new("run").unwrap();
-        let mut state = run.state.borrow_mut();
+        let mut state = run.state();
         assert_eq!(state.register_file("/a/lib.rs").unwrap(), "lib.rs");
         assert!(state.register_file("/b/lib.rs").is_err());
     }

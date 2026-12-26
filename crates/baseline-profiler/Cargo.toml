@@ -12,6 +12,9 @@ keywords = ["profiling", "performance", "tracing", "metrics"]
 categories = ["development-tools::profiling"]
 include = ["src/**", "examples/**", "tests/**", "README.md", "LICENSE", "Cargo.toml", "Cargo.lock"]
 
+[features]
+auto = []
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
