@@ -111,3 +111,64 @@ fn nested_polls_keep_both_event_and_task_parents() -> io::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn automatic_hooks_reject_invalid_locations_and_names_without_poisoning_run() -> io::Result<()> {
+    let r = Recorder::new("invalid auto hook")?;
+    r.scope(|| {
+        assert!(baseline_profiler::__private::enter("", "main.rs", 1).is_none());
+        assert!(baseline_profiler::__private::enter("work", "main.rs", 0).is_none());
+        drop(baseline_profiler::__private::enter("valid", "main.rs", 1));
+    });
+    let value = serde_json::to_value(r.finish()?)?;
+    assert_eq!(value["profile"]["events"].as_array().unwrap().len(), 1);
+    assert_eq!(value["profile"]["events"][0]["name"], "valid");
+    assert_eq!(value["profile"]["dropped"], 2);
+    Ok(())
+}
+
+#[test]
+fn continuous_tasks_keep_poll_totals_after_task_budget() -> io::Result<()> {
+    let r = Recorder::continuous("long async")?;
+    for _ in 0..25_000 {
+        let f = r.task("job", async { 42 })?;
+        assert_eq!(step(pin!(f)), Poll::Ready(42));
+    }
+    let v = serde_json::to_value(r.finish()?)?;
+    assert_eq!(v["profile"]["summary"]["total_calls"], 25000);
+    assert_eq!(v["profile"]["tasks"].as_array().unwrap().len(), 20000);
+    assert_eq!(
+        v["profile"]["events"].as_array().unwrap().last().unwrap()["task_id"],
+        24999
+    );
+    assert_eq!(v["profile"]["task_summary"]["completed"], 25000);
+    Ok(())
+}
+
+#[test]
+fn continuous_task_outcomes_cover_omitted_details() -> io::Result<()> {
+    let r = Recorder::continuous("outcomes")?;
+    for _ in 0..20_005 {
+        drop(r.task("cancel", pending::<()>())?);
+    }
+    let f = r.task("panic", async { panic!("sentinel") })?;
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| step(pin!(f)))).is_err());
+    assert!(r.task("", pending::<()>()).is_err());
+    let f = r.task("final", async { 7 })?;
+    assert_eq!(step(pin!(f)), Poll::Ready(7));
+    let v = serde_json::to_value(r.finish()?)?;
+    assert_eq!(
+        v["profile"]["task_summary"],
+        serde_json::json!({"total_tasks":20007,"completed":1,"cancelled":20005,"panicked":1})
+    );
+    assert_eq!(v["profile"]["summary"]["lost_transitions"], 1);
+    let tasks = v["profile"]["tasks"].as_array().unwrap();
+    assert_eq!(tasks.len(), 20000);
+    assert_eq!(tasks.last().unwrap()["id"], 20006);
+    for e in v["profile"]["events"].as_array().unwrap() {
+        if let Some(id) = e.get("task_id") {
+            assert!(tasks.iter().any(|t| &t["id"] == id));
+        }
+    }
+    Ok(())
+}

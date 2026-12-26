@@ -35,6 +35,10 @@ class Recorder:
         self.interval = interval_ms / 1000
         self.max_events = max_events
         self.name = name or "Python capture"
+        # macOS Python 3.9 reports process-relative monotonic time. Only the
+        # origin shared with the parent needs a system-wide clock.
+        self.host_origin = (time.clock_gettime_ns(time.CLOCK_UPTIME_RAW)
+                            if clock_origin and sys.platform == "darwin" else None)
         self.origin = time.monotonic_ns()
         self.events = []
         self.args = {}
@@ -44,11 +48,20 @@ class Recorder:
         self.path_cache = {}
         self.stacks = {}
         self.dropped = 0
+        self.next_id = 0
+        self.total_calls = 0
+        self.open_events = {}
+        self.totals = {}
+        self.sample_totals = {}
+        self.total_frames = 0
+        self.seen_threads = set()
         self.samples = 0
         self.sample_times = []
         self.closed = False
         self.lock = threading.RLock()
-        self.metric_points = 0
+        self.interrupted = 0
+        self.detail_stride = 1
+        self.time_stride = 1
         self.stop = threading.Event()
         self.worker = None
         self.previous = None
@@ -99,36 +112,69 @@ class Recorder:
         with self.lock:
             if self.closed:
                 return None
-            if len(self.events) >= self.max_events:
-                self.dropped += 1
-                return None
             thread = threading.get_ident()
             stack = self.stacks.setdefault(thread, [])
             file, line = self.location(frame)
             if file == "<unavailable>" and definition is not None:
                 file = self.path(definition.co_filename) or file
                 line = definition.co_firstlineno
-            event = {"id": len(self.events), "parent": stack[-1] if stack else None,
+            event = {"id": self.next_id, "parent": stack[-1] if stack else None,
                      "name": str(name)[:256], "file": file, "line": line,
                      "start_ns": time.monotonic_ns() - self.origin, "duration_ns": 0,
                      "thread": thread, "kind": "span", "complete": False}
             if definition is not None:
                 event["definition_file"] = self.path(definition.co_filename) or "<unavailable>"
                 event["definition_line"] = definition.co_firstlineno
-            self.events.append(event)
+            self.next_id += 1
+            self.total_calls += 1
+            self.seen_threads.add(thread)
+            self.open_events[event["id"]] = (event, 0)
+            self.retain(event)
             stack.append(event["id"])
             return event["id"]
+
+    def retain(self, event):
+        # Only the latest slot is provisional between stride boundaries.
+        if self.events and self.events[-1]["id"] % self.detail_stride:
+            self.events.pop()
+        if len(self.events) == self.max_events:
+            self.events[:] = self.events[::2] if self.max_events > 1 else []
+            if self.max_events > 1:
+                self.detail_stride *= 2
+        self.events.append(event)
 
     def end(self, event_id):
         with self.lock:
             if event_id is None or self.closed:
                 return
-            event = self.events[event_id]
+            item = self.open_events.pop(event_id, None)
+            if item is None:
+                return
+            event, children = item
             event["duration_ns"] = max(0, time.monotonic_ns() - self.origin - event["start_ns"])
             event["complete"] = True
             stack = self.stacks.get(event["thread"], [])
-            if event_id in stack:
-                stack.remove(event_id)
+            if not stack or stack[-1] != event_id:
+                # A synchronous region can straddle a coroutine suspension.
+                # Ancestor self time is also unknown once the stack crosses.
+                while stack:
+                    orphan = stack.pop()
+                    if orphan != event_id:
+                        self.open_events.pop(orphan, None)
+                        self.interrupted += 1
+                event["complete"] = False
+                self.interrupted += 1
+                return
+            stack.pop()
+            if stack:
+                parent, elapsed = self.open_events[stack[-1]]
+                self.open_events[stack[-1]] = (parent, elapsed + event["duration_ns"])
+            key = (event["name"], event.get("definition_file", event["file"]),
+                   event.get("definition_line", event["line"]))
+            stat = self.totals.setdefault(key, [0, 0, 0])
+            stat[0] += 1
+            stat[1] += event["duration_ns"]
+            stat[2] += max(0, event["duration_ns"] - children)
 
     def start(self):
         if self.mode == "trace":
@@ -150,7 +196,7 @@ class Recorder:
             if event == "call" and self.path(frame.f_code.co_filename) is not None:
                 event_id = self.begin(frame.f_code.co_name, frame.f_back, frame.f_code)
                 if event_id is not None:
-                    self.events[event_id]["kind"] = "trace"
+                    self.open_events[event_id][0]["kind"] = "trace"
                     self.frames[id(frame)] = event_id
             elif event == "return":
                 self.end(self.frames.pop(id(frame), None))
@@ -158,11 +204,18 @@ class Recorder:
     def sample(self):
         own_thread = threading.get_ident()
         while not self.stop.wait(self.interval):
-            now = time.monotonic_ns() - self.origin
-            if len(self.sample_times) < self.max_events:
-                self.sample_times.append(now)
-            self.samples += 1
             with self.lock:
+                if self.closed:
+                    return
+                now = time.monotonic_ns() - self.origin
+                if self.sample_times and (self.samples - 1) % self.time_stride:
+                    self.sample_times.pop()
+                if len(self.sample_times) == self.max_events:
+                    self.sample_times[:] = self.sample_times[::2] if self.max_events > 1 else []
+                    if self.max_events > 1:
+                        self.time_stride *= 2
+                self.sample_times.append(now)
+                self.samples += 1
                 for thread, frame in sys._current_frames().items():
                     if thread == own_thread:
                         continue
@@ -174,11 +227,12 @@ class Recorder:
                         frame = frame.f_back
                     parent = None
                     for name, filename, line, definition_line in reversed(frames):
-                        if len(self.events) >= self.max_events:
-                            self.dropped += 1
-                            continue
-                        event_id = len(self.events)
-                        self.events.append({"id": event_id, "parent": parent, "name": name,
+                        key = (name, filename, definition_line)
+                        self.sample_totals[key] = self.sample_totals.get(key, 0) + 1
+                        event_id = self.next_id
+                        self.next_id += 1
+                        self.total_frames += 1
+                        self.retain({"id": event_id, "parent": parent, "name": name,
                                             "file": filename, "line": line, "start_ns": now,
                                             "duration_ns": 0, "thread": thread, "kind": "sample",
                                             "definition_file": filename, "definition_line": definition_line,
@@ -197,7 +251,10 @@ class Recorder:
         self.stop.set()
         if self.worker is not None:
             self.worker.join()
+        retained = {event["id"] for event in self.events}
         for event in self.events:
+            if event["parent"] not in retained:
+                event["parent"] = None
             if not event["complete"]:
                 event["duration_ns"] = max(0, ended - event["start_ns"])
         sources = {}
@@ -224,6 +281,25 @@ class Recorder:
                         "series": list(self.series.values()), "dropped": self.dropped,
                         "source_omissions": omitted,
                         "collector": "python-sys.setprofile" if self.mode == "trace" else "python-current-frames" if self.mode == "sample" else "python-explicit-spans"}
+        incomplete = len(self.open_events) + self.interrupted
+        if self.mode != "sample":
+            profile_data["summary"] = {
+                "total_calls": self.total_calls, "incomplete_calls": incomplete,
+                "threads": len(self.seen_threads), "lost_transitions": 0,
+                "functions": [{"name": key[0], "file": key[1], "line": key[2],
+                               "recorded_count": val[0], "inclusive_ns": val[1], "self_ns": val[2]}
+                              for key, val in self.totals.items()]}
+            profile_data["dropped"] += self.total_calls * 2 - incomplete - sum(
+                1 + int(event["complete"]) for event in self.events)
+        else:
+            total_frames = sum(self.sample_totals.values())
+            profile_data["sample_summary"] = {
+                "total_frames": total_frames,
+                "functions": [{"name": key[0], "file": key[1], "line": key[2], "recorded_count": val}
+                              for key, val in self.sample_totals.items()]}
+            retained_samples = sum(e["kind"] == "sample" for e in self.events)
+            retained_spans = sum(1 + int(e["complete"]) for e in self.events if e["kind"] != "sample")
+            profile_data["dropped"] += total_frames - retained_samples + self.total_calls * 2 - incomplete - retained_spans
         if self.mode == "sample":
             profile_data["sampling"] = {"interval_ns": int(self.interval * 1e9),
                                         "observations": self.samples, "timestamps_ns": self.sample_times,
@@ -234,7 +310,7 @@ class Recorder:
         result = {"name": self.name[:128], "args": self.args, "metrics": metrics,
                   "status": status, "profile": profile_data}
         if self.clock_origin:
-            result["_capture_origin_ns"] = self.origin
+            result["_capture_origin_ns"] = self.origin if self.host_origin is None else self.host_origin
         # Exclusive creation prevents a capture from replacing a previous run.
         fd = os.open(self.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
@@ -261,17 +337,21 @@ def _recorder():
     return _active
 
 
-@contextlib.contextmanager
-def span(name):
-    """Measure a named synchronous region, including exceptions and nested spans."""
-    recorder = _recorder()
-    frame = inspect.currentframe().f_back
-    event_id = recorder.begin(name, frame)
-    del frame
-    try:
-        yield
-    finally:
-        recorder.end(event_id)
+class span(contextlib.ContextDecorator):
+    """Measure a synchronous block. Keep entry and exit in the profiler module."""
+
+    def __init__(self, name):
+        self.name = name
+
+    def _recreate_cm(self):
+        return type(self)(self.name)
+
+    def __enter__(self):
+        self.recorder = _recorder()
+        self.event_id = self.recorder.begin(self.name, sys._getframe(1))
+
+    def __exit__(self, exc_type, exc, tb):
+        self.recorder.end(self.event_id)
 
 
 def profile(function):
@@ -333,11 +413,13 @@ def metric(name, value, *, unit="", device="application"):
         if series["unit"] != unit or series["device"] != device:
             raise ValueError("metric unit and device cannot change during a capture")
         recorder.metrics[name] = value
-        if recorder.metric_points < recorder.max_events:
-            recorder.metric_points += 1
-            series["points"].append([time.monotonic_ns() - recorder.origin, value])
-        else:
-            recorder.dropped += 1
+        points = series["points"]
+        if len(points) >= recorder.max_events:
+            before = len(points)
+            points[:] = points[::2] if recorder.max_events > 1 else []
+            recorder.dropped += before - len(points)
+            series["point_limit_reached"] = True
+        points.append([time.monotonic_ns() - recorder.origin, value])
 
 def finish(status="completed"):
     """Flush a standalone capture. Returns None when already flushed."""

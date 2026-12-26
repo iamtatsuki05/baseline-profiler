@@ -172,6 +172,27 @@ pub fn run(args: Args) -> Result<i32> {
     }
     let opts = &args.command[1..];
     let (root, target) = workspace(opts)?;
+    let config = cargo_config2::Config::load()?;
+    if config
+        .build
+        .rustc
+        .as_ref()
+        .is_some_and(|r| Some(r.as_os_str()) != env::var_os("RUSTC").as_deref())
+        || config
+            .build
+            .rustc_wrapper
+            .as_ref()
+            .is_some_and(|p| !p.as_os_str().is_empty())
+        || config
+            .build
+            .rustc_workspace_wrapper
+            .as_ref()
+            .is_some_and(|p| !p.as_os_str().is_empty())
+    {
+        return Err(
+            "prof cargo requires the default rustc and no configured compiler wrappers".into(),
+        );
+    }
     let rustc = env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
     if Path::new(&rustc).file_stem() != Some(OsStr::new("rustc"))
         || env::var_os("RUSTC_WRAPPER").is_some_and(|s| !s.is_empty())
@@ -196,13 +217,15 @@ pub fn run(args: Args) -> Result<i32> {
     ) {
         return Err(format!("unsupported native trace host: {host}").into());
     }
-    if env::var_os(format!(
-        "CARGO_TARGET_{}_RUNNER",
-        host.replace('-', "_").to_uppercase()
-    ))
-    .is_some()
+    if config.runner(host)?.is_some() {
+        return Err("prof cargo cannot override a configured Cargo runner".into());
+    }
+    if config
+        .build_target_for_cli(std::iter::empty::<&str>())?
+        .iter()
+        .any(|target| target != host)
     {
-        return Err("prof cargo requires the native Cargo runner".into());
+        return Err("prof cargo cannot override a configured nonhost build target".into());
     }
     symbols::check()?;
     let dir = capture::scratch()?;

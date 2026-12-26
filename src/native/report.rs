@@ -82,6 +82,24 @@ fn label(root: &Path, registry: Option<&Path>, path: &Path) -> (String, Option<P
     (format!("<external>/{}", parts[start..].join("/")), None)
 }
 
+fn unique_label(labels: &mut BTreeMap<String, PathBuf>, proposed: String, path: &Path) -> String {
+    let identity = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let mut candidate = proposed.clone();
+    let mut index = 2;
+    loop {
+        match labels.get(&candidate) {
+            Some(previous) if previous != &identity => {
+                candidate = format!("{proposed} [file {index}]");
+                index += 1;
+            }
+            _ => {
+                labels.insert(candidate.clone(), identity);
+                return candidate;
+            }
+        }
+    }
+}
+
 pub fn save(
     binary: &Path,
     capture: Capture,
@@ -92,6 +110,11 @@ pub fn save(
     const MAX_SAFE: u64 = (1 << 53) - 1;
     if capture.last > duration || duration > MAX_SAFE || capture.base == 0 {
         return Err("invalid native trace clock or image base".into());
+    }
+    let waits = capture.waits;
+    let wait_ns = capture.wait_ns;
+    if waits > MAX_SAFE || wait_ns > MAX_SAFE {
+        return Err("queue timing exceeds JSON safe integer range".into());
     }
     let base = capture.base;
     let total = capture.total;
@@ -128,6 +151,7 @@ pub fn save(
     let root = Path::new(opts["root"].as_str().ok_or("missing workspace")?).canonicalize()?;
     let mut sources = BTreeMap::new();
     let mut files = BTreeMap::new();
+    let mut labels = BTreeMap::new();
     let mut omissions = BTreeSet::new();
     let mut remaining = 512 * 1024;
     let mut locations = BTreeMap::new();
@@ -135,6 +159,7 @@ pub fn save(
         if let Some((path, line)) = &frame.location {
             let file = files.entry(path).or_insert_with(|| {
                 let (label, local) = label(&root, registry.as_deref(), path);
+                let label = unique_label(&mut labels, label, &root.join(path));
                 if opts["source"] == true
                     && let Some(local) = local
                     && local.extension().is_some_and(|ext| ext == "rs")
@@ -223,7 +248,7 @@ pub fn save(
             .ok_or("no executable name")?,
         status: &opts["status"],
         args: json!({}),
-        metrics: json!({"wall_time_s":duration as f64/1e9}),
+        metrics: json!({"wall_time_s":duration as f64/1e9, "native_queue_waits":waits, "native_queue_wait_ns":wait_ns}),
         profile: Profile {
             schema: 1,
             mode: "trace",
@@ -249,8 +274,45 @@ pub fn save(
     );
     if bytes > 4 * 1024 * 1024 {
         eprintln!(
-            "prof: over the 4 MiB server limit. Open locally. --max-events and --no-source reduce details but keep all function totals."
+            "prof: over the default 4 MiB server limit. Use a local viewer or an appropriately configured --max-profile-mib."
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn redacted_paths_cannot_merge_distinct_sources() {
+        let mut labels = BTreeMap::new();
+        let first = unique_label(
+            &mut labels,
+            "<external>/lib.rs".into(),
+            Path::new("/one/lib.rs"),
+        );
+        let other = unique_label(
+            &mut labels,
+            "<external>/lib.rs".into(),
+            Path::new("/two/lib.rs"),
+        );
+        assert_ne!(first, other);
+        assert!(!other.contains("/two"));
+        assert_eq!(
+            first,
+            unique_label(
+                &mut labels,
+                "<external>/lib.rs".into(),
+                Path::new("/one/lib.rs")
+            )
+        );
+        assert_eq!(
+            other,
+            unique_label(
+                &mut labels,
+                "<external>/lib.rs".into(),
+                Path::new("/two/lib.rs")
+            )
+        );
+    }
 }

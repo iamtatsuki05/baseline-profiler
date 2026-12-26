@@ -343,3 +343,27 @@ fn cargo_capture_preserves_program_behavior_and_records_dependency_calls() {
         assert_eq!(count, 75_000, "whole-run count for {name}");
     }
 }
+
+#[test]
+fn project_runner_and_compiler_settings_are_not_overridden() {
+    let fixture = Fixture::new();
+    let config_dir = fixture.root.path().join(".cargo");
+    fs::create_dir(&config_dir).unwrap();
+    for config in [
+        "[target.'cfg(all())']\nrunner = 'unexpected-runner'\n",
+        "[build]\nrustc = 'unexpected-compiler'\n",
+        "[build]\nrustc-wrapper = 'unexpected-wrapper'\n",
+        "[build]\ntarget = 'wasm32-unknown-unknown'\n",
+    ] {
+        fs::write(config_dir.join("config.toml"), config).unwrap();
+        let out = fixture.prof(&["cargo", "run", "--release"]);
+        assert!(!out.status.success(), "{config}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("prof cargo"),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(!fixture.root.path().join("ran.marker").exists());
+        assert!(!fixture.root.path().join("prof-run.json").exists());
+    }
+}

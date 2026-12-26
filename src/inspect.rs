@@ -101,10 +101,26 @@ struct Profile {
     events: Vec<Event>,
     collector: Option<String>,
     summary: Option<Summary>,
+    sample_summary: Option<SampleSummary>,
     tasks: Option<Vec<Task>>,
+    task_summary: Option<TaskCounts>,
     sources: BTreeMap<String, String>,
     series: Vec<Series>,
     dropped: u64,
+}
+
+#[derive(Debug, Deserialize)]
+struct SampleSummary {
+    total_frames: u64,
+    functions: Vec<ObservedFunction>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ObservedFunction {
+    name: String,
+    file: String,
+    line: u32,
+    recorded_count: u64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -124,6 +140,14 @@ struct FunctionSummary {
     recorded_count: u64,
     inclusive_ns: u64,
     self_ns: u64,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct TaskCounts {
+    total_tasks: u64,
+    completed: u64,
+    cancelled: u64,
+    panicked: u64,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -231,9 +255,56 @@ fn validate(profile: &Profile) -> Result<()> {
     if let Some(summary) = &profile.summary {
         validate_summary(profile, summary)?;
     }
+    if let Some(samples) = &profile.sample_summary {
+        if profile.mode != "sample"
+            || profile.collector.as_deref() != Some("python-current-frames")
+            || samples.total_frames > MAX_SAFE_INTEGER
+            || profile.summary.is_some()
+        {
+            return Err("invalid sample summary collector or totals".into());
+        }
+        let mut keys = std::collections::BTreeSet::new();
+        let mut remaining = samples.total_frames;
+        for f in &samples.functions {
+            if f.line == 0
+                || f.recorded_count == 0
+                || f.recorded_count > remaining
+                || f.name.len() > 4096
+                || f.file.len() > 4096
+                || !keys.insert((&f.name, &f.file, f.line))
+            {
+                return Err("invalid observed function".into());
+            }
+            remaining -= f.recorded_count;
+        }
+        let retained = profile
+            .events
+            .iter()
+            .filter(|e| matches!(e.kind.as_deref(), None | Some("sample")))
+            .count();
+        if remaining != 0 || retained as u64 > samples.total_frames {
+            return Err("sample totals do not match observations".into());
+        }
+    }
     validate_parents(&profile.events, |e| e.id, |e| e.parent)?;
     let tasks = profile.tasks.as_deref().unwrap_or_default();
     let task_ids = validate_parents(tasks, |t| t.id, |t| t.parent)?;
+    if let Some(s) = &profile.task_summary {
+        let retained = |status: &str| tasks.iter().filter(|t| t.state == status).count() as u64;
+        if profile.collector.as_deref() != Some("rust-instrumented")
+            || profile.mode != "spans"
+            || s.total_tasks > MAX_SAFE_INTEGER
+            || s.completed
+                .checked_add(s.cancelled)
+                .and_then(|n| n.checked_add(s.panicked))
+                != Some(s.total_tasks)
+            || retained("completed") > s.completed
+            || retained("panicked") > s.panicked
+            || retained("cancelled") > s.cancelled
+        {
+            return Err("invalid async task counts".into());
+        }
+    }
     for task in tasks {
         if !matches!(task.state.as_str(), "completed" | "cancelled" | "panicked")
             || task.line == 0
@@ -290,8 +361,15 @@ fn validate(profile: &Profile) -> Result<()> {
 }
 
 fn validate_summary(profile: &Profile, summary: &Summary) -> Result<()> {
-    if profile.collector.as_deref() != Some("rust-llvm") || profile.mode != "trace" {
-        return Err("summary requires the rust-llvm trace collector".into());
+    if !matches!(
+        (profile.collector.as_deref(), profile.mode.as_str()),
+        (Some("rust-llvm" | "python-sys.setprofile"), "trace")
+            | (
+                Some("rust-instrumented" | "rust-explicit-spans" | "python-explicit-spans"),
+                "spans"
+            )
+    ) {
+        return Err("unsupported summary collector or mode".into());
     }
     if [
         summary.total_calls,
@@ -423,6 +501,18 @@ fn base(profile: &Profile, command: &str) -> Value {
             "omitted_timeline_transitions":profile.dropped
         });
     }
+    if let Some(summary) = &profile.task_summary {
+        out["task_summary"] = json!(summary);
+    }
+    if let Some(samples) = &profile.sample_summary {
+        out["capture_counts"] = json!({
+            "total_frames":samples.total_frames,
+            "retained_timeline_events":profile.events.len()
+        });
+        out["coverage"] = json!(
+            "Observed frames across the run. Frame counts are neither invocations nor measured durations. The timeline can be compacted."
+        );
+    }
     out
 }
 
@@ -439,6 +529,11 @@ fn hotspots(profile: &Profile, limit: usize) -> Value {
                     function.self_ns as u128,
                 ),
             );
+        }
+        omitted = summary.incomplete_calls as usize;
+    } else if let Some(samples) = &profile.sample_summary {
+        for f in &samples.functions {
+            groups.insert((&f.name, &f.file, f.line), (f.recorded_count, 0, 0));
         }
     } else {
         let own = self_times(profile);
@@ -477,6 +572,8 @@ fn hotspots(profile: &Profile, limit: usize) -> Value {
     });
     out["aggregation_source"] = json!(if profile.summary.is_some() {
         "summary"
+    } else if profile.sample_summary.is_some() {
+        "sample_summary"
     } else {
         "retained_events"
     });
@@ -601,8 +698,13 @@ fn report(command: &InspectCommand, profile: &Profile) -> Result<Value> {
             if task.is_some() && rows.is_empty() {
                 return Err("unknown task ID".into());
             }
-            out["total_tasks"] = json!(tasks.len());
-            out["truncated"] = json!(task.is_none() && rows.len() < tasks.len());
+            let total = profile
+                .task_summary
+                .as_ref()
+                .map_or(tasks.len() as u64, |s| s.total_tasks);
+            out["total_tasks"] = json!(total);
+            out["retained_tasks"] = json!(tasks.len());
+            out["truncated"] = json!(task.is_none() && (rows.len() as u64) < total);
             out["tasks"] = Value::Array(rows);
             out["semantics"] = json!(
                 "Poll time is inclusive elapsed time, not CPU time. Outside polls includes scheduling and suspension."
@@ -912,6 +1014,25 @@ mod tests {
         };
         assert!(report(&missing, &p).is_err());
     }
+    #[test]
+    fn sample_totals_are_used_without_inventing_durations() {
+        let mut v = summary_fixture();
+        let p = &mut v["profile"];
+        p.as_object_mut().unwrap().remove("summary");
+        p["mode"] = json!("sample");
+        p["collector"] = json!("python-current-frames");
+        p["sample_summary"] = json!({"total_frames":100,"functions":[
+            {"name":"worker","file":"main.py","line":2,"recorded_count":100}
+        ]});
+        let result = hotspots(&profile(v.clone()).unwrap(), 10);
+        assert_eq!(result["aggregation_source"], "sample_summary");
+        assert_eq!(result["rows"][0]["recorded_count"], 100);
+        assert!(result["rows"][0]["self_ns"].is_null());
+        assert!(result["rows"][0]["inclusive_ns"].is_null());
+        v["profile"]["sample_summary"]["total_frames"] = json!(101);
+        assert!(profile(v).is_err());
+    }
+
     #[test]
     fn sample_ranking_excludes_spans_and_incomplete_events() {
         let mut value = fixture();

@@ -31,7 +31,7 @@ pub struct CaptureArgs {
     /// Requested stack sampling interval, in milliseconds (not a guarantee).
     #[arg(long, default_value_t = 10, value_parser = clap::value_parser!(u64).range(1..=60_000))]
     pub interval_ms: u64,
-    /// Maximum retained events; additional events are counted as dropped.
+    /// Timeline detail budget. Whole-run aggregates continue when the timeline is full.
     #[arg(long, default_value_t = 20_000, value_parser = clap::value_parser!(u64).range(1..=1_000_000))]
     pub max_events: u64,
     #[arg(required = true, num_args = 1.., trailing_var_arg = true, allow_hyphen_values = true, value_name = "SCRIPT_AND_ARGS")]
@@ -245,7 +245,7 @@ pub fn run(args: CaptureArgs, trace: bool) -> Result<i32, Box<dyn Error>> {
                 .as_array()
                 .is_some_and(|points| !points.is_empty())
         });
-    } else {
+    } else if !args.no_system {
         series.clear();
         eprintln!("prof: system series omitted because the monotonic clocks could not be aligned");
     }
@@ -274,7 +274,7 @@ pub fn run(args: CaptureArgs, trace: bool) -> Result<i32, Box<dyn Error>> {
     );
     if bytes > 4 * 1024 * 1024 {
         eprintln!(
-            "prof: file exceeds the server's 4 MiB import limit; use --max-events or --no-source for a smaller capture"
+            "prof: over the default 4 MiB server limit. Use a local viewer or an appropriately configured --max-profile-mib."
         );
     }
     Ok(code)

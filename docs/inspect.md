@@ -37,8 +37,8 @@ The task list shows parent task IDs, state, lifetime, poll count and time in and
 
 ## Continuous Rust captures
 
-For a `rust-llvm` trace with `profile.summary`, `hotspots` uses completed-call totals across the recording. Its `aggregation_source` is `summary`. For other captures it is `retained_events`. Summary self times include calls omitted from the timeline. Incomplete calls have no contribution to these function totals.
+For Python and Rust traces or spans with `profile.summary`, `hotspots` uses completed-call totals across the recording. Its `aggregation_source` is `summary`. For Python samples with `sample_summary`, it is `sample_summary`. Counts then refer to observed frames and duration fields remain null. For earlier recordings it is `retained_events`. Summary self times include calls omitted from the timeline. Incomplete calls have no contribution to these function totals.
 
-Every inspection command returns `capture_counts` when the summary is present. Check `lost_transitions` for actual loss and `incomplete_calls` for open frames at shutdown. `dropped_events` counts all omitted timeline transitions, including intentional compaction. See [continuous Cargo traces](data-format.md#continuous-cargo-traces) for the field definitions.
+Every inspection command returns `capture_counts` when the summary is present. Continuous Rust SDK captures can also report `task_summary`. In `prof tasks`, compare `total_tasks` with `retained_tasks` before interpreting the task list. Check `lost_transitions` for actual loss and `incomplete_calls` for open frames at shutdown. `dropped_events` counts all omitted timeline transitions, including intentional compaction. See [continuous Cargo traces](data-format.md#continuous-cargo-traces) for the field definitions.
 
 `calls`, `explain` and source resolution inspect retained intervals. An absent parent or child may have been compacted. `total_matches` and `child_count` refer to retained events only. Invalid summaries are rejected.

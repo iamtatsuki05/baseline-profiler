@@ -267,10 +267,10 @@ const continuousRecord = {
 it('preserves continuous summary totals even when timeline details are compacted', () => {
   expect(parseFile(JSON.stringify(continuousRecord))).toEqual([continuousRecord])
 })
-it('requires native trace collection and internally consistent summary counts', () => {
+it('rejects unknown collectors and inconsistent summary counts', () => {
   for (const mutate of [
     (r: typeof continuousRecord) => {
-      r.profile.collector = 'python-sys.setprofile'
+      r.profile.collector = 'unknown-collector'
     },
     (r: typeof continuousRecord) => {
       r.profile.mode = 'sample'
@@ -321,4 +321,36 @@ it('accepts a summary with no retained event and a run containing only incomplet
   r.profile.summary.total_calls = 2
   r.profile.summary.incomplete_calls = 2
   expect(parseFile(JSON.stringify(r))).toEqual([r])
+})
+
+it('accepts Python trace and SDK completed summaries', () => {
+  for (const [collector, mode] of [
+    ['python-sys.setprofile', 'trace'],
+    ['python-explicit-spans', 'spans'],
+    ['rust-instrumented', 'spans'],
+    ['rust-explicit-spans', 'spans'],
+  ]) {
+    const r = structuredClone(continuousRecord)
+    r.profile.collector = collector
+    r.profile.mode = mode
+    expect(parseFile(JSON.stringify(r))[0].profile?.summary?.total_calls).toBe(103)
+  }
+})
+it('validates sample totals independently from completed durations', () => {
+  const r = {
+    ...continuousRecord,
+    profile: {
+      ...continuousRecord.profile,
+      summary: undefined,
+      mode: 'sample',
+      collector: 'python-current-frames',
+      sample_summary: {
+        total_frames: 5,
+        functions: [{ name: 'work', file: 'main.py', line: 1, recorded_count: 5 }],
+      },
+    },
+  }
+  expect(parseFile(JSON.stringify(r))[0].profile?.sample_summary?.total_frames).toBe(5)
+  r.profile.sample_summary.total_frames = 6
+  expect(() => parseFile(JSON.stringify(r))).toThrow()
 })

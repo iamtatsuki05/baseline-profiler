@@ -82,6 +82,8 @@ fn drain(log: &Log, origin: u64, limit: usize, done: &AtomicBool) -> Result<Capt
             }
             capture.base = log.base.load(Ordering::Relaxed);
             capture.lost = end - cursor;
+            capture.waits = log.wait_count.load(Ordering::Relaxed);
+            capture.wait_ns = log.wait_ns.load(Ordering::Relaxed);
             return Ok(capture);
         }
         if cursor == from {
@@ -124,6 +126,7 @@ struct Timeline {
     suffix: usize,
     stride: u64,
     block: u64,
+    longest: Option<(u64, Call)>,
 }
 impl Timeline {
     fn new(limit: usize) -> Self {
@@ -138,6 +141,7 @@ impl Timeline {
             budget,
             suffix,
             stride: 1,
+            longest: None,
             block: (budget / 32).clamp(1, 32) as u64,
         }
     }
@@ -155,11 +159,19 @@ impl Timeline {
         if self.budget == 0 {
             return;
         }
-        let block = |id: u64| (id - self.prefix as u64) / self.block;
+        // Mix block indices so doubling the stride cannot phase-lock to a
+        // power-of-two workload period. Whole-run totals never use this selection.
+        let block = |id: u64| {
+            let mut x = (id - self.prefix as u64) / self.block;
+            x = x.wrapping_add(0x9e3779b97f4a7c15);
+            x = (x ^ (x >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+            x = (x ^ (x >> 27)).wrapping_mul(0x94d049bb133111eb);
+            x ^ (x >> 31)
+        };
         if !block(old.id).is_multiple_of(self.stride) {
             return;
         }
-        if self.middle.len() == self.budget {
+        while self.middle.len() >= self.budget {
             self.stride *= 2;
             self.middle
                 .retain(|c| block(c.id).is_multiple_of(self.stride));
@@ -188,7 +200,31 @@ impl Timeline {
         }
     }
 
+    fn observe_duration(&mut self, call: Call, own: u64) {
+        if call.id >= self.prefix as u64
+            && self.budget > 0
+            && self.longest.as_ref().is_none_or(|(time, _)| own > *time)
+        {
+            self.longest = Some((own, call));
+        }
+    }
+
     fn into_calls(mut self) -> Vec<Call> {
+        if let Some((_, call)) = self.longest.take() {
+            let present = self
+                .head
+                .iter()
+                .chain(&self.middle)
+                .chain(&self.tail)
+                .any(|c| c.id == call.id);
+            if !present {
+                if self.middle.len() == self.budget {
+                    self.middle.pop();
+                }
+                let at = self.middle.partition_point(|c| c.id < call.id);
+                self.middle.insert(at, call);
+            }
+        }
         self.head.append(&mut self.middle);
         self.head.extend(self.tail);
         self.head
@@ -198,6 +234,8 @@ impl Timeline {
 pub(super) struct Capture {
     pub base: u64,
     pub lost: u64,
+    pub waits: u64,
+    pub wait_ns: u64,
     pub total: u64,
     pub totals: HashMap<u64, Totals>,
     lanes: HashMap<u64, usize>,
@@ -211,6 +249,8 @@ impl Capture {
         Self {
             base: 0,
             lost: 0,
+            waits: 0,
+            wait_ns: 0,
             total: 0,
             totals: HashMap::new(),
             lanes: HashMap::new(),
@@ -266,6 +306,17 @@ impl Capture {
             stat.inclusive = stat.inclusive.checked_add(elapsed).ok_or("time overflow")?;
             stat.own += own;
             self.timeline.finish(frame.id, elapsed);
+            self.timeline.observe_duration(
+                Call {
+                    id: frame.id,
+                    pc: frame.pc,
+                    thread: lane + 1,
+                    parent: stack.last().map(|f| f.id),
+                    start: frame.start,
+                    elapsed: Some(elapsed),
+                },
+                own,
+            );
         }
         Ok(())
     }
@@ -334,6 +385,31 @@ mod tests {
         assert_eq!(c.incomplete(), 1);
         assert_eq!(c.lost, 2);
         assert!(c.totals.is_empty());
+    }
+
+    #[test]
+    fn middle_spike_survives_thinning_without_duplicate_intervals() {
+        let mut c = Capture::new(64);
+        c.record(1, 99, 0).unwrap();
+        c.record(1, 100, 1).unwrap();
+        let mut now = 2;
+        for i in 0..10_000 {
+            c.record(1, if i == 5001 { 900 } else { 200 + i % 2 }, now)
+                .unwrap();
+            now += if i == 5001 { 50_000 } else { 10 };
+            c.record(1, 0, now).unwrap();
+            now += 1;
+        }
+        c.record(1, 0, now).unwrap();
+        c.record(1, 0, now + 1).unwrap();
+        assert_eq!(c.totals[&900].count, 1);
+        let calls = c.calls();
+        assert!(calls.len() <= 64);
+        assert_eq!(calls.iter().filter(|c| c.pc == 900).count(), 1);
+        assert!(calls.windows(2).all(|p| p[0].id < p[1].id));
+        let middle = &calls[8..calls.len() - 16];
+        assert!(middle.iter().any(|c| c.pc == 200));
+        assert!(middle.iter().any(|c| c.pc == 201));
     }
 
     #[test]

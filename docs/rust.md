@@ -34,7 +34,7 @@ Select **Profile** to open the captured Rust main function when available. In **
 
 The same command works for short and long runs. Use `prof hotspots --input prof-run.json --json` to inspect function totals. In the viewer, select a row in **Hotspots** to open its source even if the timeline no longer contains that call.
 
-The default timeline budget is 20,000 calls. Set `--max-events` before `run` to choose 1 through 100,000. When the run fits, every observed entry is retained. Otherwise the recorder keeps the first and latest intervals and thins blocks of calls in between. A budget of one keeps only the last entry. These selections illustrate the call tree and are unsuitable for estimating frequency. Increasing the budget does not change what gets counted.
+The default timeline budget is 20,000 calls. Set `--max-events` before `run` to choose 1 through 100,000. When the run fits, every observed entry is retained. Otherwise the recorder keeps the first and latest intervals and thins blocks of calls in between. The recorder mixes block indices to reduce periodic bias and prioritizes a completed interval with the largest self time after the initial range when the middle budget permits. A budget of one keeps only the last entry. These selections illustrate the call tree and are unsuitable for estimating frequency. Increasing the budget does not change what gets counted.
 
 ```sh
 prof cargo --max-events 5000 --output long.json run --release
@@ -43,15 +43,15 @@ prof hotspots --input long.json --limit 30 --json
 
 Check `capture_counts.lost_transitions` for actual recording loss and `incomplete_calls` for open calls at shutdown. A nonzero `profile.dropped` can also reflect timeline compaction. See [recording fields](data-format.md#continuous-cargo-traces).
 
-One reader thread drains a reusable 65,536-slot buffer while the program runs. Memory also depends on the number of distinct functions and threads, the depth of active stacks and the timeline budget. A full buffer slows producers until the reader catches up. If a full buffer stops draining for two seconds, the profiler stops collecting and reports a failed capture. The target can continue without waiting indefinitely.
+One reader thread drains a reusable 65,536-slot buffer while the program runs. Memory also depends on the number of distinct functions and threads, the depth of active stacks and the timeline budget. A full buffer slows producers until the reader catches up. The run metrics `native_queue_waits` and `native_queue_wait_ns` count waits and their total nanoseconds across producers. Exit timestamps are taken before waiting. A wait inside a child can still affect the parent's timing, and waits on multiple threads can overlap. Do not subtract the total from wall time. If a full buffer stops draining for two seconds, the profiler stops collecting and reports a failed capture. The target can continue without waiting indefinitely.
 
 ### Source and privacy
 
-Function labels and available line numbers include dependencies by default. Snapshots cover observed Rust files in the workspace, including local dependencies under that root. Use `--include-dependencies` to include observed Rust source from the local Cargo registry too. Snapshots are limited to 128 KiB per file and 512 KiB total. `--no-source` omits all bodies. Review snapshots before sharing. The CLI stores the result locally and refuses to overwrite an existing recording. The server has a 4 MiB import limit. A large function summary alone can exceed this limit. Use the offline viewer for such recordings. The inspection CLI accepts files up to 64 MiB.
+Function labels and available line numbers include dependencies by default. Snapshots cover observed Rust files in the workspace, including local dependencies under that root. Use `--include-dependencies` to include observed Rust source from the local Cargo registry too. Snapshots are limited to 128 KiB per file and 512 KiB total. `--no-source` omits all bodies. Review snapshots before sharing. The CLI stores the result locally and refuses to overwrite an existing recording. The [server profile limit](cli-server.md#import-sizes) defaults to 4 MiB. A large function summary alone can exceed this limit. Use the offline viewer for such recordings. The inspection CLI accepts files up to 64 MiB.
 
 ### Toolchain
 
-Use Rust 1.100.1 with LLVM 23 as tested here. The [additional LLVM passes](https://doc.rust-lang.org/rustc/codegen-options/index.html#passes) used for tracing depend on the compiler version. Other toolchains may reject these flags. The command manages the host target, target directory, compiler wrapper and [Cargo runner](https://doc.rust-lang.org/cargo/reference/config.html#targettriplerunner). Use a native project without custom wrappers, runners or cross compilation.
+Use Rust 1.100.1 with LLVM 23 as tested here. The [additional LLVM passes](https://doc.rust-lang.org/rustc/codegen-options/index.html#passes) used for tracing depend on the compiler version. Other toolchains may reject these flags. The command checks inherited Cargo settings and rejects unsupported compiler, wrapper, runner and target overrides. It manages the host target, target directory, compiler wrapper and [Cargo runner](https://doc.rust-lang.org/cargo/reference/config.html#targettriplerunner). Use a native project without custom wrappers, runners or cross compilation.
 
 - macOS needs Xcode Command Line Tools with `atos`.
 - Linux GNU needs binutils with `addr2line` and `readelf`.
@@ -113,7 +113,7 @@ In this example event 2 is `summarize`, nested under `report`. The run contains 
 
 ## Recording limits
 
-- Each run can contain 20,000 explicit spans, 64 distinct arguments and 63 application metrics. Additional entries return errors. Propagate these errors to avoid presenting a partial measurement.
+- With `Recorder::new`, each run can contain 20,000 explicit spans, 64 distinct arguments and 63 application metrics. Additional entries return errors. Propagate these errors to avoid presenting a partial measurement.
 - Arguments are set once. Repeated metric names retain the latest scalar value. `wall_time_s` measures the run from recorder creation to finalization, excluding JSON output.
 - Numeric values must be finite with magnitude at most 9,007,199,254,740,991. Elapsed nanoseconds must fit the same range.
 - Source bodies and event names consume memory. Keep profiles within the [workspace import limits](data-format.md) when registering them with a server.
@@ -197,7 +197,26 @@ An awaited instrumented `async fn` uses its caller's active context automaticall
 - **Elapsed** covers registration to completion, cancellation or unwind. For an annotated async function registration occurs on its first poll. An explicit wrapper starts when created.
 - **In polls** sums elapsed time inside the future's polls, including nested work. **Outside polls** is the remainder, including scheduling, suspension and recorder overhead. Neither is a CPU or an I/O counter.
 - Timeline intervals represent individual polls or synchronous calls. Repeated polls are not distinct task invocations. Parent and child times overlap. Use the Tasks tab for task counts and lifetimes.
-- The recorder retains at most 20,000 tasks and 20,000 events. The `dropped` counter identifies omitted records. The automatic hook lets application code continue after reaching the limit. Use narrower scopes or skip hot functions for long jobs.
+- With `Recorder::new`, the recorder retains at most 20,000 tasks and 20,000 events. The `dropped` counter identifies omitted records. The automatic hook lets application code continue after reaching the limit. Use narrower scopes or skip hot functions for long jobs.
 - No async runtime is linked by the recorder. The optional mode uses thread-local context and a shared lock for short recording updates. It never holds the lock while running a user function or polling a future. Very short functions and concurrent tasks can be sensitive to instrumentation.
 
 Run the paired [microbenchmark](https://github.com/iamtatsuki05/baseline-profiler/blob/main/examples/rust-tasks/examples/overhead.rs) with `cargo run --release --locked --manifest-path examples/rust-tasks/Cargo.toml --example overhead`. It prints nanoseconds per trial for 10,000 calls and 5,000 two-poll futures, after four warmup rounds. It validates output equality and retained event counts. Serialization and file writes are excluded.
+
+### Continuous SDK recording
+
+Use `Recorder::continuous("name")?` to keep completed-call totals throughout a
+long run. It works with manual spans and the optional automatic hooks. The
+original `Recorder::new` preserves its explicit recording-limit errors.
+
+Continuous recordings retain the first 5,000 and most recent 15,000 intervals.
+Hotspots use `profile.summary` for totals after those individual intervals are
+discarded. Missing parents are not retained as dangling references. Storage for
+active frames and distinct functions depends on the workload.
+
+With automatic async tracking, the same first and last detail budget applies to
+task IDs. The recorder keeps lifetime counts across all tasks, including those
+cancelled before their first poll. `profile.task_summary` contains `total_tasks`,
+`completed`, `cancelled` and `panicked`. Polls are execution intervals. A
+completed poll does not mean its task finished successfully. Only retained
+task and parent IDs are linked. Finish or cancel all tracked tasks before
+calling `finish`.

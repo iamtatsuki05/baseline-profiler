@@ -46,19 +46,9 @@ overhead and is not an unbiased performance comparison. Use a separate unprofile
 run to judge speed changes. An application replacing the profile hook interrupts
 collection; existing third-party profiler integration is not provided.
 
-`--max-events` defaults to 20,000 and bounds retained events; later events are
-counted in `profile.dropped`. This is a bounded-prefix collector, not streaming
-recovery. Retained ancestors may have missing children after the cap; never infer
-precise self time when `dropped` is nonzero. Sampling timestamp retention and the
-total explicit metric point count are also bounded by this limit. Source lookup
-has an 8,192-entry cap; a file is at most 256 KiB and total source bodies are at
-most 2 MiB. Source failures and omissions are listed. These limits bound stored
-collections, not the application's own stack depth or memory use.
+`--max-events` defaults to 20,000 and bounds the retained timeline, observation timestamps and points per metric series. [Long captures](#long-python-captures) continue to accumulate totals. Source lookup has an 8,192-entry cap. A source file can occupy at most 256 KiB and all source bodies together at most 2 MiB.
 
-The v2 server accepts a run only within its 4 MiB profile limit. CLI captures can
-be larger and remain usable locally; a large output produces a warning. Lower
-`--max-events` or use `--no-source` for an importable capture. A trace at the
-default event limit may exceed this upload limit.
+The default [server profile limit](cli-server.md#import-sizes) is 4 MiB. Use a local viewer for larger recordings or configure a trusted server with an appropriate limit. Reducing timeline details leaves function summaries intact.
 
 ## Explicit spans and metrics
 
@@ -148,3 +138,27 @@ Import the first two files together in **Local files**. Select **Scatter** and c
 is `p95_ms`, including connection establishment and response reading, excluding
 validation. These traced loopback times are diagnostic only. Import the batch
 record and follow a `score_batch` call to its definition in `workload_helpers.py`.
+
+## Long Python captures
+
+Trace and explicit-span captures aggregate completed calls through shutdown in
+`profile.summary`. The timeline budget limits saved individual intervals.
+When full, retained intervals are thinned and newer calls continue to be saved.
+Their IDs can be sparse, and parent IDs refer only to retained parents.
+Function totals prefer the recorded definition location. Incomplete calls do
+not contribute durations. Keep synchronous spans inside a single execution
+segment. If spans cross in a way that breaks nesting, the affected thread's
+active stack is marked incomplete so parent self time is not overstated.
+Recursive inclusive times overlap. Coroutine and generator counts refer to
+execution segments, including resumptions. They do not count logical tasks.
+
+Sample mode keeps `profile.sample_summary` with `total_frames` and per-function
+`recorded_count` observations, covering the whole sampling period. These
+counts describe observed stack frames. They are not call counts or durations.
+The saved observation timestamps and individual stack frames are bounded
+representatives of the recording. A parent absent from the saved details may
+have been omitted by compaction.
+
+`dropped` includes intentionally compacted detail. Summary totals remain
+available independently of that detail. Memory also depends on the number of
+different functions, thread identifiers and currently open calls.

@@ -72,7 +72,17 @@ export function Tasks({
             setPage(0)
           }}
         />
-        <span class="pc-dim">{matches.length.toLocaleString('en-US')} tasks</span>
+        <span class="pc-dim">
+          {matches.length.toLocaleString('en-US')} {profile.task_summary ? 'retained' : 'tasks'}
+        </span>
+        {profile.task_summary && (
+          <span class="pc-dim">
+            {profile.task_summary.total_tasks.toLocaleString('en-US')} total ·{' '}
+            {profile.task_summary.completed.toLocaleString('en-US')} completed ·{' '}
+            {profile.task_summary.cancelled.toLocaleString('en-US')} cancelled ·{' '}
+            {profile.task_summary.panicked.toLocaleString('en-US')} panicked
+          </span>
+        )}
         {matches.length > 500 && (
           <>
             <button onClick={() => setPage(current - 1)} disabled={current === 0}>
