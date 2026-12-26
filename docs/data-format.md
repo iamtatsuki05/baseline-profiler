@@ -85,3 +85,9 @@ For a retained set of windows, the highest score wins. Ties use the original win
 Context, profiles, evidence, and source bodies are private fields. Public shares exclude them. A project-scoped API key also needs the `private` scope to read them or arguments.
 
 These boundaries do not sanitize a local JSON file. Review source bodies, question text, file labels, arguments, and metadata before sending the file to another person or service.
+
+## Async task records
+
+An instrumented Rust run can add `profile.tasks` and an event's optional `task_id`. Old recordings remain valid without them. A task has an integer `id`, nullable parent task ID `parent`, a `name`, `file`, one-based `line`, `start_ns`, `duration_ns`, `busy_ns`, `polls` and `state` (`completed`, `cancelled` or `panicked`). All times use the profile's monotonic clock. `busy_ns` sums inclusive poll time and cannot exceed task duration.
+
+Task parentage is distinct from event parentage. A spawned child may outlive its creator. Each poll that fits the event budget has its own span on the executing thread. Nested synchronous calls carry the active task ID. Cancellation before the first poll produces a task with zero polls and no event. Missing intervals and periods outside polls do not imply idle CPU time.

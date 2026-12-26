@@ -29,6 +29,7 @@
 | [Batch job](https://iamtatsuki05.github.io/baseline-profiler/demo/) | Select `make_csv` and follow the highlighted call to its definition. |
 | [Web API](https://iamtatsuki05.github.io/baseline-profiler/demo/?sample=api) | Choose **Scatter** and plot `args.compact` against `response_bytes`. The two runs return the same decoded records. |
 | [Question answering](https://iamtatsuki05.github.io/baseline-profiler/demo/?sample=qa) | Restore the third window. The saved prediction changes to “Mira Chen” without rerunning the model. |
+| [Rust tasks](https://iamtatsuki05.github.io/baseline-profiler/demo/?sample=rust) | Inspect nested futures, time inside and outside polls, and jump to the recorded source. |
 
 The examples run in your browser. [Download the standalone viewer](https://iamtatsuki05.github.io/baseline-profiler/baseline-profiler.html) to inspect your own files offline. Save the HTML file, open it locally, then choose **Import**.
 

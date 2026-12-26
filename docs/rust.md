@@ -1,6 +1,6 @@
 # Record a Rust program
 
-Use the Rust SDK to time synchronous operations in your application. It records nested intervals, call sites, arguments and metrics. You only need Cargo and a Rust toolchain supporting edition 2024. The separate `prof` executable can inspect these recordings, and the [standalone viewer](https://iamtatsuki05.github.io/baseline-profiler/baseline-profiler.html) opens them in a browser.
+Use the Rust SDK to time explicit operations or [trace functions and async tasks](#trace-functions-and-async-tasks). It records nested intervals, call sites, arguments and metrics. You only need Cargo and a Rust toolchain supporting edition 2024. The separate `prof` executable can inspect these recordings, and the [standalone viewer](https://iamtatsuki05.github.io/baseline-profiler/baseline-profiler.html) opens them in a browser.
 
 ## Add the local crate
 
@@ -40,7 +40,7 @@ fn main() -> std::io::Result<()> {
 }
 ```
 
-Keep the returned guard in a named variable. `let _ = run.span("read")?;` drops it immediately. Nested guards must close in reverse order. The audit trail records elapsed wall time, including waits and instrumentation. Avoid overlapping tasks and do not hold guards across `.await`. All events use one logical thread.
+Keep the returned guard in a named variable. `let _ = run.span("read")?;` drops it immediately. Nested guards must close in reverse order. The recorder measures elapsed wall time, including waits and instrumentation. Do not hold a span guard across `.await`. The default recorder uses one logical thread.
 
 To attach the source for a file, call `run.source(include_str!("main.rs"))?;` once in that file. This embeds its contents in the binary and recording. By default only compiler-provided file labels and line numbers are recorded. Absolute paths and parent-relative paths are reduced to the filename. Distinct files that reduce to the same label produce an error. Review explicitly supplied source, arguments and metrics before sharing.
 
@@ -62,4 +62,87 @@ In this example event 2 is `summarize`, nested under `report`. The run contains 
 - Arguments are set once. Repeated metric names retain the latest scalar value. `wall_time_s` measures the run from recorder creation to finalization, excluding JSON output.
 - Numeric values must be finite with magnitude at most 9,007,199,254,740,991. Elapsed nanoseconds must fit the same range.
 - Source bodies and event names consume memory. Keep profiles within the [workspace import limits](data-format.md) when registering them with a server.
-- This SDK records only the intervals you mark. It does not infer unobserved calls or collect system counters. Use separate runs without instrumentation when evaluating speed.
+- The default SDK records only the intervals you mark. It does not infer unobserved calls or collect system counters. Use separate runs without instrumentation when evaluating speed.
+
+## Trace functions and async tasks
+
+[Open a recorded Rust task tree](https://iamtatsuki05.github.io/baseline-profiler/demo/?sample=rust). Choose **First poll** to jump to the corresponding interval and source. The task ID in the event detail opens the task again.
+
+Run the [Tokio example](https://github.com/iamtatsuki05/baseline-profiler/tree/main/examples/rust-tasks) from the repository root. Choose a directory with no existing `tasks.json`.
+
+```sh
+cargo run --release --locked --manifest-path examples/rust-tasks/Cargo.toml
+prof tasks --input tasks.json --json
+prof tasks --input tasks.json --task 1 --json
+prof view --input tasks.json
+```
+
+Two workers load different ranges and return a combined total of 2,080. The recorder tracks the root, both spawned workers and their two nested `load` futures. The synchronous `sum` and `combine` functions appear on the timeline. Worker thread IDs, poll counts and durations may differ across runs.
+
+### Enable automatic instrumentation
+
+The default recorder remains synchronous. The `auto` feature adds runtime-independent future tracking. To instrument ordinary functions too, add the companion procedural macro. The following assumes a neighboring checkout.
+
+```sh
+cargo add --path ../baseline-profiler/crates/baseline-profiler --features auto
+cargo add --path ../baseline-profiler/crates/baseline-profiler-macros
+```
+
+Apply one attribute to a module, then activate recording for the desired part of the program. The macro instruments the bodies of functions, methods, trait defaults and nested modules. Use `#[profile(skip)]` to exclude high-frequency helpers.
+
+```rust
+use baseline_profiler::Recorder;
+use baseline_profiler_macros::profile;
+
+#[profile]
+mod report {
+    pub fn build() -> u64 {
+        subtotal() * 2
+    }
+
+    fn subtotal() -> u64 {
+        (1..=32).sum()
+    }
+}
+
+fn main() -> std::io::Result<()> {
+    let run = Recorder::new("report")?;
+    let value = run.scope(report::build);
+    run.metric("total", value)?;
+    run.finish()?.save_new("report.json")
+}
+```
+
+For a file tree, replace the entry module declaration `mod report;` with the following. A single invocation walks ordinary child modules on disk, including `child.rs` and `child/mod.rs`. There is no need to annotate each function.
+
+```rust
+mod report {
+    baseline_profiler_macros::profile_file!("src/report.rs");
+}
+```
+
+Paths are relative to the consuming crate. To include a known file in the source pane, call `run.source_named("src/report.rs", include_str!("report.rs"))?;` from `src/main.rs`. Supply each file explicitly. The default stores a file label and line number. The macro records the function definition line. Explicit spans record the call site.
+
+The transformation runs at compile time. It covers ordinary function bodies in the selected source tree, not dependencies, external binaries, closures, other macros' generated functions or `const fn`. For files using conditional external modules, file-level attributes or location-dependent macros, see the [macro limits](https://github.com/iamtatsuki05/baseline-profiler/tree/main/crates/baseline-profiler-macros). To remove the inactive hook entirely from a normal build, apply the attribute using your application's `cfg_attr` and gate the profiling entry point with the same application feature.
+
+### Track an async entry point
+
+Use `run.task` for a root future. It creates an owned wrapper that stays movable if the future is `Send`. Use `track_task` **inside the active task** where work is handed to an executor. For example, inside a Tokio runtime with a recorder named `run` and an instrumented async `load` function:
+
+```rust
+let answer = run.task("request", async {
+    tokio::spawn(baseline_profiler::track_task("worker", load())).await
+})?.await?;
+```
+
+An awaited instrumented `async fn` uses its caller's active context automatically. A detached spawn on another thread needs the wrapper to preserve that relationship. An unwrapped spawn cannot inherit the thread-local context. Wait for tracked tasks to finish or be dropped before calling `finish`. The recorder rejects a live future. Cancellation by dropping a pending wrapper is recorded, including wrappers dropped before their first poll. Panic reporting requires unwinding.
+
+### Interpret time and cost
+
+- **Elapsed** covers registration to completion, cancellation or unwind. For an annotated async function registration occurs on its first poll. An explicit wrapper starts when created.
+- **In polls** sums elapsed time inside the future's polls, including nested work. **Outside polls** is the remainder, including scheduling, suspension and recorder overhead. Neither is a CPU or an I/O counter.
+- Timeline intervals represent individual polls or synchronous calls. Repeated polls are not distinct task invocations. Parent and child times overlap. Use the Tasks tab for task counts and lifetimes.
+- The recorder retains at most 20,000 tasks and 20,000 events. The `dropped` counter identifies omitted records. The automatic hook lets application code continue after reaching the limit. Use narrower scopes or skip hot functions for long jobs.
+- No async runtime is linked by the recorder. The optional mode uses thread-local context and a shared lock for short recording updates. It never holds the lock while running a user function or polling a future. Very short functions and concurrent tasks can be sensitive to instrumentation.
+
+Run the paired [microbenchmark](https://github.com/iamtatsuki05/baseline-profiler/blob/main/examples/rust-tasks/examples/overhead.rs) with `cargo run --release --locked --manifest-path examples/rust-tasks/Cargo.toml --example overhead`. It prints nanoseconds per trial for 10,000 calls and 5,000 two-poll futures, after four warmup rounds. It validates output equality and retained event counts. Serialization and file writes are excluded.

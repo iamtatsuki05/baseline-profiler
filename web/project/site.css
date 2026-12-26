@@ -353,7 +353,7 @@ em {
 }
 .examples-row {
   display: grid;
-  grid-template-columns: 1fr 0.9fr 0.9fr 1.3fr;
+  grid-template-columns: 1fr 1fr 1fr 1.4fr 1fr;
   padding-block: 34px;
 }
 .examples h2 {
@@ -363,7 +363,7 @@ em {
   font-weight: 750;
   font-size: 17px;
   border-left: 1px solid #c6cfc5;
-  padding: 6px 0 6px 15%;
+  padding: 6px 0 6px 8%;
   letter-spacing: -0.03em;
 }
 .examples-row small {
@@ -459,7 +459,8 @@ video {
     font-size: 4.6vw;
   }
   .examples-row a {
-    padding-left: 10%;
+    font-size: 15px;
+    padding-left: 5%;
   }
   .graph {
     padding-inline: 16px;

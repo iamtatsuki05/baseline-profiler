@@ -8,6 +8,8 @@ The [0.1.0 release preview](docs/release-notes.md) describes the first planned d
 
 ### Added
 
+- Optional Rust function instrumentation across a module tree, executor-independent future tracking and task inspection through the CLI and browser.
+
 - An independent [Rust SDK](docs/rust.md) for recording nested synchronous spans, typed arguments, scalar metrics and optional source snapshots.
 
 - A single native Python wheel containing the SDK, Rust CLI and embedded web viewer, plus a source distribution with the compiled frontend.
