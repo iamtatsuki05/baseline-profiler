@@ -2,6 +2,8 @@
 #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
 compile_error!("This diagnostic requires Linux x86-64");
 
+mod periodic;
+
 use std::{
     arch::x86_64::{__cpuid, __rdtscp, _mm_lfence, _rdtsc},
     collections::BTreeMap,
@@ -92,7 +94,7 @@ fn pin(cpu: usize) {
     );
 }
 
-fn calibration() {
+fn cpus() -> Vec<usize> {
     let mut mask = [0u64; 16];
     assert_eq!(
         unsafe { sched_getaffinity(0, size_of_val(&mask), mask.as_mut_ptr()) },
@@ -102,6 +104,11 @@ fn calibration() {
         .filter(|i| mask[i / 64] & (1 << (i % 64)) != 0)
         .collect();
     assert!(cpus.len() > 1, "allocate at least two logical CPUs");
+    cpus
+}
+
+fn calibration() {
+    let cpus = cpus();
     // This standalone process only pins itself to CPUs already in its mask.
     pin(cpus[0]);
     let best = || {
@@ -151,6 +158,7 @@ fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("throughput") => throughput(),
         Some("calibration") => calibration(),
-        _ => panic!("usage: clock throughput|calibration"),
+        Some("periodic") => periodic::run(),
+        _ => panic!("usage: clock throughput|calibration|periodic"),
     }
 }
