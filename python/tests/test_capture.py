@@ -23,6 +23,50 @@ class CaptureTest(unittest.TestCase):
         result = subprocess.run([sys.executable, "-c", "from baseline_profiler._runner import main; main()", "main.py", "--flag", "a b"], cwd=root, env=env, capture_output=True, text=True)
         return result, json.loads(output.read_text()), root
 
+    def test_sample_with_explicit_spans_has_unique_ids_and_nonnegative_omissions(self):
+        result, run, _ = self.run_script(
+            "import time\nfrom baseline_profiler import profile, metric\n"
+            "@profile\ndef work():\n    time.sleep(.02)\n"
+            "for i in range(8):\n    work()\n    metric('step', i)\n",
+            mode="sample", interval_ms=1, max_events=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        p = run["profile"]
+        ids = [e["id"] for e in p["events"]]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertGreaterEqual(p["dropped"], 0)
+        self.assertTrue(all(e["parent"] is None or e["parent"] in ids for e in p["events"]))
+        self.assertTrue(all(e["start_ns"] <= p["duration_ns"] for e in p["events"]))
+        self.assertGreater(p["sample_summary"]["total_frames"], 5)
+        series = next(s for s in p["series"] if s["name"] == "step")
+        self.assertEqual(series["points"][-1][1], 7)
+        self.assertLessEqual(len(series["points"]), 5)
+
+    def test_crossing_spans_never_inflate_parent_self_time(self):
+        result, run, _ = self.run_script(
+            "from baseline_profiler import span\n"
+            "with span('parent'):\n"
+            "    a, b = span('crossing'), span('child')\n"
+            "    a.__enter__()\n    b.__enter__()\n"
+            "    a.__exit__(None, None, None)\n    b.__exit__(None, None, None)\n"
+            "with span('later'):\n    pass\n", mode="spans")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        summary = run["profile"]["summary"]
+        self.assertEqual(summary["incomplete_calls"], 3)
+        self.assertEqual([f["name"] for f in summary["functions"]], ["later"])
+
+    def test_dependency_trace_with_explicit_regions(self):
+        result, run, _ = self.run_script(
+            "from baseline_profiler import span\ndef leaf():\n    return 1\n"
+            "for i in range(40):\n    with span('outer'):\n        leaf()\n",
+            include_dependencies=True, max_events=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        summary = run["profile"]["summary"]
+        self.assertEqual(summary["incomplete_calls"], 0)
+        by_name = {row["name"]: row for row in summary["functions"]}
+        for name in ("leaf", "outer"):
+            self.assertEqual(by_name[name]["recorded_count"], 40)
+            self.assertEqual(by_name[name]["file"], "main.py")
+
     def test_trace_call_tree_and_sources(self):
         result, run, _ = self.run_script("from helper import child\ndef parent():\n    return child()\nprint(parent())\n")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -95,6 +139,32 @@ for name, value in [('workers', 5), ('x', []), ('x', float('nan')), ('x', 2**53)
 """)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(run["args"], {"workers": 4, "cache": True, "codec": "utf-8"})
+
+    def test_long_sample_counts_observations_beyond_detail_budget(self):
+        result, run, _ = self.run_script("import time\ndef final(): time.sleep(0.04)\ntime.sleep(0.04)\nfinal()\n", mode="sample", interval_ms=1, max_events=3)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        p = run["profile"]
+        summary = p["sample_summary"]
+        self.assertGreater(summary["total_frames"], len(p["events"]))
+        self.assertEqual(sum(f["recorded_count"] for f in summary["functions"]), summary["total_frames"])
+        self.assertTrue(any(f["name"] == "final" for f in summary["functions"]))
+        self.assertLessEqual(len(p["events"]), 3)
+        self.assertTrue(all(e["duration_ns"] == 0 for e in p["events"]))
+
+    def test_long_trace_counts_final_calls_after_detail_compaction(self):
+        result, run, _ = self.run_script("def f(): pass\ndef final(): pass\nfor _ in range(50000): f()\nfinal()\n", max_events=8)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        profile = run["profile"]
+        summary = profile["summary"]
+        rows = {row["name"]: row for row in summary["functions"]}
+        self.assertEqual(rows["f"]["recorded_count"], 50000)
+        self.assertEqual(rows["final"]["recorded_count"], 1)
+        self.assertEqual(summary["incomplete_calls"], 0)
+        self.assertEqual(summary["lost_transitions"], 0)
+        self.assertLessEqual(len(profile["events"]), 8)
+        self.assertTrue(any(e["name"] == "final" for e in profile["events"]))
+        self.assertEqual(sum(f["recorded_count"] for f in summary["functions"]), summary["total_calls"])
+        self.assertTrue(all(f["self_ns"] <= f["inclusive_ns"] for f in summary["functions"]))
 
     def test_no_sources_bounded_events(self):
         result, run, _ = self.run_script("def f(): pass\nfor _ in range(1000): f()\n", max_events=5, no_source=True)
