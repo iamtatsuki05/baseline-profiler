@@ -26,3 +26,5 @@ prof-run.json
 /pages/
 /build/
 /dist/
+
+/crates/baseline-profiler/target/

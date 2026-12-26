@@ -1,0 +1,17 @@
+[package]
+name = "baseline-profiler"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+authors = ["Tatsuki Okada"]
+description = "Record nested Rust spans and metrics for the Baseline Profiler viewer and CLI"
+repository = "https://github.com/iamtatsuki05/baseline-profiler"
+homepage = "https://iamtatsuki05.github.io/baseline-profiler/"
+readme = "README.md"
+keywords = ["profiling", "performance", "tracing", "metrics"]
+categories = ["development-tools::profiling"]
+include = ["src/**", "examples/**", "tests/**", "README.md", "LICENSE", "Cargo.toml", "Cargo.lock"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
