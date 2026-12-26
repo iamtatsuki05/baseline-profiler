@@ -54,6 +54,22 @@ function validParents<T extends { id: number; parent: number | null }>(rows: T[]
   }
   return true
 }
+const summary = z.object({
+  total_calls: id,
+  incomplete_calls: id,
+  threads: id,
+  lost_transitions: id,
+  functions: z.array(
+    z.object({
+      name: z.string(),
+      file: z.string(),
+      line: z.number().int().positive(),
+      recorded_count: id,
+      inclusive_ns: id,
+      self_ns: id,
+    }),
+  ),
+})
 const series = z.object({
   name: z.string(),
   unit: z.string(),
@@ -92,6 +108,7 @@ const profile = z
     duration_ns: id,
     events: z.array(event),
     tasks: z.array(task).optional(),
+    summary: summary.optional(),
     series: z.array(series),
     sources: rec(z.string()),
     dropped: id,
@@ -111,6 +128,42 @@ const profile = z
   })
   .refine((p) => {
     if (!validParents(p.events) || !validParents(p.tasks ?? [])) return false
+    if (p.summary) {
+      const s = p.summary
+      if (
+        p.collector !== 'rust-llvm' ||
+        p.mode !== 'trace' ||
+        (s.total_calls > 0 && s.threads === 0) ||
+        s.threads > s.total_calls ||
+        s.incomplete_calls > s.total_calls ||
+        s.lost_transitions > p.dropped
+      )
+        return false
+      let remaining = s.total_calls - s.incomplete_calls
+      const functions = new Set<string>()
+      for (const f of s.functions) {
+        const key = JSON.stringify([f.name, f.file, f.line])
+        if (
+          functions.has(key) ||
+          f.self_ns > f.inclusive_ns ||
+          f.recorded_count > remaining ||
+          f.recorded_count === 0
+        )
+          return false
+        functions.add(key)
+        remaining -= f.recorded_count
+      }
+      if (remaining !== 0) return false
+      const incomplete = p.events.filter((e) => e.complete === false).length
+      if (
+        incomplete > s.incomplete_calls ||
+        p.events.length - incomplete > s.total_calls - s.incomplete_calls ||
+        new Set(p.events.map((e) => e.thread)).size > s.threads
+      ) return false
+      for (const e of p.events) {
+        if (e.start_ns > p.duration_ns || e.duration_ns > p.duration_ns - e.start_ns) return false
+      }
+    }
     const tasks = new Map((p.tasks ?? []).map((t) => [t.id, t]))
     for (const t of tasks.values()) {
       if (

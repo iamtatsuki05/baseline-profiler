@@ -1,13 +1,22 @@
 import { duration } from './duration'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
-import type { SavedRun, Run, Profile, TraceEvent, Scalar, AsyncTask } from '../types'
+import type {
+  SavedRun,
+  Run,
+  Profile,
+  TraceEvent,
+  Scalar,
+  AsyncTask,
+  FunctionSummary,
+} from '../types'
 import { QaReplay } from './qa'
 import { Tasks } from './tasks'
-import { profileIndex, sourceIndex } from './profile-index'
+import { Hotspots, rankFunctions } from './hotspots'
+import { profileIndex, sourceIndex, timelineDetail } from './profile-index'
 import './console.css'
 
 type Page = 'Runs' | 'Profile' | 'System' | 'QA'
-type View = 'Timeline' | 'Calls' | 'Tasks' | 'System' | 'Agent JSON'
+type View = 'Timeline' | 'Hotspots' | 'Calls' | 'Tasks' | 'System' | 'Agent JSON'
 const colors = ['#c2f87a', '#71cafa', '#b29aff', '#ffa36f', '#f1cc71']
 const number = (n: number) =>
   Number.isInteger(n)
@@ -787,6 +796,11 @@ function Inspector({
   const profile = run.profile
   const derived = useMemo(() => (profile ? profileIndex(profile) : undefined), [profile])
   const [view, setView] = useState<View>(initialView)
+  const functions = useMemo(
+    () => rankFunctions(profile?.summary?.functions ?? []),
+    [profile?.summary],
+  )
+  const [selectedFunction, setSelectedFunction] = useState<FunctionSummary>()
   const [selected, setSelected] = useState(initialEvent ?? derived?.firstEvent)
   const [zoom, setZoom] = useState<[number, number]>(derived?.initialRange ?? [0, 1])
   const [search, setSearch] = useState('')
@@ -805,6 +819,10 @@ function Inspector({
     setHistoryIndex(historyIndex + 1)
     setFile(nextFile)
     setLine(nextLine)
+  }
+  function chooseFunction(f: FunctionSummary) {
+    setSelectedFunction(f)
+    navigateSource(f.file, f.line)
   }
   function historyStep(delta: number) {
     const next = history[historyIndex + delta]
@@ -873,7 +891,7 @@ function Inspector({
     native && e.file === '<no line info>' ? 'No line info' : `${e.file}:${e.line}`
   const { chronological, byId, threads, lanes, total, sampleFrames } = derived
   const eventIndex = selected === undefined ? -1 : (derived.positions.get(selected) ?? -1)
-  const timelineEvents = visibleEvents.slice(0, 2000)
+  const timelineEvents = timelineDetail(visibleEvents)
   if (event && visibleIds.has(event.id) && !timelineEvents.includes(event))
     timelineEvents.push(event)
   function focus(e: TraceEvent) {
@@ -895,34 +913,50 @@ function Inspector({
           <strong>{duration(profile.duration_ns)}</strong>
         </div>
         <div>
-          <span>{sampled ? 'Stack observations' : 'Captured events'}</span>
+          <span>
+            {profile.summary ? 'Total calls' : sampled ? 'Stack observations' : 'Captured events'}
+          </span>
           <strong>
             {number(
-              sampled
-                ? (profile.sampling?.observations ?? derived.observations)
-                : profile.events.length,
+              profile.summary
+                ? profile.summary.total_calls
+                : sampled
+                  ? (profile.sampling?.observations ?? derived.observations)
+                  : profile.events.length,
             )}{' '}
             <small>
-              {sampled
-                ? `${sampleFrames} sampled frames; ${profile.events.length - sampleFrames} spans`
-                : profile.mode}
+              {profile.summary
+                ? `${number(profile.summary.total_calls - profile.summary.incomplete_calls)} completed · ${number(profile.summary.incomplete_calls)} incomplete`
+                : sampled
+                  ? `${sampleFrames} sampled frames; ${profile.events.length - sampleFrames} spans`
+                  : profile.mode}
             </small>
           </strong>
         </div>
         <div>
           <span>Threads</span>
           <strong>
-            {threads.length}{' '}
-            <small>{profile.dropped ? `${profile.dropped} dropped` : 'No events dropped'}</small>
+            {profile.summary?.threads ?? threads.length}{' '}
+            <small>
+              {profile.summary
+                ? profile.summary.lost_transitions
+                  ? `${number(profile.summary.lost_transitions)} transitions lost`
+                  : 'No transitions lost'
+                : profile.dropped
+                  ? `${profile.dropped} dropped`
+                  : 'No events dropped'}
+            </small>
           </strong>
         </div>
       </div>
       <p class="pc-observation-note">
-        {sampled
-          ? 'Sampled observations, not calls or measured function durations. Gaps between samples are unobserved; source positions are only those captured at each observation.'
-          : native
-            ? 'Native Rust calls · locations mark function entry'
-            : 'Recorded spans show observed boundaries. Missing events or source bodies are not reconstructed.'}
+        {profile.summary
+          ? `${number(profile.events.length)} calls on the timeline · Hotspots includes all completed calls`
+          : sampled
+            ? 'Sampled observations, not calls or measured function durations. Gaps between samples are unobserved; source positions are only those captured at each observation.'
+            : native
+              ? 'Native Rust calls · locations mark function entry'
+              : 'Recorded spans show observed boundaries. Missing events or source bodies are not reconstructed.'}
       </p>
       {profile.sampling && (
         <p class="pc-observation-note">
@@ -946,6 +980,7 @@ function Inspector({
             {(
               [
                 'Timeline',
+                ...(profile.summary ? ['Hotspots'] : []),
                 'Calls',
                 ...(profile.tasks?.length ? ['Tasks'] : []),
                 'System',
@@ -957,6 +992,11 @@ function Inspector({
                 aria-current={view === v ? 'page' : undefined}
                 onClick={() => {
                   setView(v)
+                  if (view === 'Hotspots' && v !== 'Hotspots' && event) choose(event)
+                  if (v === 'Hotspots') {
+                    const f = selectedFunction ?? functions[0]
+                    if (f) chooseFunction(f)
+                  }
                   if (v === 'Tasks') {
                     const task =
                       (selectedTask === undefined ? undefined : derived.tasks.get(selectedTask)) ??
@@ -998,8 +1038,7 @@ function Inspector({
             <div class="pc-timeline-scroll">
               {visibleEvents.length > 2000 && (
                 <p class="pc-dim">
-                  Showing the first 2,000 events in this range plus the selected event. Zoom in, or
-                  find a call in Calls and use Jump to inspect its range.
+                  Showing 2,000 events across this range plus the selection. Zoom in for more detail.
                 </p>
               )}
               <div class="pc-timeline" style={{ height: Math.max(130, total * 30 + 35) }}>
@@ -1044,6 +1083,9 @@ function Inspector({
               </div>
             </div>
           </>
+        )}
+        {view === 'Hotspots' && (
+          <Hotspots rows={functions} selected={selectedFunction} onSelect={chooseFunction} />
         )}
         {view === 'Calls' && (
           <>
@@ -1155,15 +1197,45 @@ function Inspector({
           <section class="pc-panel pc-event-detail">
             <div class="pc-row">
               <span class="pc-eyebrow">
-                {view === 'Tasks' ? 'SELECTED TASK' : 'SELECTED EVENT'}
+                {view === 'Hotspots'
+                  ? 'WHOLE-RUN FUNCTION'
+                  : view === 'Tasks'
+                    ? 'SELECTED TASK'
+                    : 'SELECTED EVENT'}
               </span>
-              {view === 'Tasks' && task ? (
+              {view === 'Hotspots' ? null : view === 'Tasks' && task ? (
                 <span class="pc-badge pc-push">#{task.id}</span>
               ) : (
                 event && <span class="pc-badge pc-push">#{event.id}</span>
               )}
             </div>
-            {view === 'Tasks' && task ? (
+            {view === 'Hotspots' ? (
+              selectedFunction ? (
+                <>
+                  <h2>{selectedFunction.name}</h2>
+                  <dl>
+                    <dt>Completed calls</dt>
+                    <dd>{number(selectedFunction.recorded_count)}</dd>
+                    <dt>Self time</dt>
+                    <dd>{duration(selectedFunction.self_ns)}</dd>
+                    <dt>Inclusive time</dt>
+                    <dd>{duration(selectedFunction.inclusive_ns)}</dd>
+                    <dt>Function entry</dt>
+                    <dd>
+                      <button
+                        onClick={() => navigateSource(selectedFunction.file, selectedFunction.line)}
+                      >
+                        {selectedFunction.file === '<no line info>'
+                          ? 'No line info'
+                          : `${selectedFunction.file}:${selectedFunction.line}`}
+                      </button>
+                    </dd>
+                  </dl>
+                </>
+              ) : (
+                <Empty>Select a function to view its source.</Empty>
+              )
+            ) : view === 'Tasks' && task ? (
               <>
                 <h2>{task.name}</h2>
                 <dl>

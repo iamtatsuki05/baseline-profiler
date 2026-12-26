@@ -101,3 +101,17 @@ export function profileIndex(profile: Profile) {
     sourceFiles: Object.keys(profile.sources),
   }
 }
+
+// Keep both ends of the viewport visible even for runs with dense call bursts.
+export function timelineDetail(events: TraceEvent[]): TraceEvent[] {
+  const limit = 2000
+  if (events.length <= limit) return events.slice()
+  const edge = 32
+  const middle = limit - 2 * edge
+  const step = (events.length - 2 * edge) / middle
+  return [
+    ...events.slice(0, edge),
+    ...Array.from({ length: middle }, (_, i) => events[edge + Math.floor(i * step)]!),
+    ...events.slice(-edge),
+  ]
+}
