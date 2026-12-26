@@ -29,7 +29,7 @@ def run(args):
         writer.writerow(
             ["round", "mode", "body_ns", "wall_ns", "work_calls", "lost", "wait_ns"]
         )
-        for i in range(-1, 15):
+        for i in range(-1, args.rounds):
             order = list(versions)
             order = order[i % 3 :] + order[: i % 3]
             if i % 2:
@@ -37,11 +37,9 @@ def run(args):
             for name in order:
                 trace = work / f"{i}-{name}.json"
                 exe = versions[name]
-                cmd = (
-                    ["cargo"]
-                    if exe is None
-                    else [exe, "cargo", "--output", trace, "--no-system"]
-                )
+                cmd = ["cargo"] if exe is None else [exe, "cargo", "--output", trace]
+                if exe and not args.system:
+                    cmd.append("--no-system")
                 cmd.extend(
                     ["run", "--release", "--locked", "--offline", "--", "1000000"]
                 )
@@ -53,6 +51,8 @@ def run(args):
                     cmd, cwd=work, env=env, capture_output=True, check=True, timeout=80
                 )
                 wall = time.monotonic_ns() - start
+                if i >= 0 and b"Compiling " in result.stderr:
+                    raise RuntimeError(f"unexpected rebuild in round {i}: {name}")
                 answer, body = map(int, result.stdout.split())
                 if answer != 128032512000085:
                     raise ValueError("incorrect loop result")
@@ -65,6 +65,8 @@ def run(args):
                     }
                     if (
                         report["status"] != "completed"
+                        or any(s["points"] for s in report["profile"]["series"])
+                        != args.system
                         or counts["continuous::work"] != 1000000
                         or counts["continuous::halfway"] != 1
                         or counts["continuous::finalize"] != 1
@@ -89,4 +91,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for flag in ("before", "after", "work"):
         parser.add_argument("--" + flag, required=True, type=Path)
-    run(parser.parse_args())
+    parser.add_argument("--rounds", type=int, default=15)
+    parser.add_argument(
+        "--system", action="store_true", help="require host samples in both profiles"
+    )
+    opts = parser.parse_args()
+    if opts.rounds < 1:
+        parser.error("--rounds must be positive")
+    run(opts)

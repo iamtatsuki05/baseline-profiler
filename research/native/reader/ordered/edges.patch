@@ -1,0 +1,83 @@
+--- a/src/native/collect.rs
++++ b/src/native/collect.rs
+@@ -237,9 +237,17 @@
+         }
+         let stamp = |call: &Call| (call.start, call.id);
+         let tail = self.calls.len() - self.suffix;
+-        // An ordered stream has both boundary keys in place. Nested calls
+-        // and multiple queues can finish out of order, even at equal times.
+-        let (lower, upper) = if self.calls.is_sorted_by_key(stamp) {
++        // Test the two edges first so a late return can disqualify the
++        // ordered path before the middle scan. Include the boundary pair
++        // on each side, but only rank the left element of a middle pair.
++        let mut peak = (0, 0);
++        let ordered = self.calls[..=self.prefix].is_sorted_by_key(stamp)
++            && self.calls[tail..].is_sorted_by_key(stamp)
++            && self.calls[self.prefix..=tail].windows(2).all(|pair| {
++                peak = peak.max((pair[0].own, pair[0].id));
++                stamp(&pair[0]) <= stamp(&pair[1])
++            });
++        let (lower, upper) = if ordered {
+             (stamp(&self.calls[self.prefix]), stamp(&self.calls[tail]))
+         } else {
+             self.keys.clear();
+@@ -254,14 +262,17 @@
+             self.calls.retain(edge);
+             return;
+         }
+-        // The largest self-time spike survives even when its block is thinned.
+-        let spike = self
+-            .calls
+-            .iter()
+-            .filter(|c| !edge(c))
+-            .max_by_key(|c| (c.own, c.id))
+-            .unwrap()
+-            .id;
++        if !ordered {
++            // A partial scan may have ranked a call that belongs to an edge.
++            peak = (0, 0);
++            for call in &self.calls {
++                let candidate = (call.own, call.id);
++                if candidate > peak && !edge(call) {
++                    peak = candidate;
++                }
++            }
++        }
++        let spike = peak.1;
+         let block = self.block;
+         while self.calls.len() > self.limit {
+             let mask = self.stride - 1;
+@@ -837,6 +848,33 @@
+     }
+
+     #[test]
++    fn one_middle_slot_ignores_slow_edges_and_keeps_the_last_tie() {
++        for (times, expected) in [
++            ([99, 8, 0, 1, 2, 99], 1),
++            ([99, 1, 0, 8, 8, 99], 4),
++            ([99, 0, 0, 0, 0, 99], 4),
++        ] {
++            for order in [[0, 1, 2, 3, 4, 5], [0, 1, 2, 3, 5, 4], [1, 0, 2, 3, 4, 5]] {
++                let mut timeline = Timeline::new(3);
++                for i in order {
++                    let own = times[i];
++                    timeline.push(Call {
++                        id: i as u64,
++                        pc: 1,
++                        thread: 1,
++                        parent: None,
++                        start: 0,
++                        elapsed: Some(own),
++                        own,
++                    });
++                }
++                let ids: Vec<_> = timeline.into_calls().into_iter().map(|c| c.id).collect();
++                assert_eq!(ids, [0, expected, 5]);
++            }
++        }
++    }
++
++    #[test]
+     fn compaction_preserves_tied_edges_and_middle_blocks() {
+         let mut timeline = Timeline::new(23);
+         for id in 0..1000 {
