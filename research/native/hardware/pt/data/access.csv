@@ -1,0 +1,4 @@
+cpu,kernel,perf,perf_event_paranoid,mtc,psb_cyc,ptwrite,record,perf_exit,ptwrite_record
+Xeon Gold 6226R,6.8.0-155-generic,6.8.12,4,1,1,0,blocked,255,unavailable
+Xeon Silver 4210,6.8.0-155-generic,6.8.12,4,1,1,0,blocked,255,not run
+Xeon Silver 4510,6.8.0-147-generic,6.8.12,4,1,1,1,blocked,255,blocked

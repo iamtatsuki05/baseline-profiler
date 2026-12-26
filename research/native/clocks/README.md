@@ -4,6 +4,8 @@ We kept the Linux `CLOCK_MONOTONIC` reading on entry and return. A calibrated co
 
 The [periodic recalibration study](periodic/README.md) compares shared and per-CPU fits against the same reference readings. It includes a two-socket check, full recorder builds and a [sweep of work per call](periodic/performance.md).
 
+The [Intel Processor Trace experiments](../hardware/pt/README.md) test which call and return edges a decoder can recover, which boundary times it can distinguish and how to validate explicit timestamps carried by PTWRITE.
+
 ## How other profilers read time
 
 | Recorder | Clock and recording policy | Implication for this measurement |

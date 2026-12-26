@@ -1,0 +1,11 @@
+{
+  "transport": "control",
+  "clock": "CLOCK_MONOTONIC",
+  "status": "passed",
+  "physical_trace": false,
+  "transitions": 1032,
+  "named_transitions": 1024,
+  "intervals_checked": 64,
+  "outside": 0,
+  "reversed": 0
+}

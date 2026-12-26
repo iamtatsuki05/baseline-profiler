@@ -1,0 +1,13 @@
+{
+  "physical_trace": false,
+  "input": "synthetic",
+  "status": "passed",
+  "perf_version": "perf version 6.8.12",
+  "matched_branches": 14,
+  "transitions": 1032,
+  "named_transitions": 1024,
+  "intervals_checked": 64,
+  "outside": 0,
+  "reversed": 0,
+  "payload_words": 2064
+}
