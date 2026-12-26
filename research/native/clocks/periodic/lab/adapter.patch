@@ -1,0 +1,185 @@
+--- a/src/native/channel.rs
++++ b/src/native/channel.rs
+@@ -4,7 +4,7 @@
+
+ pub const SHARDS: usize = 8;
+ pub const CAPACITY: usize = 32_768;
+-pub const READY: u64 = 0x50524f4636;
++pub const READY: u64 = 0x50524f4637;
+ pub const ACTIVE: u64 = READY + 1;
+ pub const FAILED: u64 = READY + 2;
+
+@@ -22,6 +22,7 @@
+     pub numerator: AtomicU64,
+     pub denominator: AtomicU64,
+     pub queues: [Queue; SHARDS],
++    pub bank: super::bank::Bank,
+ }
+ #[repr(C)]
+ pub struct Queue {
+@@ -29,6 +30,7 @@
+     pub consumed: Counter,
+     rows: [[AtomicU64; 2]; CAPACITY],
+     threads: [AtomicU64; CAPACITY],
++    pub tags: [AtomicU64; CAPACITY],
+ }
+ pub const BYTES: usize = core::mem::size_of::<Log>();
+
+--- a/src/native/collect.rs
++++ b/src/native/collect.rs
+@@ -29,7 +29,7 @@
+         Ok(channel)
+     }
+
+-    fn log(&self) -> &Log {
++    pub(super) fn log(&self) -> &Log {
+         // A newly created, zero-filled file in the private capture directory
+         // has exactly this layout. Both processes use only atomic accesses.
+         unsafe { &*self.0.as_ptr().cast::<Log>() }
+@@ -65,6 +65,11 @@
+     if stamp == 0 {
+         return None;
+     }
++    let tag = &log.queues[lane].tags[index as usize % super::channel::CAPACITY];
++    let Some(stamp) = log.bank.resolve(stamp, tag) else {
++        log.state.store(FAILED, Ordering::Release);
++        return None;
++    };
+     let tid = match thread {
+         Some(value) => value.load(Ordering::Relaxed),
+         #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+--- a/src/native/mod.rs
++++ b/src/native/mod.rs
+@@ -1,4 +1,9 @@
+ //! Cargo compiles the selected target. Only its runner starts the recording.
++#[cfg(test)]
++mod audit;
++mod bank;
++mod fit;
++mod service;
+ mod channel;
+ mod collect;
+ mod report;
+@@ -21,6 +26,8 @@
+ const PROBE: &str = include_str!("probe.rs");
+ const SCALE: &str = include_str!("scale.rs");
+ const CHANNEL: &str = include_str!("channel.rs");
++const BANK: &str = include_str!("bank.rs");
++const FIT: &str = include_str!("fit.rs");
+ const OBJECT: &str = "PROF_NATIVE_OBJECT";
+ const FLAGS: &[&str] = &[
+     "-Cpasses=sancov-module",
+@@ -80,6 +87,8 @@
+     fs::write(&source, PROBE)?;
+     fs::write(dir.join("scale.rs"), SCALE)?;
+     fs::write(dir.join("channel.rs"), CHANNEL)?;
++    fs::write(dir.join("bank.rs"), BANK)?;
++    fs::write(dir.join("fit.rs"), FIT)?;
+     let status = Command::new(rustc)
+         .args([
+             "--edition=2024",
+@@ -287,7 +296,7 @@
+     capture::private_write(&dir.0.join("options"), &settings)?;
+     // Cargo does not fingerprint flags inserted by a wrapper. Keep these artifacts
+     // separate from normal builds and invalidate them with the injected code.
+-    let key: String = Sha256::digest([PROBE, CHANNEL, SCALE, include_str!("mod.rs")].concat())[..8]
++    let key: String = Sha256::digest([PROBE, CHANNEL, SCALE, BANK, FIT, include_str!("mod.rs")].concat())[..8]
+         .iter()
+         .map(|b| format!("{b:02x}"))
+         .collect();
+@@ -309,13 +318,16 @@
+ fn execute(dir: &Path, binary: &Path, params: &[OsString]) -> Result<i32> {
+     let mut opts: Value = serde_json::from_slice(&fs::read(dir.join("options"))?)?;
+     let log = dir.join("trace");
+-    let channel = collect::Channel::create(&log)?;
++    let channel = std::sync::Arc::new(collect::Channel::create(&log)?);
++    eprintln!("EXPERIMENTAL: {} estimates, not production timestamps", bank::NAME);
++    let calibration = service::Service::start(channel.clone())?;
+     let limit = opts["limit"]
+         .as_u64()
+         .filter(|n| (1..=100_000).contains(n))
+         .ok_or("invalid detail limit")? as usize;
+     let origin = capture::monotonic_ns();
+     let start = Instant::now();
++    eprintln!("study origin={origin}");
+     let mut child = Command::new(binary)
+         .args(params)
+         .env_remove(OBJECT)
+@@ -338,6 +350,7 @@
+             symbols.join().unwrap(),
+         )
+     });
++    calibration.finish()?;
+     let code = exit(status?);
+     let series = monitor.map(|m| m.finish()).unwrap_or_default();
+     opts["status"] = Value::from(match code {
+--- a/src/native/probe.rs
++++ b/src/native/probe.rs
+@@ -6,6 +6,8 @@
+     sync::atomic::{AtomicPtr, AtomicU8, Ordering},
+ };
+
++pub mod bank;
++pub mod fit;
+ mod channel;
+ mod scale;
+ use channel::{ACTIVE, BYTES, CAPACITY, FAILED, Log, READY};
+@@ -56,13 +58,13 @@
+     // Timestamp an exit before queue backpressure can extend the function.
+     // Entries are timestamped after waiting, just before returning to user code.
+     let exit_stamp = if EXIT {
+-        let Some(stamp) = platform::stamp() else {
++        let Some(stamp) = log.bank.stamp() else {
+             fail(log);
+             return;
+         };
+         stamp
+     } else {
+-        0
++        (0, 0)
+     };
+     let tid = platform::thread();
+     let lane = log.shard(tid);
+@@ -81,7 +83,7 @@
+     queue: &channel::Queue,
+     tid: u64,
+     pc: u64,
+-    exit_stamp: u64,
++    exit_stamp: (u64, u64),
+ ) {
+     let index = reserve(queue, PRIMARY);
+     if !has_room::<PRIMARY>(log, queue, index) {
+@@ -94,10 +96,10 @@
+         thread.store(tid, Ordering::Relaxed);
+     }
+     row[1].store(pc, Ordering::Relaxed);
+-    let stamp = if EXIT {
++    let (stamp, tag) = if EXIT {
+         exit_stamp
+     } else {
+-        let Some(stamp) = platform::stamp() else {
++        let Some(stamp) = log.bank.stamp() else {
+             fail(log);
+             return;
+         };
+@@ -105,6 +107,9 @@
+     };
+     #[cfg(target_os = "linux")]
+     let stamp = stamp | channel::phase(index);
++    if bank::DEFER {
++        queue.tags[index as usize % CAPACITY].store(tag, Ordering::Relaxed);
++    }
+     row[0].store(stamp, Ordering::Release);
+ }
+
+--- a/src/native/report.rs
++++ b/src/native/report.rs
+@@ -251,7 +251,7 @@
+             .and_then(|s| s.to_str())
+             .ok_or("no executable name")?,
+         status: &opts["status"],
+-        args: json!({}),
++        args: json!({"study_clock":super::bank::NAME}),
+         metrics: json!({"wall_time_s":duration as f64/1e9, "native_queue_waits":waits, "native_queue_wait_ns":wait_ns}),
+         profile: Profile {
+             schema: 1,

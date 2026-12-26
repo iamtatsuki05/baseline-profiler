@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
-CASES = ("plain", "trampoline", "osclock", "rdtsc", "rdtscp")
+CASES = ("plain", "trampoline", "osclock", "rdtsc", "rdtscp", "ordered")
 
 
 def build(work):
@@ -69,10 +69,10 @@ def measure(work, writer):
     try:
         for cpu in sorted(mask)[:2]:
             os.sched_setaffinity(0, {cpu})
-            for i in range(-1, 15):
+            for i in range(-1, 18):
                 shift = i % len(CASES)
                 order = CASES[shift:] + CASES[:shift]
-                for case in reversed(order) if i % 2 else order:
+                for case in reversed(order) if (i // len(CASES)) % 2 else order:
                     raw = subprocess.check_output([work / case, "1000000"], timeout=30)
                     value, elapsed = map(int, raw.split())
                     if value != 128032512000085 or elapsed <= 0:

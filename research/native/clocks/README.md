@@ -2,6 +2,8 @@
 
 We kept the Linux `CLOCK_MONOTONIC` reading on entry and return. A calibrated counter was faster to read but failed a check against that clock. The target is at most 10% extra elapsed time relative to an ordinary release build of the same loop. The control measurements below do not produce profiles. [Full recorder measurements](results.md) include both clock reads, transfer and reporting.
 
+The [periodic recalibration study](periodic/README.md) compares shared and per-CPU fits against the same reference readings. It includes a two-socket check, full recorder builds and a [sweep of work per call](periodic/performance.md).
+
 ## How other profilers read time
 
 | Recorder | Clock and recording policy | Implication for this measurement |
@@ -51,6 +53,8 @@ Each process ran the [original loop](../workload.rs) once. It calls a function o
 The [diagnostic observations](diagnostic.csv) show 28.00% and 28.38% additional time for callbacks with just the monotonic reads. The raw RDTSC controls stayed below 10% but had neither ordering guarantees at both boundaries nor an exact time conversion. They also omitted all transfer, collection and reporting.
 
 ## Repeating the clock checks
+
+For the historical five controls and 15 rounds shown above, use [f9007ab](https://github.com/iamtatsuki05/baseline-profiler/commit/f9007ab). The current loop diagnostic adds RDTSCP followed by LFENCE, rotates and reverses the six modes in blocks and runs 18 rounds per CPU.
 
 The diagnostic requires Linux x86-64 with both TSC instructions available and permitted. Run the calibration command inside an allocation with at least two logical CPUs. The standalone program changes only its own CPU affinity. It cycles through its current mask, so four logical CPUs reproduce the setup above. [The loop diagnostic](isolate.py) uses the first two CPUs in that mask. It requires Python 3 and the same Rust toolchain as the profiler (tested with rustc 1.100.1).
 

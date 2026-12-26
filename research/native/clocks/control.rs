@@ -23,10 +23,15 @@ fn point(pc: usize) {
     black_box(pc);
     #[cfg(control = "rdtsc")]
     black_box(unsafe { core::arch::x86_64::_rdtsc() });
-    #[cfg(control = "rdtscp")]
+    #[cfg(any(control = "rdtscp", control = "ordered"))]
     {
         let mut aux = 0;
-        black_box(unsafe { core::arch::x86_64::__rdtscp(&mut aux) });
+        let ticks = unsafe { core::arch::x86_64::__rdtscp(&mut aux) };
+        #[cfg(control = "ordered")]
+        unsafe {
+            core::arch::x86_64::_mm_lfence()
+        };
+        black_box(ticks);
         black_box(aux);
     }
     #[cfg(control = "osclock")]
