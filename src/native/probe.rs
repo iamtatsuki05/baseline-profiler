@@ -51,13 +51,20 @@ fn record(pc: u64) {
     }
     // RUNNING publishes the page-aligned mapping, kept until process teardown.
     let log = unsafe { &*LOG.load(Ordering::Relaxed) };
+    // Timestamp an exit before queue backpressure can extend the function.
+    // Entries are timestamped after waiting, just before returning to user code.
+    let exit_stamp = if pc == 0 { platform::time() } else { None };
+    if pc == 0 && exit_stamp.is_none() {
+        fail(log);
+        return;
+    }
     let index = log.next.0.fetch_add(1, Ordering::Relaxed);
     if index >= log.consumed.0.load(Ordering::Acquire) + CAPACITY as u64
         && !wait_for_reader(log, index)
     {
         return;
     }
-    let Some(stamp) = platform::time() else {
+    let Some(stamp) = exit_stamp.or_else(platform::time) else {
         fail(log);
         return;
     };
@@ -81,6 +88,21 @@ fn wait_for_reader(log: &Log, index: u64) -> bool {
         fail(log);
         return false;
     };
+    struct WaitCost<'a> {
+        log: &'a Log,
+        start: u64,
+    }
+    impl Drop for WaitCost<'_> {
+        fn drop(&mut self) {
+            if let Some(end) = platform::time() {
+                self.log
+                    .wait_ns
+                    .fetch_add(end.saturating_sub(self.start), Ordering::Relaxed);
+            }
+        }
+    }
+    log.wait_count.fetch_add(1, Ordering::Relaxed);
+    let _cost = WaitCost { log, start };
     let mut previous = log.consumed.0.load(Ordering::Acquire);
     let mut since = start;
     while index >= previous + CAPACITY as u64 {
