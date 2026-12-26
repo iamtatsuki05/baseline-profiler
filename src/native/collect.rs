@@ -216,7 +216,7 @@ impl Timeline {
                 let mut x = (middle[j].id / self.block).wrapping_add(0x9e3779b97f4a7c15);
                 x = (x ^ (x >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
                 x = (x ^ (x >> 27)).wrapping_mul(0x94d049bb133111eb);
-                if (x ^ (x >> 31)).is_multiple_of(self.stride) {
+                if (x ^ (x >> 31)) & (self.stride - 1) == 0 {
                     middle.swap(i, j);
                     i += 1;
                 }
