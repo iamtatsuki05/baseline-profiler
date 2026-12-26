@@ -7,8 +7,9 @@ use windows_sys::Win32::{
             ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
             GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT,
         },
-        DACL_SECURITY_INFORMATION, EqualSid, GetAce, GetTokenInformation,
-        OWNER_SECURITY_INFORMATION, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
+        DACL_SECURITY_INFORMATION, GetAce, GetTokenInformation, OWNER_SECURITY_INFORMATION,
+        SECURITY_ATTRIBUTES, TOKEN_INFORMATION_CLASS, TOKEN_OWNER, TOKEN_QUERY, TOKEN_USER,
+        TokenOwner, TokenUser,
     },
     Storage::FileSystem::CreateDirectoryW,
     System::Threading::{GetCurrentProcess, OpenProcessToken},
@@ -36,28 +37,30 @@ fn wide(path: &Path) -> io::Result<Vec<u16>> {
 }
 
 fn user_sid() -> io::Result<String> {
+    token_sid(TokenUser)
+}
+
+fn token_sid(kind: TOKEN_INFORMATION_CLASS) -> io::Result<String> {
     unsafe {
         let mut token = ptr::null_mut();
         if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
             return Err(io::Error::last_os_error());
         }
         let mut length = 0;
-        GetTokenInformation(token, TokenUser, ptr::null_mut(), 0, &mut length);
+        GetTokenInformation(token, kind, ptr::null_mut(), 0, &mut length);
         let mut buffer = vec![0usize; (length as usize).div_ceil(std::mem::size_of::<usize>())];
-        let ok = GetTokenInformation(
-            token,
-            TokenUser,
-            buffer.as_mut_ptr().cast(),
-            length,
-            &mut length,
-        );
+        let ok = GetTokenInformation(token, kind, buffer.as_mut_ptr().cast(), length, &mut length);
         let error = io::Error::last_os_error();
         CloseHandle(token);
         if ok == 0 {
             return Err(error);
         }
-        let user = &*buffer.as_ptr().cast::<TOKEN_USER>();
-        sid_string(user.User.Sid)
+        let sid = if kind == TokenUser {
+            (*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid
+        } else {
+            (*buffer.as_ptr().cast::<TOKEN_OWNER>()).Owner
+        };
+        sid_string(sid)
     }
 }
 
@@ -130,6 +133,8 @@ pub(super) fn check_private(path: &Path) -> io::Result<()> {
         ));
     }
     let expected = user_sid()?;
+    // Elevated processes can create user-restricted children owned by their token's default owner.
+    let default_owner = token_sid(TokenOwner)?;
     let name = wide(path)?;
     unsafe {
         let mut owner = ptr::null_mut();
@@ -150,7 +155,7 @@ pub(super) fn check_private(path: &Path) -> io::Result<()> {
         }
         let _memory = Local(descriptor);
         if owner.is_null()
-            || sid_string(owner)? != expected
+            || ![expected.as_str(), default_owner.as_str()].contains(&sid_string(owner)?.as_str())
             || acl.is_null()
             || (*acl).AceCount == 0
         {
@@ -180,7 +185,7 @@ pub(super) fn check_private(path: &Path) -> io::Result<()> {
             }
             let grant = &*ace.cast::<ACCESS_ALLOWED_ACE>();
             let trustee = ptr::addr_of!(grant.SidStart).cast_mut().cast();
-            if EqualSid(owner, trustee) == 0 {
+            if sid_string(trustee)? != expected {
                 return Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,
                     "workspace access is not limited to the current user",
@@ -209,6 +214,27 @@ mod tests {
         check_private(&d.join("secret")).unwrap();
         create_private_dir(&d).unwrap();
     }
+    #[test]
+    fn default_owner_does_not_gain_an_access_grant() {
+        let user = user_sid().unwrap();
+        let owner = token_sid(TokenOwner).unwrap();
+        if owner == user {
+            return;
+        }
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path().join("private");
+        create_private_dir(&d).unwrap();
+        let grant = format!("*{owner}:(RX)");
+        let result = std::process::Command::new("icacls")
+            .arg(&d)
+            .arg("/grant")
+            .arg(grant)
+            .output()
+            .unwrap();
+        assert!(result.status.success());
+        assert!(check_private(&d).is_err());
+    }
+
     #[test]
     fn rejects_public_acl_without_changing_it() {
         let t = tempfile::tempdir().unwrap();
