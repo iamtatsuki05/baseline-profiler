@@ -326,6 +326,10 @@ pub fn diff(rows: &[Record], ids: &[String]) -> Result<Value> {
     }
     Ok(json!({"schema":1,"runs":ids,"changes":changes}))
 }
+fn successful(run: &Value) -> bool {
+    matches!(run["status"].as_str(), Some("completed" | "succeeded"))
+}
+
 pub fn plan(rows: &[Record], base: &str, grid: Value) -> Result<Value> {
     let base = select(rows, &[base.to_owned()])?[0];
     let axes = grid
@@ -367,7 +371,7 @@ pub fn plan(rows: &[Record], base: &str, grid: Value) -> Result<Value> {
         && workflow::complete_context(&base.run);
     let candidates:Vec<_>=combinations.into_iter().map(|args| {
         let matched:Vec<_>=rows.iter().filter(|r|r.project==base.project && filter::equal(&r.run["args"],&args) && r.run.get("context")==base.run.get("context")).collect();
-        let status=if complete && matched.iter().any(|r|r.run["status"]=="succeeded") {"succeeded"} else if !matched.is_empty() {"retry_or_unresolved"} else {"unrun"};
+        let status=if complete && matched.iter().any(|r|successful(&r.run)) {"succeeded"} else if !matched.is_empty() {"retry_or_unresolved"} else {"unrun"};
         json!({"args":args,"status":status,"matching_runs":matched.iter().map(|r|&r.id).collect::<Vec<_>>()})
     }).collect();
     Ok(

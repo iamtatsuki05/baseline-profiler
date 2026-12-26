@@ -49,11 +49,16 @@ fn displayable(number: &serde_json::Number) -> bool {
 
 impl Run {
     pub fn valid(&self) -> bool {
+        self.valid_with_limit(4_194_304)
+    }
+    pub fn valid_with_limit(&self, profile_limit: usize) -> bool {
         text(&self.name, 128)
-            && [&self.profile, &self.evidence].into_iter().all(|v| {
-                v.as_ref()
-                    .is_none_or(|v| v.is_object() && v.to_string().len() <= 4_194_304)
-            })
+            && [(&self.profile, profile_limit), (&self.evidence, 4_194_304)]
+                .into_iter()
+                .all(|(v, limit)| {
+                    v.as_ref()
+                        .is_none_or(|v| v.is_object() && v.to_string().len() <= limit)
+                })
             && self.args.len() <= 64
             && self.metrics.len() <= 64
             && !self.metrics.is_empty()
@@ -75,11 +80,14 @@ pub struct Batch {
     pub runs: Vec<Run>,
 }
 impl Batch {
-    pub fn valid(&self) -> bool {
+    pub fn valid_with_limit(&self, profile_limit: usize) -> bool {
         text(&self.project, 100)
             && text(&self.group, 100)
             && (1..=100).contains(&self.runs.len())
-            && self.runs.iter().all(Run::valid)
+            && self
+                .runs
+                .iter()
+                .all(|run| run.valid_with_limit(profile_limit))
     }
 }
 #[derive(Serialize)]

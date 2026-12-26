@@ -275,15 +275,15 @@ fn input_runs(path: &PathBuf) -> Result<Value> {
             return Err(invalid("provide a JSON file or pipe JSON to stdin"));
         }
         io::stdin()
-            .take(16 * 1024 * 1024 + 1)
+            .take(65 * 1024 * 1024 + 1)
             .read_to_string(&mut input)?;
     } else {
         std::fs::File::open(path)?
-            .take(16 * 1024 * 1024 + 1)
+            .take(65 * 1024 * 1024 + 1)
             .read_to_string(&mut input)?;
     }
-    if input.len() > 16 * 1024 * 1024 {
-        return Err(invalid("import exceeds 16 MiB"));
+    if input.len() > 65 * 1024 * 1024 {
+        return Err(invalid("import exceeds 65 MiB"));
     }
     let value: Value =
         serde_json::from_str(&input).map_err(|e| invalid(format!("invalid JSON: {e}")))?;

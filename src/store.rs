@@ -208,8 +208,16 @@ impl Store {
         .map_err(|_| Error::Internal)?
     }
 }
+#[cfg(test)]
 pub fn insert(db: &mut Connection, batch: Batch) -> Result<Vec<i64>, Error> {
-    if !batch.valid() {
+    insert_with_limit(db, batch, 4_194_304)
+}
+pub fn insert_with_limit(
+    db: &mut Connection,
+    batch: Batch,
+    limit: usize,
+) -> Result<Vec<i64>, Error> {
+    if !batch.valid_with_limit(limit) {
         return Err(Error::Invalid);
     }
     let tx = db.transaction()?;
@@ -260,7 +268,7 @@ pub fn create(db: &mut Connection, at: i64, mut request: ShareRequest) -> Result
     for id in &request.run_ids {
         let run = db
             .query_row(
-                "SELECT id,project,group_name,payload FROM runs WHERE id=?1",
+                "SELECT id,project,group_name,json_remove(payload,'$.context','$.profile','$.evidence') FROM runs WHERE id=?1",
                 [id],
                 read_run,
             )

@@ -34,6 +34,9 @@ struct Cli {
 enum Command {
     /// Start a loopback workspace. Use a TLS proxy for remote access.
     Serve {
+        /// Maximum profile size accepted per run, in MiB.
+        #[arg(long, default_value_t=4, value_parser=clap::value_parser!(u32).range(4..=64))]
+        max_profile_mib: u32,
         #[arg(long, default_value_t = 8787)]
         port: u16,
         #[arg(long, default_value = ".prof")]
@@ -95,7 +98,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Command::Agent(command) => agent::run(command),
         Command::Qa { command } => qa::run(command),
         Command::Notify(args) => notify::run(args).await,
-        Command::Serve { port, data_dir } => {
+        Command::Serve {
+            port,
+            data_dir,
+            max_profile_mib,
+        } => {
             let db = store::Store::open(&data_dir)?;
             let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
             eprintln!(
@@ -103,7 +110,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 listener.local_addr()?,
                 data_dir.join("admin.key").display()
             );
-            serve(listener, api::router(db)).await
+            serve(
+                listener,
+                api::router_with_limit(
+                    db,
+                    api::ProfileLimit(max_profile_mib as usize * 1024 * 1024),
+                ),
+            )
+            .await
         }
     }
 }

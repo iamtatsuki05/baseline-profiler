@@ -8,7 +8,15 @@ use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 const INTERVAL: Duration = Duration::from_millis(250);
 const MAX_POINTS: usize = 100_000;
 
-type Series = BTreeMap<(String, String, String), Vec<(u64, f64)>>;
+#[derive(Default)]
+struct Samples {
+    points: Vec<(u64, f64)>,
+    observations: usize,
+    stride: usize,
+    compacted: bool,
+    latest: Option<(u64, f64)>,
+}
+type Series = BTreeMap<(String, String, String), Samples>;
 
 pub struct MonitorHandle {
     stop: Sender<()>,
@@ -47,12 +55,27 @@ fn push(series: &mut Series, name: &str, unit: &str, device: &str, time: u64, va
     if !value.is_finite() || value < 0.0 {
         return;
     }
-    let points = series
+    let samples = series
         .entry((name.into(), unit.into(), device.into()))
         .or_default();
-    if points.len() < MAX_POINTS {
-        points.push((time, value));
+    let stride = samples.stride.max(1);
+    samples.latest = Some((time, value));
+    if samples.observations.is_multiple_of(stride) {
+        if samples.points.len() == MAX_POINTS - 1 {
+            let mut index = 0;
+            samples.points.retain(|_| {
+                let keep = index % 2 == 0;
+                index += 1;
+                keep
+            });
+            samples.stride = stride * 2;
+            samples.compacted = true;
+        }
+        if samples.observations.is_multiple_of(samples.stride.max(1)) {
+            samples.points.push((time, value));
+        }
     }
+    samples.observations += 1;
 }
 
 fn collect(pid: u32, origin: Instant, stop: Receiver<()>) -> Vec<Value> {
@@ -64,6 +87,7 @@ fn collect(pid: u32, origin: Instant, stop: Receiver<()>) -> Vec<Value> {
     #[cfg(target_os = "linux")]
     let mut gpu_enabled = true;
     loop {
+        let cycle = Instant::now();
         system.refresh_cpu_usage();
         system.refresh_memory();
         system.refresh_processes_specifics(
@@ -162,17 +186,23 @@ fn collect(pid: u32, origin: Instant, stop: Receiver<()>) -> Vec<Value> {
             }
         }
         warmed_up = true;
-        match stop.recv_timeout(INTERVAL) {
+        match stop.recv_timeout(INTERVAL.saturating_sub(cycle.elapsed())) {
             Err(mpsc::RecvTimeoutError::Timeout) => (),
             _ => break,
         }
     }
     series
         .into_iter()
-        .map(|((name, unit, device), points)| {
-            json!({"name": name, "unit": unit, "device": device, "points": points,
+        .map(|((name, unit, device), mut samples)| {
+            if let Some(last) = samples.latest
+                && samples.points.last() != Some(&last)
+            {
+                samples.points.push(last);
+            }
+            json!({"name": name, "unit": unit, "device": device, "points": samples.points,
             "sampling_interval_ns": INTERVAL.as_nanos() as u64,
-            "point_limit_reached": points.len() == MAX_POINTS})
+            "point_limit_reached": samples.compacted,
+            "sampling_stride": samples.stride.max(1)})
         })
         .collect()
 }
@@ -331,7 +361,7 @@ fn nvidia_sample() -> Option<String> {
     query_output(command)
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(test, unix)))]
 fn query_output(mut command: std::process::Command) -> Option<String> {
     use std::io::Read;
     use std::process::Stdio;
@@ -341,35 +371,65 @@ fn query_output(mut command: std::process::Command) -> Option<String> {
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
-    let deadline = Instant::now() + Duration::from_millis(200);
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                if !status.success() {
-                    return None;
-                }
-                let mut output = String::new();
-                child
-                    .stdout
-                    .take()?
-                    .take(64 * 1024)
-                    .read_to_string(&mut output)
-                    .ok()?;
-                return Some(output);
-            }
-            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(5)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
+    {
+        use std::os::fd::AsRawFd;
+        let mut stdout = child.stdout.take()?;
+        let fd = stdout.as_raw_fd();
+        // Drain while the command runs; inherited pipe handles must not hold shutdown open.
+        if unsafe { libc::fcntl(fd, libc::F_SETFL, libc::O_NONBLOCK) } == -1 {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
         }
+        let deadline = Instant::now() + Duration::from_millis(200);
+        let mut output = Vec::new();
+        let result = loop {
+            let mut buffer = [0u8; 4096];
+            match stdout.read(&mut buffer) {
+                Ok(0) => match child.try_wait() {
+                    Ok(Some(status)) if status.success() => break String::from_utf8(output).ok(),
+                    Ok(None) => (),
+                    _ => break None,
+                },
+                Ok(n) => {
+                    if output.len() + n > 64 * 1024 {
+                        break None;
+                    }
+                    output.extend_from_slice(&buffer[..n]);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => (),
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break None,
+            }
+            if Instant::now() >= deadline {
+                break None;
+            }
+            thread::sleep(Duration::from_millis(1));
+        };
+        let _ = child.kill();
+        let _ = child.wait();
+        result
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_series_retains_beginning_and_shutdown_with_bounded_storage() {
+        let mut series = Series::new();
+        for i in 0..MAX_POINTS * 5 {
+            push(&mut series, "load", "%", "host", i as u64, i as f64);
+        }
+        let samples = series.values().next().unwrap();
+        assert!(samples.compacted);
+        assert!(samples.points.len() < MAX_POINTS);
+        assert_eq!(samples.points.first(), Some(&(0, 0.0)));
+        assert_eq!(samples.latest.unwrap().0, (MAX_POINTS * 5 - 1) as u64);
+        assert!(samples.points.last().unwrap().0 > (MAX_POINTS * 4) as u64);
+        assert!(samples.points.windows(2).all(|p| p[0].0 < p[1].0));
+    }
 
     #[test]
     fn linux_network_and_sensor_fixtures() {
@@ -426,6 +486,14 @@ mod tests {
         let mut success = std::process::Command::new("/bin/sh");
         success.args(["-c", "printf '0, 54, 1024, 8192, 70.5, 61, 1500, 5000\\n'"]);
         assert_eq!(parse_nvidia(&query_output(success).unwrap()).len(), 7);
+        let mut inherited = std::process::Command::new("/bin/sh");
+        inherited.args(["-c", "sleep 0.4 & printf ok"]);
+        let began = Instant::now();
+        assert!(query_output(inherited).is_none());
+        assert!(began.elapsed() < Duration::from_secs(1));
+        let mut large = std::process::Command::new("/bin/sh");
+        large.args(["-c", "dd if=/dev/zero bs=50000 count=1 2>/dev/null"]);
+        assert_eq!(query_output(large).unwrap().len(), 50000);
         let mut timeout = std::process::Command::new("/bin/sh");
         timeout.args(["-c", "exec sleep 10"]);
         let began = Instant::now();

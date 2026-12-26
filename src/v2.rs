@@ -81,6 +81,7 @@ fn principal(db: &Connection, admin: bool, token: &str) -> Result<Principal, Err
 }
 pub async fn handle(
     State(store): State<Store>,
+    axum::Extension(limit): axum::Extension<crate::api::ProfileLimit>,
     Path(path): Path<String>,
     method: Method,
     uri: Uri,
@@ -98,16 +99,16 @@ pub async fn handle(
         store.query(move |conn,at| {
             let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let who = principal(&tx,admin,&token)?;
-            let hash = digest(&value.to_string());
+            let hash = key.as_ref().map(|_| digest(&value.to_string()));
             if let Some(k) = &key {
                 let prev: Option<(Vec<u8>,u16,String,bool)> = tx.query_row("SELECT body_hash,status,response,secret FROM requests WHERE principal=?1 AND request_key=?2 AND method=?3 AND path=?4",params![who.id,k,method,path],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?;
                 if let Some((h,status,response,secret)) = prev {
-                    if h != hash { return Err(Error::Conflict); }
+                    if Some(h.as_slice()) != hash.as_ref().map(|d|d.as_slice()) { return Err(Error::Conflict); }
                     if secret { return Err(Error::SecretIssued); }
                     return Ok((status,serde_json::from_str(&response)?));
                 }
             }
-            let (status,output,secret) = dispatch(&tx,at,&who,&method,&path,&query,value)?;
+            let (status,output,secret) = dispatch(&tx,at,&who,&method,&path,&query,(value,limit.0))?;
             if let Some(k) = key.filter(|_| method != "GET") {
                 tx.execute("INSERT INTO requests(principal,request_key,method,path,body_hash,status,response,secret) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)", params![who.id,k,method,path,hash,status,if secret { "null".into() } else { output.to_string() },secret])?;
             }
@@ -151,16 +152,22 @@ fn group_json(db: &Connection, gid: i64) -> Result<Value, Error> {
     Ok(json!({"id":gid,"project_id":pid,"name":name}))
 }
 fn run_json(db: &Connection, who: &Principal, rid: i64) -> Result<Value, Error> {
-    let (pid,gid,starred,payload):(i64,i64,bool,String)=db.query_row("SELECT project_id,group_id,starred,payload FROM runs JOIN run_meta ON run_id=id WHERE id=?1",[rid],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?.ok_or(Error::Missing)?;
+    let (pid, gid, starred): (i64, i64, bool) = db
+        .query_row(
+            "SELECT project_id,group_id,starred FROM run_meta WHERE run_id=?1",
+            [rid],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?
+        .ok_or(Error::Missing)?;
     who.project(db, pid, false)?;
-    let mut run: Value = serde_json::from_str(&payload)?;
-    if !who.can("private") {
-        let obj = run.as_object_mut().ok_or(Error::Internal)?;
-        for field in ["context", "profile", "evidence"] {
-            obj.remove(field);
-        }
-        obj.insert("args".into(), json!({}));
-    }
+    let sql = if who.can("private") {
+        "SELECT payload FROM runs WHERE id=?1"
+    } else {
+        "SELECT json_set(json_remove(payload,'$.context','$.profile','$.evidence'),'$.args',json('{}')) FROM runs WHERE id=?1"
+    };
+    let payload: String = db.query_row(sql, [rid], |r| r.get(0))?;
+    let run: Value = serde_json::from_str(&payload)?;
     Ok(
         json!({"id":rid,"project_id":pid,"group_id":gid,"project":project_json(db,pid)?["name"],"group":group(db,gid)?.1,"starred":starred,"run":run}),
     )
@@ -204,7 +211,7 @@ fn dispatch(
     method: &str,
     path: &str,
     query: &str,
-    input: Value,
+    (input, profile_limit): (Value, usize),
 ) -> Result<(u16, Value, bool), Error> {
     let parts: Vec<_> = path.split('/').collect();
     let mut status = 200;
@@ -214,7 +221,7 @@ fn dispatch(
             json!({"authenticated":true,"admin":who.admin(),"project_id":who.project,"scopes":if who.admin(){json!(["read","write","share","private","admin"])}else{json!(who.scopes)}})
         }
         ("GET", ["capabilities"]) => {
-            json!({"schema":2,"projects":true,"groups":true,"runs":true,"sharing":true,"keys":who.admin(),"idempotency":true,"profile":true,"evidence":true,"read":who.can("read"),"write":who.can("write"),"share":who.can("share"),"private":who.can("private")})
+            json!({"schema":2,"projects":true,"groups":true,"runs":true,"sharing":true,"keys":who.admin(),"idempotency":true,"profile":true,"max_profile_bytes":profile_limit,"evidence":true,"read":who.can("read"),"write":who.can("write"),"share":who.can("share"),"private":who.can("private")})
         }
         ("GET", ["projects"]) => {
             who.require("read")?;
@@ -332,7 +339,9 @@ fn dispatch(
             if pid != r.project_id {
                 return Err(Error::Invalid);
             }
-            if !(1..=100).contains(&r.runs.len()) || !r.runs.iter().all(Run::valid) {
+            if !(1..=100).contains(&r.runs.len())
+                || !r.runs.iter().all(|run| run.valid_with_limit(profile_limit))
+            {
                 return Err(Error::Invalid);
             }
             let pname = project_json(db, pid)?["name"]
@@ -504,14 +513,21 @@ fn dispatch(
             let mut pid = None;
             let mut selected = vec![];
             for rid in &r.run_ids {
-                let value = run_json(db, who, *rid)?;
-                let p = value["project_id"].as_i64().ok_or(Error::Internal)?;
+                let p: i64 = db
+                    .query_row(
+                        "SELECT project_id FROM run_meta WHERE run_id=?1",
+                        [rid],
+                        |r| r.get(0),
+                    )
+                    .optional()?
+                    .ok_or(Error::Missing)?;
+                who.project(db, p, false)?;
                 if pid.is_some_and(|old| old != p) {
                     return Err(Error::Invalid);
                 }
                 pid = Some(p);
                 let body: String =
-                    db.query_row("SELECT payload FROM runs WHERE id=?1", [rid], |r| r.get(0))?;
+                    db.query_row("SELECT json_remove(payload,'$.context','$.profile','$.evidence') FROM runs WHERE id=?1", [rid], |r| r.get(0))?;
                 selected.push(serde_json::from_str(&body)?);
             }
             let snapshot = r

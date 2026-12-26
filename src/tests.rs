@@ -207,7 +207,7 @@ async fn number_boundaries_and_body_limit() {
         call(&db, "POST", "runs", &key, bad, 400).await;
     }
     let mut big = example();
-    big["runs"][0]["name"] = json!("x".repeat(1_048_577));
+    big["runs"][0]["name"] = json!("x".repeat(16_777_217));
     call(&db, "POST", "runs", &key, big, 413).await;
     let mut ok = example();
     ok["runs"][0]["args"] = json!({"job":"9007199254740993","big":9007199254740991_i64});
@@ -686,4 +686,79 @@ async fn migration_preserves_v1_and_blocks_live_store() {
     assert_eq!(projects[0]["name"], "private-project");
     let upgraded = v2(&db, "GET", "runs/1", &admin, Value::Null, None, 200).await;
     assert_eq!(upgraded["run"], prior[0]["run"]);
+}
+
+#[tokio::test]
+async fn v1_accepts_profiles_above_one_megabyte_within_model_limit() {
+    let (_dir, db, key) = init();
+    let mut record = run();
+    record["profile"] = json!({"sources":{"main.rs":"x".repeat(1_200_000)}});
+    call(
+        &db,
+        "POST",
+        "runs",
+        &key,
+        json!({"project":"large","group":"batch","runs":[record]}),
+        201,
+    )
+    .await;
+    let stored = db.query(|conn, _| store::runs(conn)).await.unwrap();
+    assert_eq!(
+        stored[0].run.profile.as_ref().unwrap()["sources"]["main.rs"]
+            .as_str()
+            .unwrap()
+            .len(),
+        1_200_000
+    );
+    let mut too_big = run();
+    too_big["profile"] = json!({"sources":{"main.rs":"x".repeat(4_194_304)}});
+    call(
+        &db,
+        "POST",
+        "runs",
+        &key,
+        json!({"project":"large","group":"batch","runs":[too_big]}),
+        400,
+    )
+    .await;
+    assert_eq!(
+        db.query(|conn, _| store::runs(conn)).await.unwrap().len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn explicit_profile_budget_allows_large_runs_but_keeps_evidence_bounded() {
+    let (_dir, db, key) = init();
+    let request = |body: Value, path: &str| {
+        Request::builder()
+            .method("POST")
+            .uri(path)
+            .header("content-type", "application/json")
+            .header("authorization", format!("Bearer {key}"))
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let run = json!({"name":"large","args":{},"metrics":{"time":1},
+        "profile":{"source":"a".repeat(5*1024*1024)}});
+    let batch = json!({"project":"large","group":"batch","runs":[run]});
+    let default = api::router(db.clone())
+        .oneshot(request(batch.clone(), "/api/v1/runs"))
+        .await
+        .unwrap();
+    assert_eq!(default.status(), 400);
+    let app = api::router_with_limit(db.clone(), api::ProfileLimit(8 * 1024 * 1024));
+    let accepted = app
+        .clone()
+        .oneshot(request(batch.clone(), "/api/v1/runs"))
+        .await
+        .unwrap();
+    assert_eq!(accepted.status(), 201);
+    let mut evidence = batch;
+    evidence["runs"][0]["evidence"] = evidence["runs"][0]["profile"].clone();
+    let rejected = app
+        .oneshot(request(evidence, "/api/v1/runs"))
+        .await
+        .unwrap();
+    assert_eq!(rejected.status(), 400);
 }
