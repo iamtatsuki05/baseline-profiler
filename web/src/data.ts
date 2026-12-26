@@ -76,6 +76,7 @@ const series = z.object({
   device: z.string(),
   sampling_interval_ns: id.optional(),
   point_limit_reached: z.boolean().optional(),
+  sampling_stride: z.number().int().positive().optional(),
   points: z.array(z.tuple([id, z.number()])),
 })
 const example = z
@@ -108,7 +109,23 @@ const profile = z
     duration_ns: id,
     events: z.array(event),
     tasks: z.array(task).optional(),
+    task_summary: z
+      .object({ total_tasks: id, completed: id, cancelled: id, panicked: id })
+      .optional(),
     summary: summary.optional(),
+    sample_summary: z
+      .object({
+        total_frames: id,
+        functions: z.array(
+          z.object({
+            name: z.string(),
+            file: z.string(),
+            line: z.number().int().positive(),
+            recorded_count: z.number().int().positive(),
+          }),
+        ),
+      })
+      .optional(),
     series: z.array(series),
     sources: rec(z.string()),
     dropped: id,
@@ -128,11 +145,46 @@ const profile = z
   })
   .refine((p) => {
     if (!validParents(p.events) || !validParents(p.tasks ?? [])) return false
+    if (p.task_summary) {
+      const s = p.task_summary
+      if (
+        p.mode !== 'spans' ||
+        p.collector !== 'rust-instrumented' ||
+        s.total_tasks - s.completed - s.cancelled !== s.panicked
+      )
+        return false
+      for (const state of ['completed', 'cancelled', 'panicked'] as const) {
+        if ((p.tasks ?? []).filter((t) => t.state === state).length > s[state]) return false
+      }
+    }
+    if (p.sample_summary) {
+      if (p.summary || p.mode !== 'sample' || p.collector !== 'python-current-frames') return false
+      let remaining = p.sample_summary.total_frames
+      const keys = new Set<string>()
+      for (const f of p.sample_summary.functions) {
+        const key = JSON.stringify([f.name, f.file, f.line])
+        if (keys.has(key) || f.recorded_count > remaining) return false
+        keys.add(key)
+        remaining -= f.recorded_count
+      }
+      if (
+        remaining !== 0 ||
+        p.events.filter((e) => !e.kind || e.kind === 'sample').length >
+          p.sample_summary.total_frames
+      )
+        return false
+    }
     if (p.summary) {
       const s = p.summary
       if (
-        p.collector !== 'rust-llvm' ||
-        p.mode !== 'trace' ||
+        !(
+          (p.mode === 'trace' &&
+            ['rust-llvm', 'python-sys.setprofile'].includes(p.collector ?? '')) ||
+          (p.mode === 'spans' &&
+            ['python-explicit-spans', 'rust-instrumented', 'rust-explicit-spans'].includes(
+              p.collector ?? '',
+            ))
+        ) ||
         (s.total_calls > 0 && s.threads === 0) ||
         s.threads > s.total_calls ||
         s.incomplete_calls > s.total_calls ||
@@ -159,7 +211,8 @@ const profile = z
         incomplete > s.incomplete_calls ||
         p.events.length - incomplete > s.total_calls - s.incomplete_calls ||
         new Set(p.events.map((e) => e.thread)).size > s.threads
-      ) return false
+      )
+        return false
       for (const e of p.events) {
         if (e.start_ns > p.duration_ns || e.duration_ns > p.duration_ns - e.start_ns) return false
       }

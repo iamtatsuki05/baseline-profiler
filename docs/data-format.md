@@ -34,7 +34,7 @@ All fields in this example are required, even when their collections are empty.
 }
 ```
 
-`mode` is `trace`, `sample`, or `spans`. Timestamps are monotonic nanoseconds relative to the recording's start. `duration_ns` is the recording duration. `dropped` counts omissions in the event list. For a continuous Cargo trace, check the summary separately for recording loss.
+`mode` is `trace`, `sample`, or `spans`. Timestamps are monotonic nanoseconds relative to the recording's start. `duration_ns` is the recording duration. `dropped` counts omissions in the event list. For a continuous recording, check the summary separately for recording loss.
 
 ### Events
 
@@ -57,13 +57,19 @@ A source label is not a path to fetch. `sources` maps recorded file labels to so
 
 ### Continuous Cargo traces
 
-The `rust-llvm` collector can attach `profile.summary` in trace mode. The viewer and [inspection CLI](inspect.md#continuous-rust-captures) read older captures without a summary using only their saved events.
+Cargo, Python trace and explicit spans, and the continuous Rust SDK can attach `profile.summary`. The viewer and [inspection CLI](inspect.md#continuous-rust-captures) read older captures without a summary using only their saved events.
 
 - `total_calls` counts observed entries. `incomplete_calls` counts entries still open when capture ended. `threads` counts distinct observed thread identifiers.
 - `functions` groups completed calls by `name`, `file` and `line`. Each row contains `recorded_count`, `inclusive_ns` and `self_ns`. Self time excludes direct child intervals on the same thread. Concurrent and recursive inclusive times overlap.
 - `lost_transitions` counts unread entry or exit records at shutdown. A thread can stop after reserving a buffer slot and before publishing it. The reader stops at that gap to avoid matching unrelated calls.
 - `profile.dropped` includes both lost transitions and those omitted from the saved timeline. A compacted completed call accounts for two omitted transitions. Compaction preserves function totals.
 - Event IDs remain original entry numbers and can have gaps. A parent ID is present only when the immediate parent was retained. Incomplete events carry `complete: false` and do not contribute durations to function totals.
+
+### Samples and task outcomes
+
+Python `sample_summary.total_frames` counts observed stack frames. Each function row contains `name`, `file`, `line` and `recorded_count`. A recursive frame can occur multiple times in one observation. The sampling timestamp count refers to observation ticks. Neither field measures elapsed function time.
+
+For continuous Rust SDK runs, `task_summary.total_tasks` equals `completed + cancelled + panicked` across all recorded tasks. The retained task list can be shorter. The function summary counts execution intervals, including individual future polls.
 
 ### System series
 

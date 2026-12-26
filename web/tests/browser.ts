@@ -1,5 +1,5 @@
 import { chromium } from 'playwright'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { spawn, execFileSync } from 'node:child_process'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -177,6 +177,31 @@ try {
   await local.locator('.pc-source-active').filter({ hasText: 'track_task("left"' }).waitFor()
   await local.getByRole('button', { name: 'Open task ' + left.id, exact: true }).click()
   await table.waitFor()
+  await writeFile(
+    join(temp, 'loop.py'),
+    'def process():\n    return 3\nfor _ in range(25001): process()\n',
+  )
+  execFileSync(
+    binary,
+    ['--trace', 'python', '--no-system', '--max-events', '8', '--output', 'loop.json', 'loop.py'],
+    { cwd: temp },
+  )
+  const loop = join(temp, 'loop.json')
+  const whole = JSON.parse(
+    execFileSync(binary, ['hotspots', '--input', loop, '--json'], { encoding: 'utf8' }),
+  )
+  assert.equal(whole.aggregation_source, 'summary')
+  assert.equal(
+    whole.rows.find((row: { name: string }) => row.name === 'process').recorded_count,
+    25001,
+  )
+  await local.locator('input[type=file]').setInputFiles(loop)
+  await local.getByRole('button', { name: 'Profile loop.py', exact: true }).click()
+  await local.getByRole('button', { name: 'Hotspots', exact: true }).click()
+  const processRow = local.getByRole('row').filter({ hasText: 'process' })
+  await processRow.getByText('25,001').waitFor()
+  await local.getByRole('button', { name: 'Hotspot process', exact: true }).click()
+  await local.locator('.pc-source-active').filter({ hasText: 'def process():' }).waitFor()
   await offline.close()
   assert.deepEqual(errors, [])
   console.log(

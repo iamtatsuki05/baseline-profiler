@@ -797,8 +797,14 @@ function Inspector({
   const derived = useMemo(() => (profile ? profileIndex(profile) : undefined), [profile])
   const [view, setView] = useState<View>(initialView)
   const functions = useMemo(
-    () => rankFunctions(profile?.summary?.functions ?? []),
-    [profile?.summary],
+    () =>
+      rankFunctions(
+        profile?.summary?.functions ??
+          profile?.sample_summary?.functions.map((f) => ({ ...f, inclusive_ns: 0, self_ns: 0 })) ??
+          [],
+        !!profile?.sample_summary,
+      ),
+    [profile?.summary, profile?.sample_summary],
   )
   const [selectedFunction, setSelectedFunction] = useState<FunctionSummary>()
   const [selected, setSelected] = useState(initialEvent ?? derived?.firstEvent)
@@ -980,7 +986,7 @@ function Inspector({
             {(
               [
                 'Timeline',
-                ...(profile.summary ? ['Hotspots'] : []),
+                ...(profile.summary || profile.sample_summary ? ['Hotspots'] : []),
                 'Calls',
                 ...(profile.tasks?.length ? ['Tasks'] : []),
                 'System',
@@ -1038,7 +1044,8 @@ function Inspector({
             <div class="pc-timeline-scroll">
               {visibleEvents.length > 2000 && (
                 <p class="pc-dim">
-                  Showing 2,000 events across this range plus the selection. Zoom in for more detail.
+                  Showing 2,000 events across this range plus the selection. Zoom in for more
+                  detail.
                 </p>
               )}
               <div class="pc-timeline" style={{ height: Math.max(130, total * 30 + 35) }}>
@@ -1085,7 +1092,12 @@ function Inspector({
           </>
         )}
         {view === 'Hotspots' && (
-          <Hotspots rows={functions} selected={selectedFunction} onSelect={chooseFunction} />
+          <Hotspots
+            sampled={!!profile.sample_summary}
+            rows={functions}
+            selected={selectedFunction}
+            onSelect={chooseFunction}
+          />
         )}
         {view === 'Calls' && (
           <>
@@ -1214,12 +1226,16 @@ function Inspector({
                 <>
                   <h2>{selectedFunction.name}</h2>
                   <dl>
-                    <dt>Completed calls</dt>
+                    <dt>{profile.sample_summary ? 'Observed frames' : 'Completed calls'}</dt>
                     <dd>{number(selectedFunction.recorded_count)}</dd>
-                    <dt>Self time</dt>
-                    <dd>{duration(selectedFunction.self_ns)}</dd>
-                    <dt>Inclusive time</dt>
-                    <dd>{duration(selectedFunction.inclusive_ns)}</dd>
+                    {!profile.sample_summary && (
+                      <>
+                        <dt>Self time</dt>
+                        <dd>{duration(selectedFunction.self_ns)}</dd>
+                        <dt>Inclusive time</dt>
+                        <dd>{duration(selectedFunction.inclusive_ns)}</dd>
+                      </>
+                    )}
                     <dt>Function entry</dt>
                     <dd>
                       <button

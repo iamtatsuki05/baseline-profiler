@@ -32,6 +32,7 @@ export interface Series {
   device: string
   sampling_interval_ns?: number
   point_limit_reached?: boolean
+  sampling_stride?: number
   points: [number, number][]
 }
 export interface QaWindow {
@@ -69,6 +70,11 @@ export interface Profile {
   mode: 'sample' | 'trace' | 'spans'
   events: TraceEvent[]
   tasks?: AsyncTask[]
+  task_summary?: { total_tasks: number; completed: number; cancelled: number; panicked: number }
+  sample_summary?: {
+    total_frames: number
+    functions: Omit<FunctionSummary, 'inclusive_ns' | 'self_ns'>[]
+  }
   summary?: ProfileSummary
   sources: Record<string, string>
   series: Series[]

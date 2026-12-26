@@ -2,10 +2,10 @@ import { useMemo, useState } from 'preact/hooks'
 import type { FunctionSummary } from '../types'
 import { duration } from './duration'
 
-export function rankFunctions(functions: FunctionSummary[]) {
+export function rankFunctions(functions: FunctionSummary[], sampled = false) {
   return [...functions].sort(
     (a, b) =>
-      b.self_ns - a.self_ns ||
+      (sampled ? b.recorded_count - a.recorded_count : b.self_ns - a.self_ns) ||
       b.inclusive_ns - a.inclusive_ns ||
       a.name.localeCompare(b.name) ||
       a.file.localeCompare(b.file) ||
@@ -17,7 +17,9 @@ export function Hotspots({
   rows,
   selected,
   onSelect,
+  sampled = false,
 }: {
+  sampled?: boolean
   rows: FunctionSummary[]
   selected: FunctionSummary | undefined
   onSelect: (row: FunctionSummary) => void
@@ -41,7 +43,10 @@ export function Hotspots({
             setPage(0)
           }}
         />
-        <span class="pc-dim">{matches.length.toLocaleString('en-US')} functions · self time</span>
+        <span class="pc-dim">
+          {matches.length.toLocaleString('en-US')} functions ·{' '}
+          {sampled ? 'observations' : 'self time'}
+        </span>
         {matches.length > 500 && (
           <>
             <button onClick={() => setPage(current - 1)} disabled={current === 0}>
@@ -65,9 +70,13 @@ export function Hotspots({
             <tr>
               <th>Function</th>
               <th>Function entry</th>
-              <th>Completed calls</th>
-              <th>Self time</th>
-              <th>Inclusive time</th>
+              <th>{sampled ? 'Observed frames' : 'Completed calls'}</th>
+              {!sampled && (
+                <>
+                  <th>Self time</th>
+                  <th>Inclusive time</th>
+                </>
+              )}
             </tr>
           </thead>
           <tbody>
@@ -87,16 +96,21 @@ export function Hotspots({
                   </button>
                 </td>
                 <td>{f.recorded_count.toLocaleString('en-US')}</td>
-                <td>{duration(f.self_ns)}</td>
-                <td>{duration(f.inclusive_ns)}</td>
+                {!sampled && (
+                  <>
+                    <td>{duration(f.self_ns)}</td>
+                    <td>{duration(f.inclusive_ns)}</td>
+                  </>
+                )}
               </tr>
             ))}
           </tbody>
         </table>
       </div>
       <p class="pc-observation-note">
-        Totals use recorded completed calls across the run. Self time excludes child calls.
-        Inclusive times can overlap across calls and threads.
+        {sampled
+          ? 'Observed stack frames across the run. These counts do not measure calls or duration.'
+          : 'Totals use recorded completed calls across the run. Self time excludes child calls. Inclusive times can overlap across calls and threads.'}
       </p>
     </>
   )

@@ -8,6 +8,10 @@ The [0.1.0 release preview](docs/release-notes.md) describes the first planned d
 
 ### Added
 
+- Whole-run Python and opt-in Rust SDK summaries, separate sample and task outcome counts, and source-linked Hotspots.
+- Cargo preflight checks for configured toolchains and runners, queue wait metrics and retention of slow calls.
+- Adjustable workspace import limits and bounded monitoring through shutdown.
+
 - Continuous Cargo profiling with whole-run function totals, a bounded timeline and a source-linked Hotspots view.
 
 - [Cargo capture](docs/rust.md) for native calls in Rust projects and compiled dependencies without SDK annotations.
