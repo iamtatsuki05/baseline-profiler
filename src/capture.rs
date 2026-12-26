@@ -38,30 +38,30 @@ pub struct CaptureArgs {
     pub command: Vec<OsString>,
 }
 
-struct Scratch(PathBuf);
+pub(crate) struct Scratch(pub(crate) PathBuf);
 impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
 
-fn scratch() -> Result<Scratch, Box<dyn Error>> {
+pub(crate) fn scratch() -> Result<Scratch, Box<dyn Error>> {
     let mut random = [0u8; 16];
     getrandom::fill(&mut random)?;
     let suffix: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
     let path = std::env::temp_dir().join(format!("baseline-profiler-{suffix}"));
-    let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
+        fs::DirBuilder::new().mode(0o700).create(&path)?;
     }
-    builder.create(&path)?;
+    #[cfg(windows)]
+    crate::store::windows::create_private_dir(&path)?;
     Ok(Scratch(path))
 }
 
 #[cfg(unix)]
-fn monotonic_ns() -> u64 {
+pub(crate) fn monotonic_ns() -> u64 {
     let mut stamp = libc::timespec {
         tv_sec: 0,
         tv_nsec: 0,
@@ -78,7 +78,7 @@ fn monotonic_ns() -> u64 {
 }
 
 #[cfg(windows)]
-fn monotonic_ns() -> u64 {
+pub(crate) fn monotonic_ns() -> u64 {
     use windows_sys::Win32::System::Performance::{
         QueryPerformanceCounter, QueryPerformanceFrequency,
     };
@@ -94,7 +94,7 @@ fn monotonic_ns() -> u64 {
     (ticks as u128 * 1_000_000_000 / frequency as u128) as u64
 }
 
-fn private_write(path: &Path, value: &Value) -> Result<(), Box<dyn Error>> {
+pub(crate) fn private_write(path: &Path, value: &Value) -> Result<(), Box<dyn Error>> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]

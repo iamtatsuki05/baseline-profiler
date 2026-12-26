@@ -6,6 +6,7 @@ mod commands;
 mod inspect;
 mod model;
 mod monitor;
+mod native;
 mod notify;
 mod qa;
 mod store;
@@ -52,6 +53,8 @@ enum Command {
     },
     /// Capture a Python script. Put profiler options before the script path.
     Python(capture::CaptureArgs),
+    /// Trace a Cargo program and the Rust dependencies compiled with it.
+    Cargo(native::Args),
     /// Inspect recorded QA candidates.
     Qa {
         #[command(subcommand)]
@@ -69,11 +72,15 @@ enum Command {
 
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() -> Result<(), Box<dyn Error>> {
+    if let Some(code) = native::internal()? {
+        std::process::exit(code);
+    }
     let cli = Cli::parse();
     if cli.trace && !matches!(cli.command, Command::Python(_)) {
         return Err("--trace requires python".into());
     }
     match cli.command {
+        Command::Cargo(args) => std::process::exit(native::run(args)?),
         Command::Python(args) => {
             let code = capture::run(args, cli.trace)?;
             if code != 0 {

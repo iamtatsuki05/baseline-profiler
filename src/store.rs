@@ -13,7 +13,7 @@ use std::{
 };
 use subtle::ConstantTimeEq;
 #[cfg(windows)]
-mod windows;
+pub(crate) mod windows;
 
 fn private_options() -> fs::OpenOptions {
     let mut options = fs::OpenOptions::new();
