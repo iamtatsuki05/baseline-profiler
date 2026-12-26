@@ -1,6 +1,6 @@
 # Rust capture cost
 
-See the [follow-up on reader performance](reader/README.md) for the Linux and macOS loop results and new application measurements.
+See the [follow-up on reader performance](reader/README.md) for the Linux and macOS loop results and new application measurements. The [GPT-2 benchmark](../gpu/README.md) reports synchronized GPU workloads and command times separately.
 
 The native recorder added **17.9%** to the median time of a million-call loop on an Apple M1 Max. The previous recorder added 27.9% on the same run of the benchmark. In a four-thread search of 46.27 MB of Rust source, median time for the full profiling command fell from 1,129 ms to 708 ms.
 
