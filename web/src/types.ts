@@ -2,6 +2,7 @@ export type Scalar = number | string | boolean
 export interface TraceEvent {
   id: number
   parent: number | null
+  task_id?: number
   kind?: 'sample' | 'trace' | 'span'
   complete?: boolean
   name: string
@@ -12,6 +13,18 @@ export interface TraceEvent {
   thread: number
   definition_file?: string
   definition_line?: number
+}
+export interface AsyncTask {
+  id: number
+  parent: number | null
+  name: string
+  file: string
+  line: number
+  start_ns: number
+  duration_ns: number
+  busy_ns: number
+  polls: number
+  state: 'completed' | 'cancelled' | 'panicked'
 }
 export interface Series {
   name: string
@@ -40,6 +53,7 @@ export interface Profile {
   duration_ns: number
   mode: 'sample' | 'trace' | 'spans'
   events: TraceEvent[]
+  tasks?: AsyncTask[]
   sources: Record<string, string>
   series: Series[]
   dropped: number

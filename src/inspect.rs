@@ -50,6 +50,16 @@ pub enum InspectCommand {
         #[command(subcommand)]
         command: SourceCommand,
     },
+    /// List async task lifetimes and the time spent inside and outside polls.
+    Tasks {
+        #[command(flatten)]
+        input: Input,
+        /// Return a single task by ID.
+        #[arg(long)]
+        task: Option<u64>,
+        #[arg(long, default_value_t = 50, value_parser = clap::value_parser!(u32).range(1..=1000))]
+        limit: u32,
+    },
     /// Summarize recorded system time series; does not sample the current host.
     System {
         #[command(flatten)]
@@ -87,13 +97,30 @@ struct Profile {
     duration_ns: u64,
     mode: String,
     events: Vec<Event>,
+    tasks: Option<Vec<Task>>,
     sources: BTreeMap<String, String>,
     series: Vec<Series>,
     dropped: u64,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
+struct Task {
+    id: u64,
+    parent: Option<u64>,
+    name: String,
+    file: String,
+    line: u32,
+    start_ns: u64,
+    duration_ns: u64,
+    busy_ns: u64,
+    polls: u64,
+    state: String,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
 struct Event {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    task_id: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     kind: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -140,15 +167,63 @@ fn parse(bytes: &[u8], index: usize) -> Result<Profile> {
     Ok(profile)
 }
 
+fn validate_parents<T>(
+    rows: &[T],
+    id: impl Fn(&T) -> u64,
+    parent: impl Fn(&T) -> Option<u64>,
+) -> Result<BTreeMap<u64, usize>> {
+    let mut ids = BTreeMap::new();
+    for (i, row) in rows.iter().enumerate() {
+        if ids.insert(id(row), i).is_some() {
+            return Err("duplicate ID".into());
+        }
+    }
+    let mut visited = vec![0u8; rows.len()];
+    for start in 0..rows.len() {
+        let mut path = Vec::new();
+        let mut current = Some(start);
+        while let Some(i) = current {
+            match visited[i] {
+                2 => break,
+                1 => return Err("cyclic parent relationship".into()),
+                _ => {}
+            }
+            visited[i] = 1;
+            path.push(i);
+            current = parent(&rows[i])
+                .map(|id| ids.get(&id).copied().ok_or("unknown parent ID"))
+                .transpose()?;
+        }
+        for i in path {
+            visited[i] = 2;
+        }
+    }
+    Ok(ids)
+}
+
 fn validate(profile: &Profile) -> Result<()> {
     if profile.schema != 1 || !matches!(profile.mode.as_str(), "trace" | "sample" | "spans") {
         return Err("unsupported profile schema or mode".into());
     }
-    let mut ids = BTreeMap::new();
-    for (i, event) in profile.events.iter().enumerate() {
-        if ids.insert(event.id, i).is_some() {
-            return Err("duplicate event ID".into());
+    validate_parents(&profile.events, |e| e.id, |e| e.parent)?;
+    let tasks = profile.tasks.as_deref().unwrap_or_default();
+    let task_ids = validate_parents(tasks, |t| t.id, |t| t.parent)?;
+    for task in tasks {
+        if !matches!(task.state.as_str(), "completed" | "cancelled" | "panicked")
+            || task.line == 0
+            || task.name.len() > 4096
+            || task.file.len() > 4096
+            || task.busy_ns > task.duration_ns
+            || (task.polls == 0 && task.busy_ns != 0)
+            || task
+                .start_ns
+                .checked_add(task.duration_ns)
+                .is_none_or(|end| end > profile.duration_ns)
+        {
+            return Err("invalid task record".into());
         }
+    }
+    for event in &profile.events {
         if event.name.len() > 4096
             || event.file.len() > 4096
             || event
@@ -164,26 +239,13 @@ fn validate(profile: &Profile) -> Result<()> {
         {
             return Err("invalid event line or time interval".into());
         }
-    }
-    let mut visited = vec![0u8; profile.events.len()];
-    for start in 0..profile.events.len() {
-        let mut path = Vec::new();
-        let mut current = Some(start);
-        while let Some(i) = current {
-            match visited[i] {
-                2 => break,
-                1 => return Err("cyclic event parents".into()),
-                _ => {}
+        if let Some(id) = event.task_id {
+            let task = &tasks[*task_ids.get(&id).ok_or("unknown task ID")?];
+            if event.start_ns < task.start_ns
+                || event.start_ns + event.duration_ns > task.start_ns + task.duration_ns
+            {
+                return Err("event lies outside its task".into());
             }
-            visited[i] = 1;
-            path.push(i);
-            current = profile.events[i]
-                .parent
-                .map(|id| ids.get(&id).copied().ok_or("unknown parent event ID"))
-                .transpose()?;
-        }
-        for i in path {
-            visited[i] = 2;
         }
     }
     for series in &profile.series {
@@ -389,6 +451,41 @@ fn report(command: &InspectCommand, profile: &Profile) -> Result<Value> {
                 .map(|(i,text)| json!({"line":i+1,"text":text.chars().take(4096).collect::<String>(),"truncated":text.chars().count()>4096})).collect::<Vec<_>>());
             out
         }
+        InspectCommand::Tasks { task, limit, .. } => {
+            let tasks = profile.tasks.as_deref().unwrap_or_default();
+            let mut first = BTreeMap::new();
+            for event in &profile.events {
+                if let Some(id) = event.task_id {
+                    let when = (event.start_ns, event.id);
+                    first
+                        .entry(id)
+                        .and_modify(|v: &mut (u64, u64)| *v = (*v).min(when))
+                        .or_insert(when);
+                }
+            }
+            let mut out = base(profile, "tasks");
+            let rows = tasks
+                .iter()
+                .filter(|t| task.is_none_or(|id| id == t.id))
+                .take(*limit as usize)
+                .map(|t| {
+                    let mut row = json!(t);
+                    row["outside_poll_ns"] = json!(t.duration_ns - t.busy_ns);
+                    row["first_event"] = json!(first.get(&t.id).map(|v| v.1));
+                    row
+                })
+                .collect::<Vec<_>>();
+            if task.is_some() && rows.is_empty() {
+                return Err("unknown task ID".into());
+            }
+            out["total_tasks"] = json!(tasks.len());
+            out["truncated"] = json!(task.is_none() && rows.len() < tasks.len());
+            out["tasks"] = Value::Array(rows);
+            out["semantics"] = json!(
+                "Poll time is inclusive elapsed time, not CPU time. Outside polls includes scheduling and suspension."
+            );
+            out
+        }
         InspectCommand::System { limit, .. } => {
             let mut out = base(profile, "system");
             out["total_series"] = json!(profile.series.len());
@@ -409,6 +506,7 @@ pub fn run(command: InspectCommand) -> Result<()> {
         InspectCommand::Hotspots { input, .. }
         | InspectCommand::Calls { input, .. }
         | InspectCommand::Explain { input, .. }
+        | InspectCommand::Tasks { input, .. }
         | InspectCommand::System { input, .. } => input,
         InspectCommand::Source { command } => match command {
             SourceCommand::Show { input, .. } | SourceCommand::Resolve { input, .. } => input,
@@ -445,6 +543,48 @@ mod tests {
             json: true,
         }
     }
+    #[test]
+    fn task_reports_validate_bounds_and_preserve_links() {
+        let mut v = fixture();
+        v["profile"]["tasks"] = json!([{"id":7,"parent":null,"name":"job","file":"main.rs","line":8,"start_ns":5,"duration_ns":85,"busy_ns":50,"polls":1,"state":"completed"}]);
+        v["profile"]["events"][1]["task_id"] = json!(7);
+        let p = profile(v.clone()).unwrap();
+        let result = report(
+            &InspectCommand::Tasks {
+                input: input(),
+                task: Some(7),
+                limit: 1,
+            },
+            &p,
+        )
+        .unwrap();
+        assert_eq!(result["tasks"][0]["outside_poll_ns"], 35);
+        assert_eq!(result["tasks"][0]["first_event"], 2);
+        let result = report(
+            &InspectCommand::Explain {
+                input: input(),
+                event: 2,
+            },
+            &p,
+        )
+        .unwrap();
+        assert_eq!(result["event"]["task_id"], 7);
+        for (key, n) in [
+            ("duration_ns", 97),
+            ("busy_ns", 86),
+            ("start_ns", 11),
+            ("parent", 7),
+            ("parent", 0),
+            ("polls", 0),
+        ] {
+            let mut broken = v.clone();
+            broken["profile"]["tasks"][0][key] = json!(n);
+            assert!(profile(broken).is_err(), "{key}");
+        }
+        v["profile"]["events"][1]["task_id"] = json!(8);
+        assert!(profile(v).is_err());
+    }
+
     #[test]
     fn self_time_uses_same_thread_union() {
         let p = profile(fixture()).unwrap();

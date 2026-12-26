@@ -12,6 +12,7 @@ const scalar = z.union([
 const event = z.object({
   id,
   parent: id.nullable(),
+  task_id: id.optional(),
   kind: z.enum(['sample', 'trace', 'span']).optional(),
   complete: z.boolean().optional(),
   name: z.string(),
@@ -23,6 +24,36 @@ const event = z.object({
   definition_line: id.optional(),
   definition_file: z.string().optional(),
 })
+const task = z.object({
+  id,
+  parent: id.nullable(),
+  name: z.string(),
+  file: z.string(),
+  line: z.number().int().positive(),
+  start_ns: id,
+  duration_ns: id,
+  busy_ns: id,
+  polls: id,
+  state: z.enum(['completed', 'cancelled', 'panicked']),
+})
+function validParents<T extends { id: number; parent: number | null }>(rows: T[]): boolean {
+  const byId = new Map(rows.map((r) => [r.id, r]))
+  if (byId.size !== rows.length) return false
+  const done = new Set<number>()
+  for (const row of rows) {
+    const chain = new Set<number>()
+    let current: T | undefined = row
+    while (current && !done.has(current.id)) {
+      if (chain.has(current.id)) return false
+      chain.add(current.id)
+      if (current.parent === null) break
+      current = byId.get(current.parent)
+      if (!current) return false
+    }
+    chain.forEach((id) => done.add(id))
+  }
+  return true
+}
 const series = z.object({
   name: z.string(),
   unit: z.string(),
@@ -60,6 +91,7 @@ const profile = z
     mode: z.enum(['trace', 'sample', 'spans']),
     duration_ns: id,
     events: z.array(event),
+    tasks: z.array(task).optional(),
     series: z.array(series),
     sources: rec(z.string()),
     dropped: id,
@@ -78,20 +110,27 @@ const profile = z
     qa: z.object({ examples: z.array(example).nonempty() }).optional(),
   })
   .refine((p) => {
-    const rows = new Map(p.events.map((e) => [e.id, e]))
-    if (rows.size !== p.events.length) return false
-    const done = new Set<number>()
+    if (!validParents(p.events) || !validParents(p.tasks ?? [])) return false
+    const tasks = new Map((p.tasks ?? []).map((t) => [t.id, t]))
+    for (const t of tasks.values()) {
+      if (
+        t.busy_ns > t.duration_ns ||
+        t.start_ns > p.duration_ns ||
+        t.duration_ns > p.duration_ns - t.start_ns
+      )
+        return false
+      if (t.polls === 0 && t.busy_ns !== 0) return false
+    }
     for (const e of p.events) {
-      const seen = new Set<number>()
-      let next: typeof e | undefined = e
-      while (next && !done.has(next.id)) {
-        if (seen.has(next.id)) return false
-        seen.add(next.id)
-        if (next.parent === null) break
-        next = rows.get(next.parent)
-        if (!next) return false
-      }
-      seen.forEach((key) => done.add(key))
+      if (e.task_id === undefined) continue
+      const t = tasks.get(e.task_id)
+      if (
+        !t ||
+        e.start_ns < t.start_ns ||
+        e.start_ns > t.start_ns + t.duration_ns ||
+        e.duration_ns > t.start_ns + t.duration_ns - e.start_ns
+      )
+        return false
     }
     return true
   }, 'Invalid call tree')

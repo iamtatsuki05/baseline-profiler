@@ -435,12 +435,13 @@
   border-radius: 3px;
   color: #172013;
   font: 10px/1.4 var(--mono);
-  padding: 5px 7px;
+  padding: 0;
+  text-indent: 7px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   text-align: left;
-  min-width: 3px;
+  min-width: 1px;
   opacity: 0.78;
 }
 .prof-console .pc-span:hover {
@@ -774,4 +775,17 @@
 }
 .prof-console .pc-source-head > button {
   padding: 3px 6px;
+}
+
+.pc-task-table {
+  max-height: 520px;
+  overflow: auto;
+}
+.pc-task-table td:not(:first-child) {
+  white-space: nowrap;
+}
+.pc-task-table td small {
+  display: block;
+  color: var(--dim);
+  margin: 3px 0 0 11px;
 }
