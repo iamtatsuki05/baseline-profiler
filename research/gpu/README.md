@@ -1,5 +1,7 @@
 # Rust tracing on a Linux GPU
 
+See the [PyTorch 2.15 and CUDA 13.2 results](torch-2.15/README.md) for the current stack. The measurements below use PyTorch 2.9.
+
 We ran GPT-2 inference and training through ordinary Cargo, [the previous profiler](https://github.com/iamtatsuki05/baseline-profiler/commit/a7b610e) and [the revised reader](https://github.com/iamtatsuki05/baseline-profiler/commit/b6bae13). The table uses the median of six launches per cell in milliseconds, followed by the observed range. The overhead column compares the revised median with the uninstrumented median. [All 36 launches](runs.csv) include per-run throughput, losses and recording checks.
 
 | Workload | Interval | Plain | Previous | Reader | Overhead |
@@ -33,9 +35,9 @@ Within each mode the harness compares all 24 step losses, final loss, four next-
 
 ## Reproduce on one allocated GPU
 
-The checked-in measurements use the historical stack listed above. The current benchmark requires **tch 0.27.0 and CUDA-enabled PyTorch 2.15.0**. Both tch and its torch-sys build dependency now use zip 9.10.1. The profiler CLI has no dependency on this benchmark. Keep results from the two stacks separate.
+The original measurements above use the historical stack. The current benchmark requires **tch 0.27.0 and CUDA-enabled PyTorch 2.15.0**. Both tch and its torch-sys build dependency now use zip 9.10.1. The profiler CLI has no dependency on this benchmark. Keep results from the two stacks separate.
 
-Use Python 3.12, Transformers 4.56.1, a C++ compiler for torch-sys, GNU binutils and the [CLI build tools](../../docs/quickstart.md). Install PyTorch 2.15.0 for the allocated GPU and driver. Verify the Python environment below before building. The PyTorch library version check must pass. Prepare local copies of the pinned model snapshot including `model.safetensors` and tokenizer files, and the Rust dependencies. Build the profiler in two checkouts at a7b610e and b6bae13 using `make build`. Set `BEFORE` and `AFTER` to the absolute paths of the release executables. Set `MODEL` to the absolute snapshot directory. Use the default Cargo target location.
+Use Python 3.12, Transformers 4.56.1, a C++ compiler for torch-sys, GNU binutils and the [CLI build tools](../../docs/quickstart.md). Install PyTorch 2.15.0 for the allocated GPU and driver. Verify the Python environment below before building. The PyTorch library version check must pass. Prepare local copies of the pinned model snapshot including `model.safetensors` and tokenizer files, and the Rust dependencies. For the current stack, build the profiler in separate checkouts at caa9c2c and 246ac36 using `make build`. Set `BEFORE` and `AFTER` to the absolute paths of the release executables. Set `MODEL` to the absolute snapshot directory. Keep the three target directories separate. Switching profiler executables in one directory can invalidate Cargo’s compiler cache. The harness uses the paths below and rejects measured launches that compile crates.
 
 Run from the checkout containing the benchmark. Fetch dependencies while online if they are not already cached. Build **all three** paths before measuring to exclude compilation from command times. The build check links LibTorch without loading weights. The actual benchmark requires CUDA and fails on CPU-only hosts.
 
@@ -56,12 +58,12 @@ export HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false
 (
   cd research/gpu/native
   cargo fetch --locked
-  cargo run --release --locked --offline -- --build-check
-  "$BEFORE" cargo --no-source --no-system --output "$work/before.json" run --release --locked --offline -- --build-check
-  "$AFTER" cargo --no-source --no-system --output "$work/after.json" run --release --locked --offline -- --build-check
+  CARGO_TARGET_DIR="$PWD/target/plain" cargo run --release --locked --offline -- --build-check
+  CARGO_TARGET_DIR="$PWD/target/before" "$BEFORE" cargo --no-source --no-system --output "$work/before.json" run --release --locked --offline -- --build-check
+  CARGO_TARGET_DIR="$PWD/target/after" "$AFTER" cargo --no-source --no-system --output "$work/after.json" run --release --locked --offline -- --build-check
 )
 python research/gpu/bench.py --model "$MODEL" --text "$work/input.md" \
   --before "$BEFORE" --after "$AFTER" --rounds 6 --results "$work/results"
 ```
 
-Keep the per-run logs and profiles private. Check that none of the measured logs contain Cargo compilation steps. The output directory must be new. For the rejected trial, use cfc6b26 as `AFTER` and a fresh working directory.
+Keep the per-run logs and profiles private. Check that none of the measured logs contain Cargo compilation steps. The output directory must be new. For comparison with the original study, the historical profiler revisions were a7b610e and b6bae13, with cfc6b26 as the rejected candidate. Repeating those builds on the new stack is a separate measurement.

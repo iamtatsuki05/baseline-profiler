@@ -12,12 +12,13 @@ import time
 from pathlib import Path
 
 
-def execute(command, log, cwd):
+def execute(command, log, cwd, *, env=None):
     with log.open("wb") as err:
         begin = time.perf_counter()
         run = subprocess.run(
             command,
             cwd=cwd,
+            env=env,
             stdout=subprocess.PIPE,
             stderr=err,
             timeout=300,
@@ -125,7 +126,20 @@ def run(args):
                             mode,
                         ]
                     )
-                    data, wall = execute(cmd, results / f"{stem}.log", base / "native")
+                    # Alternating profiler executables can invalidate Cargo's compiler
+                    # cache when two builds share the same instrumentation key.
+                    log = results / f"{stem}.log"
+                    target = base / "native" / "target" / name
+                    data, wall = execute(
+                        cmd,
+                        log,
+                        base / "native",
+                        env=dict(env, CARGO_TARGET_DIR=str(target)),
+                    )
+                    if b"Compiling " in log.read_bytes():
+                        raise ValueError(
+                            f"cold Cargo build in {stem}, prebuild all three targets"
+                        )
                     (results / f"{stem}.json").write_text(
                         json.dumps(data, allow_nan=False)
                     )
