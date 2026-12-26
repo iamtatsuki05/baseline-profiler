@@ -1,40 +1,28 @@
 #![no_std]
 
 use core::{
-    cell::UnsafeCell,
-    ffi::{c_int, c_void},
+    ffi::c_void,
     ptr,
-    sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, AtomicUsize, Ordering},
+    sync::atomic::{AtomicPtr, AtomicU8, AtomicU64, Ordering},
 };
 
+// The runner reads the mapping only after the process exits. Windows ExitProcess
+// can bypass CRT exit handlers, so there is no deferred flush to lose.
 const LIMIT: usize = 40_000;
+#[repr(C)]
+struct Log {
+    magic: AtomicU64,
+    base: AtomicU64,
+    next: AtomicU64,
+    rows: [[AtomicU64; 3]; LIMIT],
+}
+const BYTES: usize = core::mem::size_of::<Log>();
 const OFF: u8 = 0;
 const INITIALIZING: u8 = 1;
 const RUNNING: u8 = 2;
 const STOPPED: u8 = 3;
-
-struct Slot {
-    words: UnsafeCell<[u64; 3]>,
-    ready: AtomicBool,
-}
-// One reserved index has one writer. Readers inspect only Release-published slots.
-unsafe impl Sync for Slot {}
-impl Slot {
-    const fn new() -> Self {
-        Self {
-            words: UnsafeCell::new([0; 3]),
-            ready: AtomicBool::new(false),
-        }
-    }
-}
-
 static STATE: AtomicU8 = AtomicU8::new(OFF);
-static IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
-static COUNT: AtomicUsize = AtomicUsize::new(0);
-static INIT_DROPPED: AtomicUsize = AtomicUsize::new(0);
-static FILE: AtomicIsize = AtomicIsize::new(-1);
-static OWNER: AtomicUsize = AtomicUsize::new(0);
-static SLOTS: [Slot; LIMIT] = [const { Slot::new() }; LIMIT];
+static LOG: AtomicPtr<Log> = AtomicPtr::new(ptr::null_mut());
 
 #[cfg(target_arch = "aarch64")]
 #[unsafe(naked)]
@@ -67,129 +55,54 @@ extern "C" fn record_entry(pc: usize) {
 }
 
 fn record(pc: u64) {
-    match STATE.load(Ordering::Acquire) {
-        OFF => {
-            if STATE
-                .compare_exchange(OFF, INITIALIZING, Ordering::AcqRel, Ordering::Relaxed)
-                .is_err()
-            {
-                INIT_DROPPED.fetch_add(1, Ordering::Relaxed);
-                return;
-            }
-            if !initialize() {
-                STATE.store(STOPPED, Ordering::Release);
-                return;
-            }
-            STATE.store(RUNNING, Ordering::Release);
-        }
-        RUNNING => (),
-        INITIALIZING => {
-            INIT_DROPPED.fetch_add(1, Ordering::Relaxed);
-            return;
-        }
-        _ => return,
-    }
-    IN_FLIGHT.fetch_add(1, Ordering::AcqRel);
-    if STATE.load(Ordering::Acquire) != RUNNING {
-        IN_FLIGHT.fetch_sub(1, Ordering::Release);
+    if STATE.load(Ordering::Acquire) != RUNNING && !initialize() {
         return;
     }
-    let index = COUNT.fetch_add(1, Ordering::Relaxed);
-    if index >= LIMIT {
-        IN_FLIGHT.fetch_sub(1, Ordering::Release);
-        return;
+    // RUNNING publishes the page-aligned mapping, kept until process teardown.
+    let log = unsafe { &*LOG.load(Ordering::Relaxed) };
+    let index = log.next.fetch_add(1, Ordering::Relaxed) as usize;
+    if let Some(slot) = log.rows.get(index)
+        && let Some(stamp) = platform::time()
+    {
+        slot[1].store(platform::thread(), Ordering::Relaxed);
+        slot[2].store(pc, Ordering::Relaxed);
+        // A process may stop between reserving and filling a slot.
+        slot[0].store(stamp, Ordering::Release);
     }
-    let Some(stamp) = platform::time() else {
-        IN_FLIGHT.fetch_sub(1, Ordering::Release);
-        return;
-    };
-    let slot = &SLOTS[index];
-    unsafe { *slot.words.get() = [stamp.to_le(), platform::thread().to_le(), pc.to_le()] };
-    slot.ready.store(true, Ordering::Release);
-    IN_FLIGHT.fetch_sub(1, Ordering::Release);
 }
 
+#[cold]
 fn initialize() -> bool {
-    if !platform::clock_init() {
+    match STATE.compare_exchange(OFF, INITIALIZING, Ordering::AcqRel, Ordering::Acquire) {
+        Ok(_) => (),
+        Err(INITIALIZING) => {
+            // A reentrant hook cannot wait for itself. Reject a partial start
+            // instead of pairing a missing entry with another function's exit.
+            return STATE.compare_exchange(
+                INITIALIZING,
+                STOPPED,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) == Err(RUNNING);
+        }
+        Err(state) => return state == RUNNING,
+    }
+    let raw = platform::map();
+    if raw.is_null() || !platform::clock_init() {
+        STATE.store(STOPPED, Ordering::Release);
         return false;
     }
-    let handle = platform::open();
-    if handle == -1 {
+    let log = unsafe { &*raw };
+    log.magic.store(0x50524f4632, Ordering::Relaxed);
+    log.base.store(platform::image_base(), Ordering::Relaxed);
+    log.next.store(0, Ordering::Relaxed);
+    LOG.store(raw, Ordering::Relaxed);
+    if STATE
+        .compare_exchange(INITIALIZING, RUNNING, Ordering::Release, Ordering::Relaxed)
+        .is_err()
+    {
+        log.magic.store(0, Ordering::Release);
         return false;
-    }
-    FILE.store(handle, Ordering::Relaxed);
-    OWNER.store(platform::pid(), Ordering::Relaxed);
-    if !platform::at_exit(flush) {
-        platform::close(handle);
-        FILE.store(-1, Ordering::Relaxed);
-        return false;
-    }
-    true
-}
-
-extern "C" fn flush() {
-    if STATE.swap(STOPPED, Ordering::AcqRel) != RUNNING {
-        return;
-    }
-    let handle = FILE.swap(-1, Ordering::Relaxed);
-    if handle == -1 {
-        return;
-    }
-    if OWNER.load(Ordering::Relaxed) != platform::pid() {
-        platform::close(handle);
-        return;
-    }
-    let writing = IN_FLIGHT.load(Ordering::Acquire) != 0;
-    let reserved = COUNT.load(Ordering::Acquire);
-    let mut count = 0;
-    while count < reserved.min(LIMIT) && SLOTS[count].ready.load(Ordering::Acquire) {
-        count += 1;
-    }
-    // Threads can remain alive during atexit. Never wait on them or read unfinished slots.
-    let dropped = reserved
-        .saturating_sub(count)
-        .saturating_add(INIT_DROPPED.load(Ordering::Relaxed))
-        .max(usize::from(writing));
-    let header = [
-        0x50524f4631u64.to_le(),
-        platform::image_base().to_le(),
-        (count as u64).to_le(),
-        (dropped as u64).to_le(),
-    ];
-    let mut valid = write_words(handle, &header);
-    let mut offset = 0;
-    let mut chunk = [0u64; 256 * 3];
-    while valid && offset < count {
-        let batch = (count - offset).min(256);
-        for i in 0..batch {
-            let words = unsafe { *SLOTS[offset + i].words.get() };
-            chunk[i * 3..i * 3 + 3].copy_from_slice(&words);
-        }
-        valid = write_words(handle, &chunk[..batch * 3]);
-        offset += batch;
-    }
-    platform::close(handle);
-}
-
-fn write_words(handle: isize, words: &[u64]) -> bool {
-    let mut bytes = words.len() * 8;
-    let mut data = words.as_ptr().cast::<u8>();
-    let mut interrupted = 0;
-    while bytes > 0 {
-        let written = platform::write(handle, data, bytes);
-        if written < 0 && platform::interrupted() && interrupted < 8 {
-            interrupted += 1;
-            continue;
-        }
-        if written <= 0 {
-            return false;
-        }
-        let used = written as usize;
-        if used > bytes {
-            return false;
-        }
-        bytes -= used;
-        data = unsafe { data.add(used) };
     }
     true
 }
@@ -197,26 +110,26 @@ fn write_words(handle: isize, words: &[u64]) -> bool {
 #[cfg(unix)]
 mod platform {
     use super::*;
-    use core::ffi::c_char;
+    use core::ffi::{c_char, c_int};
     unsafe extern "C" {
         fn getenv(name: *const c_char) -> *mut c_char;
-        #[link_name = "open"]
-        fn os_open(path: *const c_char, flags: c_int, ...) -> c_int;
-        #[link_name = "write"]
-        fn os_write(fd: c_int, bytes: *const c_void, count: usize) -> isize;
-        #[link_name = "close"]
-        fn os_close(fd: c_int) -> c_int;
-        fn atexit(callback: extern "C" fn()) -> c_int;
+        fn open(path: *const c_char, flags: c_int, ...) -> c_int;
+        fn close(fd: c_int) -> c_int;
+        fn ftruncate(fd: c_int, size: i64) -> c_int;
+        fn mmap(
+            addr: *mut c_void,
+            len: usize,
+            prot: c_int,
+            flags: c_int,
+            fd: c_int,
+            offset: i64,
+        ) -> *mut c_void;
         fn pthread_atfork(
             before: Option<extern "C" fn()>,
             parent: Option<extern "C" fn()>,
             child: Option<extern "C" fn()>,
         ) -> c_int;
         fn pthread_self() -> usize;
-        fn getpid() -> c_int;
-    }
-    pub fn pid() -> usize {
-        unsafe { getpid() as usize }
     }
     pub fn thread() -> u64 {
         unsafe { pthread_self() as u64 }
@@ -224,33 +137,36 @@ mod platform {
     extern "C" fn after_fork() {
         STATE.store(STOPPED, Ordering::Relaxed);
     }
-    pub fn at_exit(callback: extern "C" fn()) -> bool {
-        unsafe { pthread_atfork(None, None, Some(after_fork)) == 0 && atexit(callback) == 0 }
-    }
-    pub fn open() -> isize {
+    pub fn map() -> *mut Log {
         let path = unsafe { getenv(c"PROF_NATIVE_LOG".as_ptr()) };
-        if path.is_null() {
-            return -1;
+        if path.is_null() || unsafe { pthread_atfork(None, None, Some(after_fork)) } != 0 {
+            return ptr::null_mut();
         }
+        // O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC
         #[cfg(target_os = "macos")]
-        let flags = 1 | 0x200 | 0x800 | 0x1000000;
+        let flags = 2 | 0x200 | 0x800 | 0x1000000;
         #[cfg(target_os = "linux")]
-        let flags = 1 | 0x40 | 0x80 | 0x80000;
-        unsafe { os_open(path, flags, 0o600 as c_int) as isize }
-    }
-    pub fn close(handle: isize) {
+        let flags = 2 | 0x40 | 0x80 | 0x80000;
         unsafe {
-            os_close(handle as c_int);
+            let fd = open(path, flags, 0o600 as c_int);
+            if fd < 0 {
+                return ptr::null_mut();
+            }
+            let mut view = ptr::null_mut();
+            if ftruncate(fd, BYTES as i64) == 0 {
+                let mapped = mmap(ptr::null_mut(), BYTES, 3, 1, fd, 0);
+                if mapped as isize != -1 {
+                    view = mapped.cast();
+                }
+            }
+            close(fd);
+            view
         }
-    }
-    pub fn write(handle: isize, data: *const u8, size: usize) -> isize {
-        unsafe { os_write(handle as c_int, data.cast(), size) }
     }
 
     #[cfg(target_os = "macos")]
     mod clock {
         use super::*;
-        use core::sync::atomic::AtomicU64;
         #[repr(C)]
         struct Timebase {
             numer: u32,
@@ -259,7 +175,6 @@ mod platform {
         unsafe extern "C" {
             fn mach_absolute_time() -> u64;
             fn mach_timebase_info(info: *mut Timebase) -> c_int;
-            fn __error() -> *mut c_int;
             static _mh_execute_header: u8;
         }
         static SCALE: AtomicU64 = AtomicU64::new(0);
@@ -284,9 +199,7 @@ mod platform {
                     / (scale as u32) as u128) as u64,
             )
         }
-        pub fn interrupted() -> bool {
-            unsafe { *__error() == 4 }
-        }
+
         pub fn base() -> u64 {
             ptr::addr_of!(_mh_execute_header) as u64
         }
@@ -301,7 +214,6 @@ mod platform {
         }
         unsafe extern "C" {
             fn clock_gettime(clock: c_int, stamp: *mut Timespec) -> c_int;
-            fn __errno_location() -> *mut c_int;
             static __ehdr_start: u8;
         }
         pub fn init() -> bool {
@@ -317,9 +229,7 @@ mod platform {
             }
             Some(stamp.seconds as u64 * 1_000_000_000 + stamp.nanos as u64)
         }
-        pub fn interrupted() -> bool {
-            unsafe { *__errno_location() == 4 }
-        }
+
         pub fn base() -> u64 {
             ptr::addr_of!(__ehdr_start) as u64
         }
@@ -330,9 +240,7 @@ mod platform {
     pub fn time() -> Option<u64> {
         clock::time()
     }
-    pub fn interrupted() -> bool {
-        clock::interrupted()
-    }
+
     pub fn image_base() -> u64 {
         clock::base()
     }
@@ -341,7 +249,6 @@ mod platform {
 #[cfg(windows)]
 mod platform {
     use super::*;
-    use core::sync::atomic::AtomicU64;
     type Handle = *mut c_void;
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -355,27 +262,28 @@ mod platform {
             flags: u32,
             template: Handle,
         ) -> Handle;
-        fn WriteFile(
-            handle: Handle,
-            bytes: *const c_void,
-            size: u32,
-            written: *mut u32,
-            overlapped: *mut c_void,
-        ) -> i32;
+        fn CreateFileMappingW(
+            file: Handle,
+            security: *const c_void,
+            protect: u32,
+            high: u32,
+            low: u32,
+            name: *const u16,
+        ) -> Handle;
+        fn MapViewOfFile(
+            mapping: Handle,
+            access: u32,
+            high: u32,
+            low: u32,
+            size: usize,
+        ) -> *mut c_void;
         fn CloseHandle(handle: Handle) -> i32;
         fn QueryPerformanceCounter(counter: *mut i64) -> i32;
         fn QueryPerformanceFrequency(freq: *mut i64) -> i32;
-        fn GetCurrentProcessId() -> u32;
         fn GetCurrentThreadId() -> u32;
         fn GetModuleHandleW(name: *const u16) -> Handle;
     }
-    unsafe extern "C" {
-        fn atexit(callback: extern "C" fn()) -> c_int;
-    }
     static FREQUENCY: AtomicU64 = AtomicU64::new(0);
-    pub fn pid() -> usize {
-        unsafe { GetCurrentProcessId() as usize }
-    }
     pub fn thread() -> u64 {
         unsafe { GetCurrentThreadId() as u64 }
     }
@@ -394,7 +302,7 @@ mod platform {
         }
         Some((ticks as u128 * 1_000_000_000 / FREQUENCY.load(Ordering::Relaxed) as u128) as u64)
     }
-    pub fn open() -> isize {
+    pub fn map() -> *mut Log {
         let name: [u16; 16] = [
             80, 82, 79, 70, 95, 78, 65, 84, 73, 86, 69, 95, 76, 79, 71, 0,
         ];
@@ -403,47 +311,31 @@ mod platform {
             GetEnvironmentVariableW(name.as_ptr(), buffer.as_mut_ptr(), buffer.len() as u32)
         };
         if n == 0 || n >= buffer.len() as u32 {
-            return -1;
+            return ptr::null_mut();
         }
         unsafe {
-            CreateFileW(
+            // GENERIC_READ | GENERIC_WRITE, CREATE_NEW, PAGE_READWRITE, FILE_MAP_WRITE.
+            let file = CreateFileW(
                 buffer.as_ptr(),
-                0x40000000,
+                0xc0000000,
                 0,
                 ptr::null(),
                 1,
                 0x80,
                 ptr::null_mut(),
-            ) as isize
+            );
+            if file as isize == -1 {
+                return ptr::null_mut();
+            }
+            let mapping = CreateFileMappingW(file, ptr::null(), 4, 0, BYTES as u32, ptr::null());
+            CloseHandle(file);
+            if mapping.is_null() {
+                return ptr::null_mut();
+            }
+            let view = MapViewOfFile(mapping, 2, 0, 0, BYTES);
+            CloseHandle(mapping);
+            view.cast()
         }
-    }
-    pub fn close(handle: isize) {
-        unsafe {
-            CloseHandle(handle as Handle);
-        }
-    }
-    pub fn at_exit(callback: extern "C" fn()) -> bool {
-        unsafe { atexit(callback) == 0 }
-    }
-    pub fn write(handle: isize, data: *const u8, size: usize) -> isize {
-        let mut done = 0;
-        if unsafe {
-            WriteFile(
-                handle as Handle,
-                data.cast(),
-                size.min(u32::MAX as usize) as u32,
-                &mut done,
-                ptr::null_mut(),
-            )
-        } == 0
-        {
-            -1
-        } else {
-            done as isize
-        }
-    }
-    pub fn interrupted() -> bool {
-        false
     }
     pub fn image_base() -> u64 {
         unsafe { GetModuleHandleW(ptr::null()) as u64 }

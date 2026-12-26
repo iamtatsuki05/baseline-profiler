@@ -34,6 +34,12 @@ pub struct Args {
     /// Omit project source snapshots.
     #[arg(long)]
     no_source: bool,
+    /// Also snapshot bounded .rs files from the local Cargo registry.
+    #[arg(long, conflicts_with = "no_source")]
+    include_dependencies: bool,
+    /// Maximum calls retained from the fixed 40,000-transition buffer.
+    #[arg(long, default_value_t = 20_000, value_parser = clap::value_parser!(u32).range(1..=20_000))]
+    max_events: u32,
     /// Disable host and process monitoring.
     #[arg(long)]
     no_system: bool,
@@ -220,7 +226,10 @@ pub fn run(args: Args) -> Result<i32> {
         "target.{host}.runner={}",
         serde_json::to_string(&(&exe, "__native_run"))?
     );
-    let settings = serde_json::json!({"root":root,"output":output,"source":!args.no_source,"system":!args.no_system});
+    let settings = serde_json::json!({
+        "root":root, "output":output, "source":!args.no_source, "registry":args.include_dependencies,
+        "system":!args.no_system, "limit":args.max_events
+    });
     capture::private_write(&dir.0.join("options"), &settings)?;
     // Cargo does not fingerprint flags inserted by a wrapper. Keep these artifacts
     // separate from normal builds and invalidate them with the injected code.
@@ -244,7 +253,7 @@ pub fn run(args: Args) -> Result<i32> {
 }
 
 fn execute(dir: &Path, binary: &Path, params: &[OsString]) -> Result<i32> {
-    let opts: Value = serde_json::from_slice(&fs::read(dir.join("options"))?)?;
+    let mut opts: Value = serde_json::from_slice(&fs::read(dir.join("options"))?)?;
     let log = dir.join("trace");
     let origin = capture::monotonic_ns();
     let start = Instant::now();
@@ -258,6 +267,11 @@ fn execute(dir: &Path, binary: &Path, params: &[OsString]) -> Result<i32> {
     let code = exit(child.wait()?);
     let duration = start.elapsed().as_nanos() as u64;
     let series = monitor.map(|m| m.finish()).unwrap_or_default();
+    opts["status"] = Value::from(match code {
+        0 => "completed",
+        130 => "interrupted",
+        _ => "failed",
+    });
     let result = report::save(binary, &log, &opts, origin, duration, series);
     if let Err(err) = result {
         eprintln!("prof: native capture failed: {err}");

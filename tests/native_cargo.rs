@@ -170,6 +170,7 @@ fn cargo_capture_preserves_program_behavior_and_records_dependency_calls() {
     fixture.assert_sources_unchanged();
 
     let run = fixture.record("prof-run.json");
+    assert_eq!(run["status"], "completed");
     assert_eq!(run["profile"]["mode"], "trace");
     assert_eq!(run["profile"]["dropped"], 0);
     let events = run["profile"]["events"].as_array().unwrap();
@@ -258,6 +259,7 @@ fn cargo_capture_preserves_program_behavior_and_records_dependency_calls() {
         "payload=argument with spaces total=30"
     );
     let private = fixture.record("no-source.json");
+    assert_eq!(private["status"], "failed");
     assert_eq!(private["profile"]["mode"], "trace");
     assert_eq!(private["profile"]["sources"], serde_json::json!({}));
     let private_events = private["profile"]["events"].as_array().unwrap();
@@ -270,4 +272,20 @@ fn cargo_capture_preserves_program_behavior_and_records_dependency_calls() {
     );
     fixture.assert_sources_unchanged();
     assert!(fixture.root.path().join("ran.marker").exists());
+    let short = fixture.prof(&[
+        "cargo",
+        "--output",
+        "short.json",
+        "--max-events",
+        "3",
+        "run",
+        "--release",
+        "--",
+        "argument with spaces",
+        "ok",
+    ]);
+    success(&short);
+    let capped = fixture.record("short.json");
+    assert_eq!(capped["profile"]["events"].as_array().unwrap().len(), 3);
+    assert!(capped["profile"]["dropped"].as_u64().unwrap() > 0);
 }
