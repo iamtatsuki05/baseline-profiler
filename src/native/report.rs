@@ -121,9 +121,7 @@ pub fn save(
     let incomplete = capture.incomplete() as u64;
     let threads = capture.threads();
     let lost = capture.lost;
-    let mut capture = capture;
-    let stats = std::mem::take(&mut capture.totals);
-    let calls = capture.calls();
+    let (stats, calls) = capture.finish();
     let kept = calls
         .iter()
         .map(|call| 1 + u64::from(call.elapsed.is_some()))
