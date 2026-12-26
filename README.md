@@ -20,7 +20,7 @@
 
 **Select a call, jump to its Python source, then compare the work across runs.** The browser and the Rust `prof` command read the same JSON recording. You can send an agent straight to an event ID without copying a screenshot or starting a cloud workspace.
 
-**Working in Rust?** Run `prof cargo run --release` to [trace your project and compiled Rust dependencies](docs/rust.md) without editing code. For task lifetimes and custom metrics, use the [Rust SDK](crates/baseline-profiler) from this checkout. It builds without Python or Bun. Both crates are awaiting publication.
+**Working in Rust?** Run `prof cargo run --release` to [trace your project and compiled Rust dependencies](docs/rust.md) without editing code. For long runs, **Hotspots** counts completed calls across the entire recording. `--max-events` controls timeline detail. For task lifetimes and custom metrics, use the [Rust SDK](crates/baseline-profiler) from this checkout. It builds without Python or Bun. Both crates are awaiting publication.
 
 ### Try a recording
 

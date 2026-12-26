@@ -48,12 +48,28 @@ export interface QaExample {
   gold: [number, number][]
   windows: QaWindow[]
 }
+export interface FunctionSummary {
+  name: string
+  file: string
+  line: number
+  recorded_count: number
+  inclusive_ns: number
+  self_ns: number
+}
+export interface ProfileSummary {
+  total_calls: number
+  incomplete_calls: number
+  threads: number
+  lost_transitions: number
+  functions: FunctionSummary[]
+}
 export interface Profile {
   schema: 1
   duration_ns: number
   mode: 'sample' | 'trace' | 'spans'
   events: TraceEvent[]
   tasks?: AsyncTask[]
+  summary?: ProfileSummary
   sources: Record<string, string>
   series: Series[]
   dropped: number

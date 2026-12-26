@@ -8,64 +8,44 @@ use std::{
     path::{Path, PathBuf},
 };
 
-struct Call {
-    pc: u64,
-    thread: usize,
-    parent: Option<usize>,
-    start: u64,
-    elapsed: Option<u64>,
+use super::collect::{Capture, Totals};
+use serde::Serialize;
+
+#[derive(Serialize)]
+struct Run<'a> {
+    name: &'a str,
+    status: &'a Value,
+    args: Value,
+    metrics: Value,
+    profile: Profile<'a>,
 }
 
-const CAPACITY: usize = 40_000;
-const BYTES: usize = 24 + CAPACITY * 24;
+#[derive(Serialize)]
+struct Profile<'a> {
+    schema: u8,
+    mode: &'static str,
+    collector: &'static str,
+    duration_ns: u64,
+    dropped: u64,
+    summary: Value,
+    events: Vec<Event<'a>>,
+    sources: BTreeMap<String, String>,
+    source_omissions: BTreeSet<String>,
+    series: Vec<Value>,
+}
 
-fn decode(data: &[u8], origin: u64, duration: u64) -> Result<(Vec<Call>, u64)> {
-    if data.len() != BYTES {
-        return Err("invalid native trace length".into());
-    }
-    let word =
-        |bytes: &[u8], n: usize| u64::from_le_bytes(bytes[n * 8..n * 8 + 8].try_into().unwrap());
-    let base = word(data, 1);
-    let count = word(data, 2);
-    if word(data, 0) != 0x50524f4632 || base == 0 || count == 0 || count > 9_007_199_254_740_991 {
-        return Err("invalid native trace header".into());
-    }
-    let mut used = 0;
-    let mut calls: Vec<Call> = Vec::new();
-    let mut threads = BTreeMap::new();
-    for row in data[24..].as_chunks::<24>().0.iter().take(count as usize) {
-        if word(row, 0) == 0 {
-            break;
-        }
-        used += 1;
-        let ns = word(row, 0)
-            .checked_sub(origin)
-            .filter(|n| *n <= duration)
-            .ok_or("invalid native clock")?;
-        let next = threads.len() + 1;
-        let (thread, stack) = threads
-            .entry(word(row, 1))
-            .or_insert((next, Vec::<usize>::new()));
-        let pc = word(row, 2);
-        if pc == 0 {
-            let id = stack.pop().ok_or("unpaired native return")?;
-            calls[id].elapsed = Some(
-                ns.checked_sub(calls[id].start)
-                    .ok_or("invalid native interval")?,
-            );
-        } else {
-            let pc = pc.checked_sub(base).ok_or("invalid code address")?;
-            calls.push(Call {
-                pc,
-                thread: *thread,
-                parent: stack.last().copied(),
-                start: ns,
-                elapsed: None,
-            });
-            stack.push(calls.len() - 1);
-        }
-    }
-    Ok((calls, count - used))
+#[derive(Serialize)]
+struct Event<'a> {
+    id: u64,
+    parent: Option<u64>,
+    thread: usize,
+    kind: &'static str,
+    name: &'a str,
+    file: &'a str,
+    line: u32,
+    start_ns: u64,
+    duration_ns: u64,
+    complete: bool,
 }
 
 fn label(root: &Path, registry: Option<&Path>, path: &Path) -> (String, Option<PathBuf>) {
@@ -104,21 +84,28 @@ fn label(root: &Path, registry: Option<&Path>, path: &Path) -> (String, Option<P
 
 pub fn save(
     binary: &Path,
-    log: &Path,
+    capture: Capture,
     opts: &Value,
-    origin: u64,
     duration: u64,
     mut series: Vec<Value>,
 ) -> Result<()> {
-    let mut data = Vec::new();
-    fs::File::open(log)?
-        .take((BYTES + 1) as u64)
-        .read_to_end(&mut data)?;
-    let (mut calls, mut dropped) = decode(&data, origin, duration)?;
-    let limit = opts["limit"].as_u64().ok_or("missing event limit")? as usize;
-    for call in calls.drain(limit.min(calls.len())..) {
-        dropped += 1 + u64::from(call.elapsed.is_some());
+    const MAX_SAFE: u64 = (1 << 53) - 1;
+    if capture.last > duration || duration > MAX_SAFE || capture.base == 0 {
+        return Err("invalid native trace clock or image base".into());
     }
+    let base = capture.base;
+    let total = capture.total;
+    let incomplete = capture.incomplete() as u64;
+    let threads = capture.threads();
+    let lost = capture.lost;
+    let mut capture = capture;
+    let stats = std::mem::take(&mut capture.totals);
+    let calls = capture.calls();
+    let kept = calls
+        .iter()
+        .map(|call| 1 + u64::from(call.elapsed.is_some()))
+        .sum::<u64>();
+    let dropped = total * 2 - incomplete - kept + lost;
     let registry = if opts["registry"] == true {
         let home =
             std::env::var_os("CARGO_HOME").ok_or("Cargo runner did not provide CARGO_HOME")?;
@@ -131,7 +118,12 @@ pub fn save(
     } else {
         None
     };
-    let pcs: BTreeSet<_> = calls.iter().map(|c| c.pc).collect();
+    let pcs: BTreeSet<_> = calls
+        .iter()
+        .map(|c| c.pc)
+        .chain(stats.keys().copied())
+        .map(|pc| pc.checked_sub(base).ok_or("invalid native address"))
+        .collect::<std::result::Result<_, _>>()?;
     let frames = symbols::resolve(binary, pcs.into_iter().collect())?;
     let root = Path::new(opts["root"].as_str().ok_or("missing workspace")?).canonicalize()?;
     let mut sources = BTreeMap::new();
@@ -166,21 +158,55 @@ pub fn save(
             locations.insert(*pc, (file.clone(), *line));
         }
     }
-    let events: Vec<_> = calls
-        .iter()
-        .enumerate()
-        .map(|(id, call)| {
-            // Schema 1 requires a positive line even for compiler startup stubs.
-            let (file, line) = locations
-                .get(&call.pc)
-                .map(|(f, l)| (f.as_str(), *l))
-                .unwrap_or(("<no line info>", 1));
+    let location = |pc: u64| {
+        // Schema 1 requires a positive line even for compiler startup stubs.
+        let offset = pc - base;
+        let (file, line) = locations
+            .get(&offset)
+            .map(|(f, l)| (f.as_str(), *l))
+            .unwrap_or(("<no line info>", 1));
+        (frames[&offset].name.as_str(), file, line)
+    };
+    let mut groups = BTreeMap::new();
+    for (pc, stat) in stats {
+        let group = groups.entry(location(pc)).or_insert_with(Totals::default);
+        group.count += stat.count;
+        group.inclusive = group
+            .inclusive
+            .checked_add(stat.inclusive)
+            .filter(|n| *n <= MAX_SAFE)
+            .ok_or("aggregate exceeds safe integer range")?;
+        group.own += stat.own;
+    }
+    let functions: Vec<_> = groups
+        .into_iter()
+        .map(|((name, file, line), s)| {
             json!({
-                "id":id, "kind":"trace", "thread":call.thread, "parent":call.parent,
-                "complete":call.elapsed.is_some(), "start_ns":call.start,
-                "duration_ns":call.elapsed.unwrap_or(0), "name":frames[&call.pc].name,
-                "file":file, "line":line
+                "name":name,"file":file,"line":line,"recorded_count":s.count,
+                "inclusive_ns":s.inclusive,"self_ns":s.own
             })
+        })
+        .collect();
+    let summary = json!({"total_calls":total,"incomplete_calls":incomplete,"threads":threads,
+        "lost_transitions":lost,"functions":functions});
+    let events = calls
+        .iter()
+        .map(|c| {
+            let (name, file, line) = location(c.pc);
+            Event {
+                id: c.id,
+                thread: c.thread,
+                name,
+                file,
+                line,
+                kind: "trace",
+                parent: c
+                    .parent
+                    .filter(|parent| calls.binary_search_by_key(parent, |e| e.id).is_ok()),
+                start_ns: c.start,
+                duration_ns: c.elapsed.unwrap_or(0),
+                complete: c.elapsed.is_some(),
+            }
         })
         .collect();
     for s in &mut series {
@@ -190,81 +216,41 @@ pub fn save(
             .retain(|p| p[0].as_u64().is_some_and(|t| t <= duration));
     }
     series.retain(|s| s["points"].as_array().is_some_and(|p| !p.is_empty()));
-    let record = json!({"name":binary.file_stem().ok_or("no executable name")?.to_string_lossy(),
-        "status":opts["status"],
-        "args":{},"metrics":{"wall_time_s":duration as f64/1e9},
-        "profile":{"schema":1,"mode":"trace","collector":"rust-llvm","events":events,"duration_ns":duration,
-            "sources":sources,"source_omissions":omissions,"series":series,"dropped":dropped}});
-    if dropped > 0 {
-        eprintln!("prof: truncated native trace ({dropped} omitted transitions)");
+    let record = Run {
+        name: binary
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .ok_or("no executable name")?,
+        status: &opts["status"],
+        args: json!({}),
+        metrics: json!({"wall_time_s":duration as f64/1e9}),
+        profile: Profile {
+            schema: 1,
+            mode: "trace",
+            collector: "rust-llvm",
+            duration_ns: duration,
+            events,
+            summary,
+            dropped,
+            sources,
+            source_omissions: omissions,
+            series,
+        },
+    };
+    if lost > 0 {
+        eprintln!("prof: {lost} transitions lost at shutdown");
     }
     let output = Path::new(opts["output"].as_str().ok_or("missing output")?);
     capture::private_write(output, &record)?;
     let bytes = fs::metadata(output)?.len();
-    eprintln!("prof: {} native calls, {bytes} bytes", calls.len());
+    eprintln!(
+        "prof: {total} native calls, {} on timeline, {bytes} bytes",
+        calls.len()
+    );
     if bytes > 4 * 1024 * 1024 {
         eprintln!(
-            "prof: file exceeds the server's 4 MiB import limit. Reduce --max-events or use --no-source."
+            "prof: over the 4 MiB server limit. Open locally. --max-events and --no-source reduce details but keep all function totals."
         );
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn trace(rows: &[[u64; 3]], count: u64) -> Vec<u8> {
-        let mut data: Vec<_> = [0x50524f4632, 100, count]
-            .into_iter()
-            .chain(rows.iter().flatten().copied())
-            .flat_map(u64::to_le_bytes)
-            .collect();
-        data.resize(BYTES, 0);
-        data
-    }
-
-    #[test]
-    fn thread_stacks_are_independent_and_unpublished_rows_end_the_trace() {
-        let bytes = trace(
-            &[
-                [20, 2, 110],
-                [21, 3, 115],
-                [22, 2, 120],
-                [23, 2, 0],
-                [25, 3, 0],
-                [0, 2, 0],
-                [27, 2, 0],
-            ],
-            7,
-        );
-        let (calls, dropped) = decode(&bytes, 10, 30).unwrap();
-        assert_eq!(dropped, 2);
-        assert_eq!(calls.len(), 3);
-        assert_eq!(calls[0].elapsed, None);
-        assert_eq!(calls[1].parent, None);
-        assert_eq!(calls[1].elapsed, Some(4));
-        assert_eq!(calls[2].parent, Some(0));
-        assert_eq!(calls[2].elapsed, Some(1));
-    }
-
-    #[test]
-    fn malformed_capture_never_becomes_a_valid_trace() {
-        for row in [[11, 1, 0], [11, 1, 20], [50, 1, 120]] {
-            assert!(decode(&trace(&[row], 1), 10, 30).is_err());
-        }
-        assert!(decode(&[], 0, 1).is_err());
-    }
-
-    #[test]
-    fn full_buffer_counts_omitted_transitions() {
-        let rows: Vec<_> = [[12, 1, 110], [13, 1, 0]]
-            .into_iter()
-            .cycle()
-            .take(CAPACITY)
-            .collect();
-        let (calls, dropped) = decode(&trace(&rows, CAPACITY as u64 + 7), 10, 10).unwrap();
-        assert_eq!(dropped, 7);
-        assert_eq!(calls.len(), CAPACITY / 2);
-    }
 }

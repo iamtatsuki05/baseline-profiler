@@ -14,7 +14,7 @@ prof system --input run.json --json
 
 The input may be a Run containing `profile`, a server row containing `run`, an array of either, or an object with a `runs` array. `--run-index N` selects a zero-based array element and defaults to 0. A run without a profile is an error. Input is limited to 64 MiB, and only profile schema 1 is supported. Invalid IDs, parent cycles, missing parent IDs, out-of-range timestamps, and nonpositive source line numbers are rejected.
 
-`hotspots` groups events by name and definition location, using the callsite when no definition is recorded. Trace and span rows are ordered by inclusive duration, then by name and location. Sample-mode rows are ordered by recorded sample count, then by name and location. `inclusive_ns` and `self_ns` in these aggregate rows are decimal strings so summed durations cannot silently overflow a 64-bit JSON integer. Other durations remain integer nanoseconds. `recorded_count` is the number of recorded events; in sample mode it is the number of recorded samples, not an inferred invocation count. In sample mode the two aggregate duration fields are null. Explicit spans are excluded from sample counts. Incomplete events are excluded from rankings. If a trace dropped events or contains incomplete calls, self time is unavailable.
+`hotspots` groups events by name and definition location, using the callsite when no definition is recorded. Trace and span rows are ordered by inclusive duration, then by name and location. Sample-mode rows are ordered by recorded sample count, then by name and location. `inclusive_ns` and `self_ns` in these aggregate rows are decimal strings so summed durations cannot silently overflow a 64-bit JSON integer. Other durations remain integer nanoseconds. `recorded_count` is the number of recorded events; in sample mode it is the number of recorded samples, not an inferred invocation count. In sample mode the two aggregate duration fields are null. Explicit spans are excluded from sample counts. Incomplete events are excluded from rankings. Without a collector summary, self time is unavailable if a trace dropped events or contains incomplete calls.
 
 Self time subtracts the union of recorded direct-child intervals on the same thread, clipped to the parent interval. It is neither CPU utilization nor an attribution of unrecorded work. Concurrent or recursive inclusive times overlap, so adding them does not give wall-clock duration. The reported profile duration is wall-clock elapsed time from the recorder. Every report includes the capture mode, dropped-event count, and coverage limitation. Native code, GPU work, missing events, and instrumentation overhead cannot be recovered by inspection.
 
@@ -34,3 +34,11 @@ prof tasks --input tasks.json --task 1 --json
 ```
 
 The task list shows parent task IDs, state, lifetime, poll count and time in and outside polls. `first_event` links to the first recorded event for `prof explain` and is null if none was retained. An older run without tasks returns an empty list. A request for an unknown ID fails. In instrumented async runs, `hotspots` counts individual polls alongside synchronous spans. See [Rust recording](rust.md) for timing boundaries.
+
+## Continuous Rust captures
+
+For a `rust-llvm` trace with `profile.summary`, `hotspots` uses completed-call totals across the recording. Its `aggregation_source` is `summary`. For other captures it is `retained_events`. Summary self times include calls omitted from the timeline. Incomplete calls have no contribution to these function totals.
+
+Every inspection command returns `capture_counts` when the summary is present. Check `lost_transitions` for actual loss and `incomplete_calls` for open frames at shutdown. `dropped_events` counts all omitted timeline transitions, including intentional compaction. See [continuous Cargo traces](data-format.md#continuous-cargo-traces) for the field definitions.
+
+`calls`, `explain` and source resolution inspect retained intervals. An absent parent or child may have been compacted. `total_matches` and `child_count` refer to retained events only. Invalid summaries are rejected.

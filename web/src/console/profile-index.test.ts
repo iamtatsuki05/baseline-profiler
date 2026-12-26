@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import type { Profile, TraceEvent } from '../types'
-import { profileIndex, sourceIndex } from './profile-index'
+import { profileIndex, sourceIndex, timelineDetail } from './profile-index'
 
 function event(id: number, parent: number | null, thread = 1): TraceEvent {
   return {
@@ -85,4 +85,14 @@ it('opens a captured Rust main ahead of runtime startup frames', () => {
   expect(profileIndex(profile([startup, main])).initialRange).toEqual([0, 100])
   expect(profileIndex({ ...trace, sources: {} }).firstEvent).toBe(0)
   expect(profileIndex(profile([startup, main])).firstEvent).toBe(0)
+})
+
+it('distributes timeline detail across a long run, including startup and shutdown', () => {
+  const events = Array.from({ length: 50_000 }, (_, id) => event(id, null))
+  const shown = timelineDetail(events)
+  expect(shown).toHaveLength(2000)
+  expect(shown[0].id).toBe(0)
+  expect(shown[1000].id).toBe(25_000)
+  expect(shown.at(-1)?.id).toBe(49_999)
+  expect(new Set(shown).size).toBe(2000)
 })

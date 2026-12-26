@@ -94,7 +94,10 @@ pub(crate) fn monotonic_ns() -> u64 {
     (ticks as u128 * 1_000_000_000 / frequency as u128) as u64
 }
 
-pub(crate) fn private_write(path: &Path, value: &Value) -> Result<(), Box<dyn Error>> {
+pub(crate) fn private_write(
+    path: &Path,
+    value: &impl serde::Serialize,
+) -> Result<(), Box<dyn Error>> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -102,10 +105,11 @@ pub(crate) fn private_write(path: &Path, value: &Value) -> Result<(), Box<dyn Er
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut file = options.open(path)?;
+    let mut file = std::io::BufWriter::new(options.open(path)?);
     serde_json::to_writer(&mut file, value)?;
     file.write_all(b"\n")?;
-    file.sync_all()?;
+    file.flush()?;
+    file.get_ref().sync_all()?;
     Ok(())
 }
 

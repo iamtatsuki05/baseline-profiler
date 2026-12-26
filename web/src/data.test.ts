@@ -203,3 +203,122 @@ it('rejects impossible task times, counts, states and recorded event bounds', ()
     expect(() => parseFile(JSON.stringify(r))).toThrow()
   }
 })
+
+const continuousRecord = {
+  name: 'continuous',
+  args: {},
+  metrics: { wall_time_s: 1 },
+  profile: {
+    schema: 1,
+    mode: 'trace',
+    collector: 'rust-llvm',
+    duration_ns: 1_000_000_000,
+    dropped: 204,
+    sources: { 'main.rs': 'fn main() {}\nfn work() {}\nfn later() {}' },
+    series: [],
+    events: [
+      {
+        id: 9,
+        parent: null,
+        name: 'example::main',
+        file: 'main.rs',
+        line: 1,
+        start_ns: 10,
+        duration_ns: 100,
+        thread: 1,
+        kind: 'trace',
+        complete: true,
+      },
+    ],
+    summary: {
+      total_calls: 103,
+      incomplete_calls: 1,
+      threads: 2,
+      lost_transitions: 4,
+      functions: [
+        {
+          name: 'example::main',
+          file: 'main.rs',
+          line: 1,
+          recorded_count: 1,
+          inclusive_ns: 100,
+          self_ns: 2,
+        },
+        {
+          name: 'example::work',
+          file: 'main.rs',
+          line: 2,
+          recorded_count: 100,
+          inclusive_ns: 8000,
+          self_ns: 4000,
+        },
+        {
+          name: 'example::later',
+          file: 'main.rs',
+          line: 3,
+          recorded_count: 1,
+          inclusive_ns: 300,
+          self_ns: 200,
+        },
+      ],
+    },
+  },
+}
+it('preserves continuous summary totals even when timeline details are compacted', () => {
+  expect(parseFile(JSON.stringify(continuousRecord))).toEqual([continuousRecord])
+})
+it('requires native trace collection and internally consistent summary counts', () => {
+  for (const mutate of [
+    (r: typeof continuousRecord) => {
+      r.profile.collector = 'python-sys.setprofile'
+    },
+    (r: typeof continuousRecord) => {
+      r.profile.mode = 'sample'
+    },
+    (r: typeof continuousRecord) => {
+      r.profile.summary.total_calls = 102
+    },
+    (r: typeof continuousRecord) => {
+      r.profile.summary.incomplete_calls = 104
+    },
+    (r: typeof continuousRecord) => {
+      r.profile.summary.functions[1].recorded_count = 101
+    },
+    (r: typeof continuousRecord) => {
+      r.profile.summary.lost_transitions = 205
+    },
+    (r: typeof continuousRecord) => {
+      r.profile.summary.functions[1].self_ns = 8001
+    },
+    (r: typeof continuousRecord) => {
+      r.profile.summary.functions[1].line = 0
+    },
+    (r: typeof continuousRecord) => {
+      r.profile.summary.functions[1].recorded_count = 0
+    },
+    (r: typeof continuousRecord) => {
+      r.profile.summary.functions[1].inclusive_ns = Number.MAX_SAFE_INTEGER + 1
+    },
+    (r: typeof continuousRecord) => {
+      r.profile.summary.functions[1].recorded_count = -1
+    },
+    (r: typeof continuousRecord) => {
+      r.profile.events[0].duration_ns = r.profile.duration_ns
+    },
+    (r: typeof continuousRecord) => {
+      r.profile.summary.functions[2] = { ...r.profile.summary.functions[0], recorded_count: 1 }
+    },
+  ]) {
+    const r = structuredClone(continuousRecord)
+    mutate(r)
+    expect(() => parseFile(JSON.stringify(r))).toThrow()
+  }
+})
+it('accepts a summary with no retained event and a run containing only incomplete calls', () => {
+  const r = structuredClone(continuousRecord)
+  r.profile.events = []
+  r.profile.summary.functions = []
+  r.profile.summary.total_calls = 2
+  r.profile.summary.incomplete_calls = 2
+  expect(parseFile(JSON.stringify(r))).toEqual([r])
+})

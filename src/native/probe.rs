@@ -6,17 +6,8 @@ use core::{
     sync::atomic::{AtomicPtr, AtomicU8, AtomicU64, Ordering},
 };
 
-// The runner reads the mapping only after the process exits. Windows ExitProcess
-// can bypass CRT exit handlers, so there is no deferred flush to lose.
-const LIMIT: usize = 40_000;
-#[repr(C)]
-struct Log {
-    magic: AtomicU64,
-    base: AtomicU64,
-    next: AtomicU64,
-    rows: [[AtomicU64; 3]; LIMIT],
-}
-const BYTES: usize = core::mem::size_of::<Log>();
+mod channel;
+use channel::{ACTIVE, BYTES, CAPACITY, FAILED, Log, READY};
 const OFF: u8 = 0;
 const INITIALIZING: u8 = 1;
 const RUNNING: u8 = 2;
@@ -60,15 +51,59 @@ fn record(pc: u64) {
     }
     // RUNNING publishes the page-aligned mapping, kept until process teardown.
     let log = unsafe { &*LOG.load(Ordering::Relaxed) };
-    let index = log.next.fetch_add(1, Ordering::Relaxed) as usize;
-    if let Some(slot) = log.rows.get(index)
-        && let Some(stamp) = platform::time()
+    let index = log.next.0.fetch_add(1, Ordering::Relaxed);
+    if index >= log.consumed.0.load(Ordering::Acquire) + CAPACITY as u64
+        && !wait_for_reader(log, index)
     {
-        slot[1].store(platform::thread(), Ordering::Relaxed);
-        slot[2].store(pc, Ordering::Relaxed);
-        // A process may stop between reserving and filling a slot.
-        slot[0].store(stamp, Ordering::Release);
+        return;
     }
+    let Some(stamp) = platform::time() else {
+        fail(log);
+        return;
+    };
+    let slot = &log.rows[index as usize % CAPACITY];
+    slot[1].store(platform::thread(), Ordering::Relaxed);
+    slot[2].store(pc, Ordering::Relaxed);
+    slot[0].store(stamp, Ordering::Release);
+}
+
+#[cold]
+fn fail(log: &Log) {
+    STATE.store(STOPPED, Ordering::Release);
+    log.state.store(FAILED, Ordering::Release);
+}
+
+#[cold]
+fn wait_for_reader(log: &Log, index: u64) -> bool {
+    // Bounded backpressure keeps a stalled or killed runner from hanging the
+    // user's program. A stalled recording is rejected, never reported as whole.
+    let Some(start) = platform::time() else {
+        fail(log);
+        return false;
+    };
+    let mut previous = log.consumed.0.load(Ordering::Acquire);
+    let mut since = start;
+    while index >= previous + CAPACITY as u64 {
+        if log.state.load(Ordering::Acquire) != ACTIVE {
+            STATE.store(STOPPED, Ordering::Release);
+            return false;
+        }
+        platform::yield_cpu();
+        let Some(now) = platform::time() else {
+            fail(log);
+            return false;
+        };
+        let next = log.consumed.0.load(Ordering::Acquire);
+        if next != previous {
+            since = now;
+            previous = next;
+        }
+        if now.saturating_sub(since) > 2_000_000_000 {
+            fail(log);
+            return false;
+        }
+    }
+    true
 }
 
 #[cold]
@@ -93,15 +128,21 @@ fn initialize() -> bool {
         return false;
     }
     let log = unsafe { &*raw };
-    log.magic.store(0x50524f4632, Ordering::Relaxed);
+    if log
+        .state
+        .compare_exchange(READY, ACTIVE, Ordering::AcqRel, Ordering::Relaxed)
+        .is_err()
+    {
+        STATE.store(STOPPED, Ordering::Release);
+        return false;
+    }
     log.base.store(platform::image_base(), Ordering::Relaxed);
-    log.next.store(0, Ordering::Relaxed);
     LOG.store(raw, Ordering::Relaxed);
     if STATE
         .compare_exchange(INITIALIZING, RUNNING, Ordering::Release, Ordering::Relaxed)
         .is_err()
     {
-        log.magic.store(0, Ordering::Release);
+        fail(log);
         return false;
     }
     true
@@ -115,7 +156,8 @@ mod platform {
         fn getenv(name: *const c_char) -> *mut c_char;
         fn open(path: *const c_char, flags: c_int, ...) -> c_int;
         fn close(fd: c_int) -> c_int;
-        fn ftruncate(fd: c_int, size: i64) -> c_int;
+        fn lseek(fd: c_int, offset: i64, whence: c_int) -> i64;
+        fn sched_yield() -> c_int;
         fn mmap(
             addr: *mut c_void,
             len: usize,
@@ -131,6 +173,11 @@ mod platform {
         ) -> c_int;
         fn pthread_self() -> usize;
     }
+    pub fn yield_cpu() {
+        unsafe {
+            sched_yield();
+        }
+    }
     pub fn thread() -> u64 {
         unsafe { pthread_self() as u64 }
     }
@@ -142,18 +189,18 @@ mod platform {
         if path.is_null() || unsafe { pthread_atfork(None, None, Some(after_fork)) } != 0 {
             return ptr::null_mut();
         }
-        // O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC
+        // O_RDWR | O_CLOEXEC
         #[cfg(target_os = "macos")]
-        let flags = 2 | 0x200 | 0x800 | 0x1000000;
+        let flags = 2 | 0x1000000;
         #[cfg(target_os = "linux")]
-        let flags = 2 | 0x40 | 0x80 | 0x80000;
+        let flags = 2 | 0x80000;
         unsafe {
-            let fd = open(path, flags, 0o600 as c_int);
+            let fd = open(path, flags);
             if fd < 0 {
                 return ptr::null_mut();
             }
             let mut view = ptr::null_mut();
-            if ftruncate(fd, BYTES as i64) == 0 {
+            if lseek(fd, 0, 2) == BYTES as i64 {
                 let mapped = mmap(ptr::null_mut(), BYTES, 3, 1, fd, 0);
                 if mapped as isize != -1 {
                     view = mapped.cast();
@@ -278,10 +325,17 @@ mod platform {
             size: usize,
         ) -> *mut c_void;
         fn CloseHandle(handle: Handle) -> i32;
+        fn GetFileSizeEx(file: Handle, size: *mut i64) -> i32;
+        fn SwitchToThread() -> i32;
         fn QueryPerformanceCounter(counter: *mut i64) -> i32;
         fn QueryPerformanceFrequency(freq: *mut i64) -> i32;
         fn GetCurrentThreadId() -> u32;
         fn GetModuleHandleW(name: *const u16) -> Handle;
+    }
+    pub fn yield_cpu() {
+        unsafe {
+            SwitchToThread();
+        }
     }
     static FREQUENCY: AtomicU64 = AtomicU64::new(0);
     pub fn thread() -> u64 {
@@ -314,17 +368,22 @@ mod platform {
             return ptr::null_mut();
         }
         unsafe {
-            // GENERIC_READ | GENERIC_WRITE, CREATE_NEW, PAGE_READWRITE, FILE_MAP_WRITE.
+            // GENERIC_READ | GENERIC_WRITE, OPEN_EXISTING, PAGE_READWRITE, FILE_MAP_WRITE.
             let file = CreateFileW(
                 buffer.as_ptr(),
                 0xc0000000,
-                0,
+                3,
                 ptr::null(),
-                1,
+                3,
                 0x80,
                 ptr::null_mut(),
             );
             if file as isize == -1 {
+                return ptr::null_mut();
+            }
+            let mut size = 0;
+            if GetFileSizeEx(file, &mut size) == 0 || size != BYTES as i64 {
+                CloseHandle(file);
                 return ptr::null_mut();
             }
             let mapping = CreateFileMappingW(file, ptr::null(), 4, 0, BYTES as u32, ptr::null());

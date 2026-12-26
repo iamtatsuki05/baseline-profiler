@@ -27,12 +27,27 @@ Select **Profile** to open the captured Rust main function when available. In **
 
 - Hooks run on entry and exit of compiled functions, including very short calls and work on other threads. Optimized builds can inline, merge or eliminate functions. Precompiled libraries, C/C++ code, dynamic library internals, build scripts and subprocesses are outside the supported scope.
 - A native trace follows threads. It cannot identify a suspended task across worker threads. Use the [Rust SDK](#trace-functions-and-async-tasks) for logical task IDs and time outside polls.
-- A fixed buffer holds 40,000 entry or exit records. The report retains up to 20,000 calls. `--max-events` lowers the number saved. `profile.dropped` counts omitted transitions. Open calls have `complete: false` and are excluded from hotspot totals. A long run can fill the buffer early.
+- **Hotspots** aggregates completed calls from startup through shutdown. Use the time and call counts there to rank work. **Timeline** and **Calls** show individual intervals within a separate detail budget.
 - Calls incur overhead and the build can change generated code. Use normal release builds for speed comparisons. The application keeps its arguments and exit status. A program that stops before the first entry cannot yield a trace.
+
+### Long runs
+
+The same command works for short and long runs. Use `prof hotspots --input prof-run.json --json` to inspect function totals. In the viewer, select a row in **Hotspots** to open its source even if the timeline no longer contains that call.
+
+The default timeline budget is 20,000 calls. Set `--max-events` before `run` to choose 1 through 100,000. When the run fits, every observed entry is retained. Otherwise the recorder keeps the first and latest intervals and thins blocks of calls in between. A budget of one keeps only the last entry. These selections illustrate the call tree and are unsuitable for estimating frequency. Increasing the budget does not change what gets counted.
+
+```sh
+prof cargo --max-events 5000 --output long.json run --release
+prof hotspots --input long.json --limit 30 --json
+```
+
+Check `capture_counts.lost_transitions` for actual recording loss and `incomplete_calls` for open calls at shutdown. A nonzero `profile.dropped` can also reflect timeline compaction. See [recording fields](data-format.md#continuous-cargo-traces).
+
+One reader thread drains a reusable 65,536-slot buffer while the program runs. Memory also depends on the number of distinct functions and threads, the depth of active stacks and the timeline budget. A full buffer slows producers until the reader catches up. If a full buffer stops draining for two seconds, the profiler stops collecting and reports a failed capture. The target can continue without waiting indefinitely.
 
 ### Source and privacy
 
-Function labels and available line numbers include dependencies by default. Snapshots cover observed Rust files in the workspace, including local dependencies under that root. Use `--include-dependencies` to include observed Rust source from the local Cargo registry too. Snapshots are limited to 128 KiB per file and 512 KiB total. `--no-source` omits all bodies. Review snapshots before sharing. The CLI stores the result locally and refuses to overwrite an existing recording. The server has a 4 MiB import limit.
+Function labels and available line numbers include dependencies by default. Snapshots cover observed Rust files in the workspace, including local dependencies under that root. Use `--include-dependencies` to include observed Rust source from the local Cargo registry too. Snapshots are limited to 128 KiB per file and 512 KiB total. `--no-source` omits all bodies. Review snapshots before sharing. The CLI stores the result locally and refuses to overwrite an existing recording. The server has a 4 MiB import limit. A large function summary alone can exceed this limit. Use the offline viewer for such recordings. The inspection CLI accepts files up to 64 MiB.
 
 ### Toolchain
 

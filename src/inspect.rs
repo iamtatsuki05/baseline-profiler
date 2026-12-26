@@ -4,6 +4,8 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, error::Error, fs::File, io::Read, path::PathBuf};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
+const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+const SUMMARY_COVERAGE: &str = "Hotspots use the collector summary of completed calls across the capture, including calls omitted from the retained timeline. Incomplete calls and lost transitions limit coverage. Calls, explain, and source resolve use retained events only; absent parents or children do not establish root or leaf calls. Dropped counts omitted timeline transitions, including intentional compaction and lost transitions, not omitted calls. Inclusive durations overlap and are not wall time or CPU utilization. Uninstrumented native/GPU work is not reconstructed.";
 const MAX_INPUT: u64 = 64 * 1024 * 1024;
 const COVERAGE: &str = "Recorded events only; missing native/GPU work and dropped events are not reconstructed. Inclusive times can overlap and must not be summed as wall time. Self time subtracts recorded direct children on the same thread, not CPU utilization.";
 
@@ -97,10 +99,31 @@ struct Profile {
     duration_ns: u64,
     mode: String,
     events: Vec<Event>,
+    collector: Option<String>,
+    summary: Option<Summary>,
     tasks: Option<Vec<Task>>,
     sources: BTreeMap<String, String>,
     series: Vec<Series>,
     dropped: u64,
+}
+
+#[derive(Debug, Deserialize)]
+struct Summary {
+    total_calls: u64,
+    incomplete_calls: u64,
+    threads: u64,
+    lost_transitions: u64,
+    functions: Vec<FunctionSummary>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FunctionSummary {
+    name: String,
+    file: String,
+    line: u32,
+    recorded_count: u64,
+    inclusive_ns: u64,
+    self_ns: u64,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -205,6 +228,9 @@ fn validate(profile: &Profile) -> Result<()> {
     if profile.schema != 1 || !matches!(profile.mode.as_str(), "trace" | "sample" | "spans") {
         return Err("unsupported profile schema or mode".into());
     }
+    if let Some(summary) = &profile.summary {
+        validate_summary(profile, summary)?;
+    }
     validate_parents(&profile.events, |e| e.id, |e| e.parent)?;
     let tasks = profile.tasks.as_deref().unwrap_or_default();
     let task_ids = validate_parents(tasks, |t| t.id, |t| t.parent)?;
@@ -259,6 +285,69 @@ fn validate(profile: &Profile) -> Result<()> {
         {
             return Err("invalid system series point".into());
         }
+    }
+    Ok(())
+}
+
+fn validate_summary(profile: &Profile, summary: &Summary) -> Result<()> {
+    if profile.collector.as_deref() != Some("rust-llvm") || profile.mode != "trace" {
+        return Err("summary requires the rust-llvm trace collector".into());
+    }
+    if [
+        summary.total_calls,
+        summary.incomplete_calls,
+        summary.threads,
+        summary.lost_transitions,
+        profile.dropped,
+        profile.duration_ns,
+    ]
+    .into_iter()
+    .any(|value| value > MAX_SAFE_INTEGER)
+        || summary.lost_transitions > profile.dropped
+        || (summary.total_calls > 0 && summary.threads == 0)
+        || summary.threads > summary.total_calls
+        || profile.events.len() as u64 > summary.total_calls
+    {
+        return Err("invalid summary totals or unsafe integer".into());
+    }
+    let mut completed = 0u64;
+    let mut keys = std::collections::BTreeSet::new();
+    for function in &summary.functions {
+        if function.name.len() > 4096
+            || function.file.len() > 4096
+            || function.line == 0
+            || function.recorded_count == 0
+            || [
+                function.recorded_count,
+                function.inclusive_ns,
+                function.self_ns,
+            ]
+            .into_iter()
+            .any(|value| value > MAX_SAFE_INTEGER)
+            || function.self_ns > function.inclusive_ns
+            || !keys.insert((&function.name, &function.file, function.line))
+        {
+            return Err("invalid summary function".into());
+        }
+        completed = completed
+            .checked_add(function.recorded_count)
+            .ok_or("summary call count overflow")?;
+    }
+    if completed.checked_add(summary.incomplete_calls) != Some(summary.total_calls) {
+        return Err("summary completed and incomplete counts do not equal total_calls".into());
+    }
+    let retained_threads: std::collections::BTreeSet<_> =
+        profile.events.iter().map(|event| event.thread).collect();
+    let retained_incomplete = profile
+        .events
+        .iter()
+        .filter(|event| event.complete == Some(false))
+        .count() as u64;
+    if retained_threads.len() as u64 > summary.threads
+        || retained_incomplete > summary.incomplete_calls
+        || profile.events.len() as u64 - retained_incomplete > completed
+    {
+        return Err("retained timeline exceeds summary counts".into());
     }
     Ok(())
 }
@@ -320,30 +409,57 @@ fn self_times(profile: &Profile) -> BTreeMap<u64, u64> {
 }
 
 fn base(profile: &Profile, command: &str) -> Value {
-    json!({"command":command,"schema":1,"mode":profile.mode,"duration_ns":profile.duration_ns,
-        "recorded_events":profile.events.len(),"dropped_events":profile.dropped,"coverage":COVERAGE})
+    let mut out = json!({"command":command,"schema":1,"mode":profile.mode,"duration_ns":profile.duration_ns,
+        "recorded_events":profile.events.len(),"dropped_events":profile.dropped,"coverage":COVERAGE});
+    if let Some(summary) = &profile.summary {
+        out["coverage"] = json!(SUMMARY_COVERAGE);
+        out["capture_counts"] = json!({
+            "total_calls":summary.total_calls,
+            "completed_calls":summary.total_calls-summary.incomplete_calls,
+            "incomplete_calls":summary.incomplete_calls,
+            "threads":summary.threads,
+            "lost_transitions":summary.lost_transitions,
+            "retained_timeline_events":profile.events.len(),
+            "omitted_timeline_transitions":profile.dropped
+        });
+    }
+    out
 }
 
 fn hotspots(profile: &Profile, limit: usize) -> Value {
-    let own = self_times(profile);
     let mut groups: BTreeMap<(&str, &str, u32), (u64, u128, u128)> = BTreeMap::new();
     let mut omitted = 0;
-    for event in &profile.events {
-        if event.complete == Some(false)
-            || (profile.mode == "sample" && !matches!(event.kind.as_deref(), None | Some("sample")))
-        {
-            omitted += 1;
-            continue;
+    if let Some(summary) = &profile.summary {
+        for function in &summary.functions {
+            groups.insert(
+                (&function.name, &function.file, function.line),
+                (
+                    function.recorded_count,
+                    function.inclusive_ns as u128,
+                    function.self_ns as u128,
+                ),
+            );
         }
-        let (file, line) = event
-            .definition_file
-            .as_deref()
-            .zip(event.definition_line)
-            .unwrap_or((&event.file, event.line));
-        let group = groups.entry((&event.name, file, line)).or_default();
-        group.0 += 1;
-        group.1 += event.duration_ns as u128;
-        group.2 += own[&event.id] as u128;
+    } else {
+        let own = self_times(profile);
+        for event in &profile.events {
+            if event.complete == Some(false)
+                || (profile.mode == "sample"
+                    && !matches!(event.kind.as_deref(), None | Some("sample")))
+            {
+                omitted += 1;
+                continue;
+            }
+            let (file, line) = event
+                .definition_file
+                .as_deref()
+                .zip(event.definition_line)
+                .unwrap_or((&event.file, event.line));
+            let group = groups.entry((&event.name, file, line)).or_default();
+            group.0 += 1;
+            group.1 += event.duration_ns as u128;
+            group.2 += own[&event.id] as u128;
+        }
     }
     let mut rows: Vec<_> = groups.into_iter().collect();
     rows.sort_by(|a, b| {
@@ -359,7 +475,14 @@ fn hotspots(profile: &Profile, limit: usize) -> Value {
     } else {
         "inclusive_ns"
     });
-    out["count_meaning"] = json!(if profile.mode == "sample" {
+    out["aggregation_source"] = json!(if profile.summary.is_some() {
+        "summary"
+    } else {
+        "retained_events"
+    });
+    out["count_meaning"] = json!(if profile.summary.is_some() {
+        "Completed calls in the collector summary, including calls omitted from the retained timeline."
+    } else if profile.mode == "sample" {
         "Recorded samples, not invocation count. Zero sample durations do not measure elapsed function time."
     } else {
         "Recorded call or span events, not unrecorded invocations."
@@ -368,7 +491,7 @@ fn hotspots(profile: &Profile, limit: usize) -> Value {
     out["total_groups"] = json!(rows.len());
     out["truncated"] = json!(rows.len() > limit);
     out["rows"] = Value::Array(rows.into_iter().take(limit).map(|((name,file,line),(count,inclusive,own))| {
-        json!({"name":name,"file":file,"line":line,"recorded_count":count,"inclusive_ns":(profile.mode!="sample").then(||inclusive.to_string()),"self_ns":(profile.mode!="sample" && profile.dropped==0 && omitted==0).then(||own.to_string())})
+        json!({"name":name,"file":file,"line":line,"recorded_count":count,"inclusive_ns":(profile.mode!="sample").then(||inclusive.to_string()),"self_ns":(profile.summary.is_some() || (profile.mode!="sample" && profile.dropped==0 && omitted==0)).then(||own.to_string())})
     }).collect());
     out
 }
@@ -543,6 +666,117 @@ mod tests {
             json: true,
         }
     }
+    fn summary_fixture() -> Value {
+        let mut value = fixture();
+        value["profile"]["collector"] = json!("rust-llvm");
+        value["profile"]["dropped"] = json!(100);
+        value["profile"]["summary"] = json!({
+            "total_calls":21,"incomplete_calls":1,"threads":2,"lost_transitions":3,
+            "functions":[
+                {"name":"not_retained","file":"main.rs","line":8,"recorded_count":15,"inclusive_ns":900,"self_ns":600},
+                {"name":"outer","file":"test.py","line":1,"recorded_count":5,"inclusive_ns":500,"self_ns":100}
+            ]
+        });
+        value
+    }
+
+    #[test]
+    fn summary_hotspots_include_calls_absent_from_timeline() {
+        let p = profile(summary_fixture()).unwrap();
+        let out = hotspots(&p, 1);
+        assert_eq!(out["aggregation_source"], "summary");
+        assert_eq!(out["ranking"], "inclusive_ns");
+        assert_eq!(out["rows"][0]["name"], "not_retained");
+        assert_eq!(out["rows"][0]["recorded_count"], 15);
+        assert_eq!(out["rows"][0]["inclusive_ns"], "900");
+        assert_eq!(out["rows"][0]["self_ns"], "600");
+        assert_eq!(out["total_groups"], 2);
+        assert_eq!(out["truncated"], true);
+        assert_eq!(out["capture_counts"]["completed_calls"], 20);
+        let calls = report(
+            &InspectCommand::Calls {
+                input: input(),
+                parent: None,
+                limit: 50,
+            },
+            &p,
+        )
+        .unwrap();
+        assert_eq!(calls["total_matches"], 4);
+        assert_eq!(calls["capture_counts"]["total_calls"], 21);
+        assert_eq!(calls["capture_counts"]["omitted_timeline_transitions"], 100);
+        assert_eq!(calls["capture_counts"]["lost_transitions"], 3);
+        let explained = report(
+            &InspectCommand::Explain {
+                input: input(),
+                event: 1,
+            },
+            &p,
+        )
+        .unwrap();
+        assert!(explained["self_ns"].is_null());
+    }
+
+    #[test]
+    fn rejects_inconsistent_and_unsafe_summaries() {
+        let valid = summary_fixture();
+        for (key, value) in [
+            ("total_calls", json!(20)),
+            ("incomplete_calls", json!(0)),
+            ("threads", json!(1)),
+            ("threads", json!(0)),
+            ("lost_transitions", json!(101)),
+            ("total_calls", json!(MAX_SAFE_INTEGER + 1)),
+            ("incomplete_calls", json!(-1)),
+            ("threads", json!(1.5)),
+        ] {
+            let mut broken = valid.clone();
+            broken["profile"]["summary"][key] = value;
+            assert!(profile(broken).is_err(), "{key}");
+        }
+        for (key, value) in [
+            ("recorded_count", json!(0)),
+            ("recorded_count", json!(u64::MAX)),
+            ("inclusive_ns", json!(MAX_SAFE_INTEGER + 1)),
+            ("self_ns", json!(901)),
+            ("line", json!(0)),
+        ] {
+            let mut broken = valid.clone();
+            broken["profile"]["summary"]["functions"][0][key] = value;
+            assert!(profile(broken).is_err(), "{key}");
+        }
+        for (key, value) in [("collector", json!("python")), ("mode", json!("sample"))] {
+            let mut broken = valid.clone();
+            broken["profile"][key] = value;
+            assert!(profile(broken).is_err(), "{key}");
+        }
+        let mut duplicate = valid;
+        let function = duplicate["profile"]["summary"]["functions"][0].clone();
+        duplicate["profile"]["summary"]["functions"]
+            .as_array_mut()
+            .unwrap()
+            .push(function);
+        duplicate["profile"]["summary"]["total_calls"] = json!(36);
+        assert!(profile(duplicate).is_err());
+    }
+
+    #[test]
+    fn empty_summary_and_legacy_trace_are_supported() {
+        let mut value = summary_fixture();
+        value["profile"]["events"] = json!([]);
+        value["profile"]["summary"] = json!({"total_calls":0,"incomplete_calls":0,"threads":0,"lost_transitions":0,"functions":[]});
+        assert!(
+            hotspots(&profile(value).unwrap(), 20)["rows"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        let legacy = hotspots(&profile(fixture()).unwrap(), 20);
+        assert_eq!(legacy["aggregation_source"], "retained_events");
+        assert!(legacy["rows"][0]["self_ns"].is_null());
+        assert!(legacy.get("capture_counts").is_none());
+    }
+
     #[test]
     fn task_reports_validate_bounds_and_preserve_links() {
         let mut v = fixture();
