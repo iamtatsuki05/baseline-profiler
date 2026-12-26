@@ -1,6 +1,46 @@
 # Record a Rust program
 
-Use the Rust SDK to time explicit operations or [trace functions and async tasks](#trace-functions-and-async-tasks). It records nested intervals, call sites, arguments and metrics. You only need Cargo and a Rust toolchain supporting edition 2024. The separate `prof` executable can inspect these recordings, and the [standalone viewer](https://iamtatsuki05.github.io/baseline-profiler/baseline-profiler.html) opens them in a browser.
+Use `prof cargo run --release` for an existing project or the [SDK](#add-the-local-crate) for explicit intervals, metrics and async tasks. Both produce recordings for the [standalone viewer](https://iamtatsuki05.github.io/baseline-profiler/baseline-profiler.html) and CLI.
+
+## Trace a Cargo project without editing source
+
+Run the [built CLI](quickstart.md) in an existing Cargo project. No profiler dependency, attribute or source change is required.
+
+```sh
+prof cargo run --release
+prof view --input prof-run.json
+prof hotspots --input prof-run.json --json
+```
+
+Cargo builds a native executable with entry and exit hooks in the target and its source-built Rust dependencies. The first build compiles a separate copy under the Cargo target directory in `prof/`. Subsequent runs reuse the instrumented build. Cargo can create or update its lockfile as usual. Pass `--locked` after `run` to require an existing lockfile. The recorded wall time covers the application process, excluding the build, symbol resolution and report generation.
+
+Put profiler options before `run`. Cargo accepts its own options after `run` and forwards everything after `--` to the application. Use a new output path for each run.
+
+```sh
+prof cargo --include-dependencies --output api.json run --release --bin api -- --port 9000
+prof cargo --no-source --no-system --max-events 5000 --output small.json run --release
+```
+
+Select **Profile** to open the captured Rust main function when available. In **Calls**, search for a crate or function, then use **Jump** for the nested interval. Locations identify the function entry reported by the symbolizer. The label `<no line info>` marks an unresolved location. Its schema-required line value is a placeholder.
+
+### What the trace covers
+
+- Hooks run on entry and exit of compiled functions, including very short calls and work on other threads. Optimized builds can inline, merge or eliminate functions. Precompiled libraries, C/C++ code, dynamic library internals, build scripts and subprocesses are outside the supported scope.
+- A native trace follows threads. It cannot identify a suspended task across worker threads. Use the [Rust SDK](#trace-functions-and-async-tasks) for logical task IDs and time outside polls.
+- A fixed buffer holds 40,000 entry or exit records. The report retains up to 20,000 calls. `--max-events` lowers the number saved. `profile.dropped` counts omitted transitions. Open calls have `complete: false` and are excluded from hotspot totals. A long run can fill the buffer early.
+- Calls incur overhead and the build can change generated code. Use normal release builds for speed comparisons. The application keeps its arguments and exit status. A program that stops before the first entry cannot yield a trace.
+
+### Source and privacy
+
+Function labels and available line numbers include dependencies by default. Snapshots cover observed Rust files in the workspace, including local dependencies under that root. Use `--include-dependencies` to include observed Rust source from the local Cargo registry too. Snapshots are limited to 128 KiB per file and 512 KiB total. `--no-source` omits all bodies. Review snapshots before sharing. The CLI stores the result locally and refuses to overwrite an existing recording. The server has a 4 MiB import limit.
+
+### Toolchain
+
+Use Rust 1.100.1 with LLVM 23 as tested here. The [additional LLVM passes](https://doc.rust-lang.org/rustc/codegen-options/index.html#passes) used for tracing depend on the compiler version. Other toolchains may reject these flags. The command manages the host target, target directory, compiler wrapper and [Cargo runner](https://doc.rust-lang.org/cargo/reference/config.html#targettriplerunner). Use a native project without custom wrappers, runners or cross compilation.
+
+- macOS needs Xcode Command Line Tools with `atos`.
+- Linux GNU needs binutils with `addr2line` and `readelf`.
+- Windows x64 MSVC requires `llvm-symbolizer` on PATH and a project whose selected profile already uses `panic = "abort"`. The LLVM pass does not support MSVC unwinding. The profiler does not change panic behavior.
 
 ## Add the local crate
 

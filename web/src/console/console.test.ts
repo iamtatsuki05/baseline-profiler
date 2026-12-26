@@ -88,6 +88,7 @@ describe('sample-aware navigation', () => {
     expect(isSample(mixed, sample)).toBe(true)
     expect(eventDuration(mixed, sample)).toBe('Not measured (sample)')
     expect(isSample(mixed, mixed.events[2]!)).toBe(false)
+    expect(eventDuration(mixed, mixed.events[2]!)).toBe('20 ns')
     expect(eventDuration(mixed, { ...mixed.events[2]!, complete: false })).toBe('Incomplete span')
   })
   it('limits source jumps to the observation extent or complete captured spans', () => {

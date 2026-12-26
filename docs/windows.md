@@ -16,6 +16,10 @@ bun run --cwd web build
 cargo build --release --locked
 ```
 
+## Trace Rust on Windows
+
+For [Cargo capture](rust.md#trace-a-cargo-project-without-editing-source), use the MSVC x64 toolchain, `llvm-symbolizer` on PATH and an existing project configured for aborting panics. The default MSVC unwind policy is unsupported. The SDK and viewer have no such restriction.
+
 ## View or collect a profile
 
 Run these commands from the checkout or the extracted artifact directory. Replace the JSON path with your recording.

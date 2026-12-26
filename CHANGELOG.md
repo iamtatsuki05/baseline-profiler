@@ -8,6 +8,8 @@ The [0.1.0 release preview](docs/release-notes.md) describes the first planned d
 
 ### Added
 
+- [Cargo capture](docs/rust.md) for native calls in Rust projects and compiled dependencies without SDK annotations.
+
 - Optional Rust function instrumentation across a module tree, executor-independent future tracking and task inspection through the CLI and browser.
 
 - An independent [Rust SDK](docs/rust.md) for recording nested synchronous spans, typed arguments, scalar metrics and optional source snapshots.

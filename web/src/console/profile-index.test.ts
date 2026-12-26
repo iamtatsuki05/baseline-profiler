@@ -71,3 +71,18 @@ it('groups identical definition links without losing distinct names or targets',
     { file: 'lib.rs', line: 20, name: 'call' },
   ])
 })
+
+it('opens a captured Rust main ahead of runtime startup frames', () => {
+  const startup = { ...event(0, null), start_ns: 25, duration_ns: 50 }
+  const main = { ...event(1, 0), name: 'app::main', start_ns: 30, duration_ns: 25 }
+  const trace = {
+    ...profile([startup, main]),
+    collector: 'rust-llvm',
+    sources: { 'main.rs': 'fn main() {}' },
+  }
+  expect(profileIndex(trace).firstEvent).toBe(1)
+  expect(profileIndex(trace).initialRange).toEqual([25, 75])
+  expect(profileIndex(profile([startup, main])).initialRange).toEqual([0, 100])
+  expect(profileIndex({ ...trace, sources: {} }).firstEvent).toBe(0)
+  expect(profileIndex(profile([startup, main])).firstEvent).toBe(0)
+})

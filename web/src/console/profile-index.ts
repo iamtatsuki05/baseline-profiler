@@ -65,7 +65,26 @@ export function profileIndex(profile: Profile) {
     lanes.set(thread, total)
     total += maximumByThread.get(thread)! + 2
   }
+  const entry =
+    profile.collector === 'rust-llvm'
+      ? chronological.find(
+          (event) => event.name.endsWith('::main') && Object.hasOwn(profile.sources, event.file),
+        )
+      : undefined
+  // Startup and post-exit work can dwarf the entire native trace. Frame all
+  // recorded calls initially and keep the full process range for Reset zoom.
+  const initialRange: [number, number] = [0, profile.duration_ns || 1]
+  if (profile.collector === 'rust-llvm' && chronological.length) {
+    const start = chronological[0]!.start_ns
+    const end = chronological.reduce((last, e) => Math.max(last, e.start_ns + e.duration_ns), start)
+    if (end > start) {
+      initialRange[0] = start
+      initialRange[1] = end
+    }
+  }
   return {
+    initialRange,
+    firstEvent: entry?.id ?? profile.events[0]?.id,
     byId,
     depths,
     chronological,

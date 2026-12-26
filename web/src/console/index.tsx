@@ -1,3 +1,4 @@
+import { duration } from './duration'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { SavedRun, Run, Profile, TraceEvent, Scalar, AsyncTask } from '../types'
 import { QaReplay } from './qa'
@@ -8,12 +9,6 @@ import './console.css'
 type Page = 'Runs' | 'Profile' | 'System' | 'QA'
 type View = 'Timeline' | 'Calls' | 'Tasks' | 'System' | 'Agent JSON'
 const colors = ['#c2f87a', '#71cafa', '#b29aff', '#ffa36f', '#f1cc71']
-const duration = (ns: number) =>
-  ns >= 1e9
-    ? `${(ns / 1e9).toFixed(2)} s`
-    : ns >= 1e6
-      ? `${(ns / 1e6).toFixed(2)} ms`
-      : `${(ns / 1e3).toFixed(1)} µs`
 const number = (n: number) =>
   Number.isInteger(n)
     ? n.toLocaleString('en-US')
@@ -792,8 +787,8 @@ function Inspector({
   const profile = run.profile
   const derived = useMemo(() => (profile ? profileIndex(profile) : undefined), [profile])
   const [view, setView] = useState<View>(initialView)
-  const [selected, setSelected] = useState(initialEvent ?? profile?.events[0]?.id)
-  const [zoom, setZoom] = useState<[number, number]>([0, profile?.duration_ns || 1])
+  const [selected, setSelected] = useState(initialEvent ?? derived?.firstEvent)
+  const [zoom, setZoom] = useState<[number, number]>(derived?.initialRange ?? [0, 1])
   const [search, setSearch] = useState('')
   const event = selected === undefined ? undefined : derived?.byId.get(selected)
   const [file, setFile] = useState(event?.file ?? derived?.sourceFiles[0] ?? '')
@@ -873,6 +868,9 @@ function Inspector({
     )
   const task = selectedTask === undefined ? undefined : derived.tasks.get(selectedTask)
   const sampled = profile.mode === 'sample'
+  const native = profile.collector === 'rust-llvm'
+  const position = (e: TraceEvent) =>
+    native && e.file === '<no line info>' ? 'No line info' : `${e.file}:${e.line}`
   const { chronological, byId, threads, lanes, total, sampleFrames } = derived
   const eventIndex = selected === undefined ? -1 : (derived.positions.get(selected) ?? -1)
   const timelineEvents = visibleEvents.slice(0, 2000)
@@ -922,7 +920,9 @@ function Inspector({
       <p class="pc-observation-note">
         {sampled
           ? 'Sampled observations, not calls or measured function durations. Gaps between samples are unobserved; source positions are only those captured at each observation.'
-          : 'Recorded spans show observed boundaries. Missing events or source bodies are not reconstructed.'}
+          : native
+            ? 'Native Rust calls · locations mark function entry'
+            : 'Recorded spans show observed boundaries. Missing events or source bodies are not reconstructed.'}
       </p>
       {profile.sampling && (
         <p class="pc-observation-note">
@@ -978,7 +978,7 @@ function Inspector({
           <>
             <div class="pc-row pc-timeline-tools">
               <span class="pc-dim">
-                {duration(zoom[0])} – {duration(zoom[1])}
+                {duration(zoom[0], zoom[1] - zoom[0])} – {duration(zoom[1], zoom[1] - zoom[0])}
               </span>
               <button
                 class="pc-push"
@@ -1005,7 +1005,9 @@ function Inspector({
               <div class="pc-timeline" style={{ height: Math.max(130, total * 30 + 35) }}>
                 {[0, 1, 2, 3, 4].map((t) => (
                   <div class="pc-time-grid" key={t} style={{ left: `${t * 25}%` }}>
-                    <span>{duration(zoom[0] + ((zoom[1] - zoom[0]) * t) / 4)}</span>
+                    <span>
+                      {duration(zoom[0] + ((zoom[1] - zoom[0]) * t) / 4, (zoom[1] - zoom[0]) / 4)}
+                    </span>
                   </div>
                 ))}
                 {threads.map((t) => (
@@ -1029,7 +1031,7 @@ function Inspector({
                         top: 49 + ((lanes.get(e.thread) ?? 0) + derived.depths.get(e.id)!) * 30,
                         background: colors[derived.depths.get(e.id)! % colors.length],
                       }}
-                      title={`${e.name} · ${isSample(profile, e) ? 'observed at ' + duration(e.start_ns) : eventDuration(profile, e)} · ${e.file}:${e.line}`}
+                      title={`${e.name} · ${isSample(profile, e) ? 'observed at ' + duration(e.start_ns) : eventDuration(profile, e)} · ${position(e)}`}
                       aria-label={`Event ${e.id}: ${e.name}`}
                       onClick={() => choose(e)}
                       onDblClick={() => focus(e)}
@@ -1065,7 +1067,9 @@ function Inspector({
                 <thead>
                   <tr>
                     <th>Function</th>
-                    <th>{sampled ? 'Observed position' : 'Call site'}</th>
+                    <th>
+                      {sampled ? 'Observed position' : native ? 'Function entry' : 'Call site'}
+                    </th>
                     <th>{sampled ? 'Observation / span' : 'Duration'}</th>
                     <th>Thread</th>
                     <th>Timeline</th>
@@ -1078,9 +1082,7 @@ function Inspector({
                         <button onClick={() => choose(e)}>{e.name}</button>
                       </td>
                       <td>
-                        <button onClick={() => choose(e)}>
-                          {e.file}:{e.line}
-                        </button>
+                        <button onClick={() => choose(e)}>{position(e)}</button>
                       </td>
                       <td>
                         {isSample(profile, e)
@@ -1215,14 +1217,14 @@ function Inspector({
                       </dd>
                     </>
                   )}
-                  <dt>Call site</dt>
+                  <dt>{native ? 'Function entry' : 'Call site'}</dt>
                   <dd>
                     <button
                       onClick={() => {
                         navigateSource(event.file, event.line)
                       }}
                     >
-                      {event.file}:{event.line}
+                      {position(event)}
                     </button>
                   </dd>
                   {event.definition_file && (
@@ -1297,7 +1299,7 @@ function Inspector({
                   <option key={f}>{f}</option>
                 ))}
               </select>
-              <span class="pc-badge">L{line}</span>
+              {file !== '<no line info>' && <span class="pc-badge">L{line}</span>}
             </div>
             <div class="pc-source" ref={sourceRef}>
               {sourceLines !== undefined ? (

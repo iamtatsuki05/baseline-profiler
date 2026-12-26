@@ -78,7 +78,7 @@ unsafe fn sid_string(sid: *mut c_void) -> io::Result<String> {
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid SID"))
 }
 
-pub(super) fn create_private_dir(path: &Path) -> io::Result<()> {
+pub(crate) fn create_private_dir(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Ok(_) => return check_private(path),
         Err(e) if e.kind() == io::ErrorKind::NotFound => (),
