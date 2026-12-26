@@ -1133,10 +1133,14 @@ function Inspector({
                   {sorted.slice(0, 500).map((e) => (
                     <tr key={e.id} class={selected === e.id ? 'pc-selected' : ''}>
                       <td>
-                        <button onClick={() => choose(e)}>{e.name}</button>
+                        <button title={e.name} onClick={() => choose(e)}>
+                          {e.name}
+                        </button>
                       </td>
                       <td>
-                        <button onClick={() => choose(e)}>{position(e)}</button>
+                        <button title={position(e)} onClick={() => choose(e)}>
+                          {position(e)}
+                        </button>
                       </td>
                       <td>
                         {isSample(profile, e)

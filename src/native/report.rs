@@ -214,7 +214,7 @@ pub fn save(
         .collect();
     let summary = json!({"total_calls":total,"incomplete_calls":incomplete,"threads":threads,
         "lost_transitions":lost,"functions":functions});
-    let events = calls
+    let mut events: Vec<_> = calls
         .iter()
         .map(|c| {
             let (name, file, line) = location(c.pc);
@@ -234,6 +234,11 @@ pub fn save(
             }
         })
         .collect();
+    // Separate queues preserve per-thread order. Restore the cross-thread
+    // timeline by timestamp after resolving parent IDs in reservation order.
+    if threads > 1 {
+        events.sort_unstable_by_key(|e| (e.start_ns, e.id));
+    }
     for s in &mut series {
         s["points"]
             .as_array_mut()

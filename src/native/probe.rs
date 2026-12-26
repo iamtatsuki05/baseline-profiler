@@ -3,10 +3,11 @@
 use core::{
     ffi::c_void,
     ptr,
-    sync::atomic::{AtomicPtr, AtomicU8, AtomicU64, Ordering},
+    sync::atomic::{AtomicPtr, AtomicU8, Ordering},
 };
 
 mod channel;
+mod scale;
 use channel::{ACTIVE, BYTES, CAPACITY, FAILED, Log, READY};
 const OFF: u8 = 0;
 const INITIALIZING: u8 = 1;
@@ -45,6 +46,7 @@ extern "C" fn record_entry(pc: usize) {
     record(pc.saturating_sub(1) as u64);
 }
 
+#[inline(always)]
 fn record(pc: u64) {
     if STATE.load(Ordering::Acquire) != RUNNING && !initialize() {
         return;
@@ -53,25 +55,35 @@ fn record(pc: u64) {
     let log = unsafe { &*LOG.load(Ordering::Relaxed) };
     // Timestamp an exit before queue backpressure can extend the function.
     // Entries are timestamped after waiting, just before returning to user code.
-    let exit_stamp = if pc == 0 { platform::time() } else { None };
+    let exit_stamp = if pc == 0 { platform::stamp() } else { None };
     if pc == 0 && exit_stamp.is_none() {
         fail(log);
         return;
     }
-    let index = log.next.0.fetch_add(1, Ordering::Relaxed);
-    if index >= log.consumed.0.load(Ordering::Acquire) + CAPACITY as u64
-        && !wait_for_reader(log, index)
+    let tid = platform::thread();
+    let queue = &log.queues[channel::shard(tid)];
+    let index = queue.next.0.fetch_add(1, Ordering::Relaxed);
+    if index >= queue.consumed.0.load(Ordering::Acquire) + CAPACITY as u64
+        && !wait_for_reader(log, queue, index)
     {
         return;
     }
-    let Some(stamp) = exit_stamp.or_else(platform::time) else {
+    let Some(stamp) = exit_stamp.or_else(platform::stamp) else {
         fail(log);
         return;
     };
-    let slot = &log.rows[index as usize % CAPACITY];
-    slot[1].store(platform::thread(), Ordering::Relaxed);
+    let slot = &queue.rows[index as usize % CAPACITY];
+    slot[1].store(tid, Ordering::Relaxed);
     slot[2].store(pc, Ordering::Relaxed);
     slot[0].store(stamp, Ordering::Release);
+}
+
+fn time_ns(log: &Log) -> Option<u64> {
+    Some(scale::nanoseconds(
+        platform::stamp()?,
+        log.numerator.load(Ordering::Relaxed),
+        log.denominator.load(Ordering::Relaxed),
+    ))
 }
 
 #[cold]
@@ -81,10 +93,10 @@ fn fail(log: &Log) {
 }
 
 #[cold]
-fn wait_for_reader(log: &Log, index: u64) -> bool {
+fn wait_for_reader(log: &Log, queue: &channel::Queue, index: u64) -> bool {
     // Bounded backpressure keeps a stalled or killed runner from hanging the
     // user's program. A stalled recording is rejected, never reported as whole.
-    let Some(start) = platform::time() else {
+    let Some(start) = time_ns(log) else {
         fail(log);
         return false;
     };
@@ -94,7 +106,7 @@ fn wait_for_reader(log: &Log, index: u64) -> bool {
     }
     impl Drop for WaitCost<'_> {
         fn drop(&mut self) {
-            if let Some(end) = platform::time() {
+            if let Some(end) = time_ns(self.log) {
                 self.log
                     .wait_ns
                     .fetch_add(end.saturating_sub(self.start), Ordering::Relaxed);
@@ -103,7 +115,7 @@ fn wait_for_reader(log: &Log, index: u64) -> bool {
     }
     log.wait_count.fetch_add(1, Ordering::Relaxed);
     let _cost = WaitCost { log, start };
-    let mut previous = log.consumed.0.load(Ordering::Acquire);
+    let mut previous = queue.consumed.0.load(Ordering::Acquire);
     let mut since = start;
     while index >= previous + CAPACITY as u64 {
         if log.state.load(Ordering::Acquire) != ACTIVE {
@@ -111,11 +123,11 @@ fn wait_for_reader(log: &Log, index: u64) -> bool {
             return false;
         }
         platform::yield_cpu();
-        let Some(now) = platform::time() else {
+        let Some(now) = time_ns(log) else {
             fail(log);
             return false;
         };
-        let next = log.consumed.0.load(Ordering::Acquire);
+        let next = queue.consumed.0.load(Ordering::Acquire);
         if next != previous {
             since = now;
             previous = next;
@@ -145,7 +157,7 @@ fn initialize() -> bool {
         Err(state) => return state == RUNNING,
     }
     let raw = platform::map();
-    if raw.is_null() || !platform::clock_init() {
+    if raw.is_null() {
         STATE.store(STOPPED, Ordering::Release);
         return false;
     }
@@ -158,6 +170,12 @@ fn initialize() -> bool {
         STATE.store(STOPPED, Ordering::Release);
         return false;
     }
+    let Some((numerator, denominator)) = platform::timebase() else {
+        fail(log);
+        return false;
+    };
+    log.numerator.store(numerator, Ordering::Relaxed);
+    log.denominator.store(denominator, Ordering::Relaxed);
     log.base.store(platform::image_base(), Ordering::Relaxed);
     LOG.store(raw, Ordering::Relaxed);
     if STATE
@@ -246,27 +264,18 @@ mod platform {
             fn mach_timebase_info(info: *mut Timebase) -> c_int;
             static _mh_execute_header: u8;
         }
-        static SCALE: AtomicU64 = AtomicU64::new(0);
-        pub fn init() -> bool {
+        pub fn timebase() -> Option<(u64, u64)> {
             let mut scale = Timebase { numer: 0, denom: 0 };
             if unsafe { mach_timebase_info(&mut scale) } != 0
                 || scale.numer == 0
                 || scale.denom == 0
             {
-                return false;
+                return None;
             }
-            SCALE.store(
-                ((scale.numer as u64) << 32) | scale.denom as u64,
-                Ordering::Relaxed,
-            );
-            true
+            Some((scale.numer as u64, scale.denom as u64))
         }
-        pub fn time() -> Option<u64> {
-            let scale = SCALE.load(Ordering::Relaxed);
-            Some(
-                (unsafe { mach_absolute_time() } as u128 * (scale >> 32) as u128
-                    / (scale as u32) as u128) as u64,
-            )
+        pub fn stamp() -> Option<u64> {
+            Some(unsafe { mach_absolute_time() })
         }
 
         pub fn base() -> u64 {
@@ -285,10 +294,10 @@ mod platform {
             fn clock_gettime(clock: c_int, stamp: *mut Timespec) -> c_int;
             static __ehdr_start: u8;
         }
-        pub fn init() -> bool {
-            true
+        pub fn timebase() -> Option<(u64, u64)> {
+            Some((1, 1))
         }
-        pub fn time() -> Option<u64> {
+        pub fn stamp() -> Option<u64> {
             let mut stamp = Timespec {
                 seconds: 0,
                 nanos: 0,
@@ -303,12 +312,7 @@ mod platform {
             ptr::addr_of!(__ehdr_start) as u64
         }
     }
-    pub fn clock_init() -> bool {
-        clock::init()
-    }
-    pub fn time() -> Option<u64> {
-        clock::time()
-    }
+    pub use clock::{stamp, timebase};
 
     pub fn image_base() -> u64 {
         clock::base()
@@ -359,24 +363,24 @@ mod platform {
             SwitchToThread();
         }
     }
-    static FREQUENCY: AtomicU64 = AtomicU64::new(0);
+
     pub fn thread() -> u64 {
         unsafe { GetCurrentThreadId() as u64 }
     }
-    pub fn clock_init() -> bool {
+    pub fn timebase() -> Option<(u64, u64)> {
         let mut hz = 0;
         if unsafe { QueryPerformanceFrequency(&mut hz) } == 0 || hz <= 0 {
-            return false;
+            return None;
         }
-        FREQUENCY.store(hz as u64, Ordering::Relaxed);
-        true
+        Some((1_000_000_000, hz as u64))
     }
-    pub fn time() -> Option<u64> {
+
+    pub fn stamp() -> Option<u64> {
         let mut ticks = 0;
         if unsafe { QueryPerformanceCounter(&mut ticks) } == 0 || ticks < 0 {
             return None;
         }
-        Some((ticks as u128 * 1_000_000_000 / FREQUENCY.load(Ordering::Relaxed) as u128) as u64)
+        Some(ticks as u64)
     }
     pub fn map() -> *mut Log {
         let name: [u16; 16] = [

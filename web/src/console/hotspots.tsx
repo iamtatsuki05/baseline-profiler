@@ -86,12 +86,12 @@ export function Hotspots({
                 class={selected === f ? 'pc-selected' : ''}
               >
                 <td>
-                  <button onClick={() => onSelect(f)} aria-label={`Hotspot ${f.name}`}>
+                  <button title={f.name} onClick={() => onSelect(f)} aria-label={`Hotspot ${f.name}`}>
                     {f.name}
                   </button>
                 </td>
                 <td>
-                  <button onClick={() => onSelect(f)}>
+                  <button title={f.file} onClick={() => onSelect(f)}>
                     {f.file === '<no line info>' ? 'No line info' : `${f.file}:${f.line}`}
                   </button>
                 </td>
