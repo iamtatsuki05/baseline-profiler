@@ -1,0 +1,139 @@
+--- a/src/native/bank.rs
++++ b/src/native/bank.rs
+@@ -7,7 +7,7 @@
+
+ // DEFER is baked into both sides of the isolated research build by build.sh.
+ pub const NAME: &str = if DEFER {
+-    "rdtscp-reader"
++    "rdtscp-packed"
+ } else {
+     "rdtscp-writer"
+ };
+@@ -55,6 +55,7 @@
+         if seq == u64::from(u32::MAX) {
+             return Err("epoch overflow");
+         }
++        pack(0, 0, ((seq + 1) << 32) | u64::from(aux)).ok_or("tag does not fit a compact row")?;
+         let h = &self.histories[aux as usize % BUCKETS];
+         // Zero is the initial, unassigned state. Check all AUX bits, even
+         // those outside the bucket index. Never reuse a different CPU's fit.
+@@ -114,3 +115,59 @@
+         }
+     }
+ }
++
++// One 32-bit executable-relative address leaves 16 bits each for the full
++// AUX and the generation. Never wrap these bounds in the short-run study.
++#[inline(always)]
++pub fn pack(pc: u64, base: u64, tag: u64) -> Option<u64> {
++    let relative = if pc == 0 {
++        0
++    } else {
++        let offset = pc.checked_sub(base)?;
++        if offset == 0 {
++            return None;
++        }
++        u32::try_from(offset).ok()?
++    };
++    let aux = u16::try_from(tag as u32).ok()?;
++    let seq = u16::try_from(tag >> 32).ok()?;
++    if seq == 0 {
++        return None;
++    }
++    Some((u64::from(seq) << 48) | (u64::from(aux) << 32) | u64::from(relative))
++}
++
++#[inline(always)]
++pub fn unpack(word: u64, base: u64) -> Option<(u64, u64)> {
++    let relative = word as u32;
++    let pc = if relative == 0 {
++        0
++    } else {
++        base.checked_add(u64::from(relative))?
++    };
++    let tag = ((word >> 48) << 32) | ((word >> 32) & 0xffff);
++    Some((pc, tag))
++}
++
++#[cfg(test)]
++#[test]
++fn packed_bounds() {
++    let base = 0x55a5_3450_0000;
++    for pc in [0, base + 1, base + u64::from(u32::MAX)] {
++        for aux in [0, 4119, 65535] {
++            for generation in [1, 65535] {
++                let tag = generation << 32 | aux;
++                let word = pack(pc, base, tag).unwrap();
++                assert_eq!(unpack(word, base), Some((pc, tag)));
++            }
++        }
++    }
++    let tag = 1 << 32;
++    for bad in [base - 1, base, base + (1 << 32)] {
++        assert_eq!(pack(bad, base, tag), None);
++    }
++    for bad in [0, tag | 65536, 65536 << 32] {
++        assert_eq!(pack(base + 1, base, bad), None);
++    }
++    assert_eq!(unpack(1, u64::MAX), None);
++}
+--- a/src/native/probe.rs
++++ b/src/native/probe.rs
+@@ -95,7 +95,6 @@
+     if let Some(thread) = thread {
+         thread.store(tid, Ordering::Relaxed);
+     }
+-    row[1].store(pc, Ordering::Relaxed);
+     let (stamp, tag) = if EXIT {
+         exit_stamp
+     } else {
+@@ -107,9 +106,11 @@
+     };
+     #[cfg(target_os = "linux")]
+     let stamp = stamp | channel::phase(index);
+-    if bank::DEFER {
+-        queue.tags[index as usize % CAPACITY].store(tag, Ordering::Relaxed);
+-    }
++    let Some(word) = bank::pack(pc, log.base.load(Ordering::Relaxed), tag) else {
++        fail(log);
++        return;
++    };
++    row[1].store(word, Ordering::Relaxed);
+     row[0].store(stamp, Ordering::Release);
+ }
+
+--- a/src/native/collect.rs
++++ b/src/native/collect.rs
+@@ -65,8 +65,12 @@
+     if stamp == 0 {
+         return None;
+     }
+-    let tag = &log.queues[lane].tags[index as usize % super::channel::CAPACITY];
+-    let Some(stamp) = log.bank.resolve(stamp, tag) else {
++    let word = row[1].load(Ordering::Relaxed);
++    let Some((pc, tag)) = super::bank::unpack(word, log.base.load(Ordering::Relaxed)) else {
++        log.state.store(FAILED, Ordering::Release);
++        return None;
++    };
++    let Some(stamp) = log.bank.resolve(stamp, &std::sync::atomic::AtomicU64::new(tag)) else {
+         log.state.store(FAILED, Ordering::Release);
+         return None;
+     };
+@@ -77,7 +81,6 @@
+         #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+         None => unreachable!(),
+     };
+-    let pc = row[1].load(Ordering::Relaxed);
+     #[cfg(not(target_os = "linux"))]
+     row[0].store(0, Ordering::Relaxed);
+     Some((stamp, tid, pc))
+--- a/src/native/channel.rs
++++ b/src/native/channel.rs
+@@ -4,6 +4,6 @@
+
+ pub const SHARDS: usize = 8;
+ pub const CAPACITY: usize = 32_768;
+-pub const READY: u64 = 0x50524f4637;
++pub const READY: u64 = 0x50524f4638;
+ pub const ACTIVE: u64 = READY + 1;
+ pub const FAILED: u64 = READY + 2;

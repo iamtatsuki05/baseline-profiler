@@ -1,0 +1,196 @@
+--- a/src/native/probe.rs
++++ b/src/native/probe.rs
+@@ -58,7 +58,7 @@
+     // Timestamp an exit before queue backpressure can extend the function.
+     // Entries are timestamped after waiting, just before returning to user code.
+     let exit_stamp = if EXIT {
+-        let Some(stamp) = log.bank.stamp() else {
++        let Some(stamp) = bank::counter() else {
+             fail(log);
+             return;
+         };
+@@ -83,7 +83,7 @@
+     queue: &channel::Queue,
+     tid: u64,
+     pc: u64,
+-    exit_stamp: (u64, u64),
++    exit_stamp: (u64, u32),
+ ) {
+     let index = reserve(queue, PRIMARY);
+     if !has_room::<PRIMARY>(log, queue, index) {
+@@ -96,10 +96,10 @@
+         thread.store(tid, Ordering::Relaxed);
+     }
+     row[1].store(pc, Ordering::Relaxed);
+-    let (stamp, tag) = if EXIT {
++    let (stamp, _) = if EXIT {
+         exit_stamp
+     } else {
+-        let Some(stamp) = log.bank.stamp() else {
++        let Some(stamp) = bank::counter() else {
+             fail(log);
+             return;
+         };
+@@ -107,9 +107,6 @@
+     };
+     #[cfg(target_os = "linux")]
+     let stamp = stamp | channel::phase(index);
+-    if bank::DEFER {
+-        queue.tags[index as usize % CAPACITY].store(tag, Ordering::Relaxed);
+-    }
+     row[0].store(stamp, Ordering::Release);
+ }
+
+--- a/src/native/collect.rs
++++ b/src/native/collect.rs
+@@ -65,8 +65,7 @@
+     if stamp == 0 {
+         return None;
+     }
+-    let tag = &log.queues[lane].tags[index as usize % super::channel::CAPACITY];
+-    let Some(stamp) = log.bank.resolve(stamp, tag) else {
++    let Some(stamp) = log.bank.common(stamp) else {
+         log.state.store(FAILED, Ordering::Release);
+         return None;
+     };
+--- a/src/native/channel.rs
++++ b/src/native/channel.rs
+@@ -4,7 +4,7 @@
+
+ pub const SHARDS: usize = 8;
+ pub const CAPACITY: usize = 32_768;
+-pub const READY: u64 = 0x50524f4637;
++pub const READY: u64 = 0x50524f4639;
+ pub const ACTIVE: u64 = READY + 1;
+ pub const FAILED: u64 = READY + 2;
+
+--- a/src/native/bank.rs
++++ b/src/native/bank.rs
+@@ -7,7 +7,7 @@
+
+ // DEFER is baked into both sides of the isolated research build by build.sh.
+ pub const NAME: &str = if DEFER {
+-    "rdtscp-reader"
++    "rdtscp-common"
+ } else {
+     "rdtscp-writer"
+ };
+@@ -46,6 +46,7 @@
+ #[repr(C)]
+ pub struct Bank {
+     epoch: AtomicU64,
++    first: AtomicU64,
+     histories: [History; BUCKETS],
+ }
+
+@@ -59,6 +60,9 @@
+         // Zero is the initial, unassigned state. Check all AUX bits, even
+         // those outside the bucket index. Never reuse a different CPU's fit.
+         let key = u64::from(aux) + 1;
++        if seq == 0 && self.first.load(Ordering::Relaxed) == 0 {
++            self.first.store(key, Ordering::Relaxed);
++        }
+         let old = h.aux.load(Ordering::Relaxed);
+         if old != 0 && old != key {
+             return Err("AUX hash collision");
+@@ -90,27 +94,76 @@
+         fit.at(tick).filter(|&x| x <= i64::MAX as u64)
+     }
+
++    // The sampler still visits all CPUs. Use the first CPU's newest
++    // published anchor at or before the event, regardless of its CPU.
++    #[inline(always)]
++    pub fn common(&self, tick: u64) -> Option<u64> {
++        let end = self.epoch.load(Ordering::Acquire);
++        let aux = self.first.load(Ordering::Relaxed).checked_sub(1)?;
++        let h = &self.histories[aux as usize % BUCKETS];
++        let start = end.saturating_sub(HISTORY as u64 - 2).max(1);
++        for seq in (start..=end).rev() {
++            let anchor = &h.fits[seq as usize % HISTORY].tick;
++            if anchor.load(Ordering::Acquire) <= tick {
++                return self.resolve(tick, &AtomicU64::new((seq << 32) | aux));
++            }
++        }
++        None
++    }
++
+     #[inline(always)]
+     pub fn stamp(&self) -> Option<(u64, u64)> {
+         let seq = self.epoch.load(Ordering::Acquire);
+-        let mut aux = 0;
+-        // The sampler checks RDTSCP support on every allocated CPU before launch.
+-        let tick = unsafe { core::arch::x86_64::__rdtscp(&mut aux) };
+-        unsafe { core::arch::x86_64::_mm_lfence() };
++        let (tick, aux) = counter()?;
+         let tag = (seq << 32) | u64::from(aux);
+-        if DEFER {
+-            (tick <= i64::MAX as u64).then_some((tick, tag))
+-        } else {
+-            self.convert(tick, tag).map(|ns| (ns, 0))
+-        }
++        Some((tick, tag))
+     }
+
+     #[inline(always)]
+     pub fn resolve(&self, stamp: u64, tag: &AtomicU64) -> Option<u64> {
+-        if DEFER {
+-            self.convert(stamp, tag.load(Ordering::Relaxed))
+-        } else {
+-            Some(stamp)
++        self.convert(stamp, tag.load(Ordering::Relaxed))
++    }
++}
++
++#[inline(always)]
++pub fn counter() -> Option<(u64, u32)> {
++    // The sampler checks RDTSCP support on every allocated CPU before launch.
++    let mut aux = 0;
++    let tick = unsafe { core::arch::x86_64::__rdtscp(&mut aux) };
++    unsafe { core::arch::x86_64::_mm_lfence() };
++    (tick <= i64::MAX as u64).then_some((tick, aux))
++}
++
++#[cfg(test)]
++#[test]
++fn common_anchor_selection() {
++    use super::collect::Channel;
++
++    let dir = tempfile::tempdir().unwrap();
++    let q = Channel::create(&dir.path().join("queue")).unwrap();
++    let bank = &q.log().bank;
++    assert!(bank.common(20).is_none());
++    for i in 1..=66 {
++        let a = Anchor {
++            tick: i * 10,
++            ns: i * 11,
++        };
++        let fit = Fit::between(Anchor { tick: 0, ns: 0 }, a).unwrap();
++        bank.publish(4151, fit).unwrap();
++        bank.publish(
++            4,
++            Fit {
++                base: Anchor { ns: 9000, ..a },
++                ..fit
++            },
++        )
++        .unwrap();
++        bank.commit();
++        assert_eq!(bank.common(i * 10), Some(i * 11));
++        if i > 1 {
++            assert_eq!(bank.common(i * 10 - 1), Some(i * 11 - 1));
+         }
+     }
++    assert!(bank.common(30).is_none());
++    assert_eq!(bank.common(40), Some(44));
+ }
+--- a/src/native/mod.rs
++++ b/src/native/mod.rs
+@@ -1,6 +1,8 @@
+ //! Cargo compiles the selected target. Only its runner starts the recording.
+ #[cfg(test)]
+ mod audit;
++#[cfg(test)]
++mod paired;
+ mod bank;
+ mod fit;
+ mod service;
