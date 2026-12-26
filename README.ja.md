@@ -20,7 +20,7 @@
 
 **時間のかかった呼び出しを選び、Python のコードを開いて、実行ごとの処理の違いを調べられます。** ブラウザと Rust 製の `prof` コマンドは同じ JSON を読みます。エージェントにも、調べてほしい箇所をイベント ID で指定できます。
 
-**Rust からも計測できます。** [Rust SDK](docs/rust.md) では、入れ子の処理区間を記録し、同じ画面で JSON を開けます。crates.io 公開前のため、手元の [クレート](crates/baseline-profiler) をパス依存で追加してください。計測には Python も Bun も不要です。
+**Rust のプロジェクトでは、コードを変更せずに `prof cargo run --release` で計測できます。** [依存クレートを含む関数の呼び出し](docs/rust.md)を同じ画面で確認できます。非同期タスクの親子関係や独自の指標も記録する場合は、[Rust SDK](crates/baseline-profiler) をパス依存で追加してください。Python や Bun は不要です。crates.io ではまだ公開していません。
 
 ### 実測データを開く
 

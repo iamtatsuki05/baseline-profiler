@@ -65,7 +65,14 @@ export function profileIndex(profile: Profile) {
     lanes.set(thread, total)
     total += maximumByThread.get(thread)! + 2
   }
+  const entry =
+    profile.collector === 'rust-llvm'
+      ? chronological.find(
+          (event) => event.name.endsWith('::main') && Object.hasOwn(profile.sources, event.file),
+        )
+      : undefined
   return {
+    firstEvent: entry?.id ?? profile.events[0]?.id,
     byId,
     depths,
     chronological,
