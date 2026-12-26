@@ -17,10 +17,19 @@ fn pipeline(value: u64) -> u64 {
     fixture_dep::transform(project_leaf(black_box(value)))
 }
 
+#[inline(never)]
+fn finalize(total: u64) -> u64 {black_box(total ^ 0x55)}
+
 fn main() {
     let args: Vec<_> = std::env::args().collect();
     assert_eq!(args[1], "argument with spaces");
     std::fs::write("ran.marker", "ran").unwrap();
+    if args[2]=="long" {
+        let workers: Vec<_> = (0..3).map(|_|std::thread::spawn(|| (0..25_000).map(pipeline).sum::<u64>())).collect();
+        let total=workers.into_iter().map(|worker|worker.join().unwrap()).sum::<u64>();
+        println!("{}",finalize(total));
+        return;
+    }
     let total = pipeline(5) + pipeline(7);
     println!("payload={} total={total}", args[1]);
     if args[2] == "fail" {
@@ -288,4 +297,49 @@ fn cargo_capture_preserves_program_behavior_and_records_dependency_calls() {
     let capped = fixture.record("short.json");
     assert_eq!(capped["profile"]["events"].as_array().unwrap().len(), 3);
     assert!(capped["profile"]["dropped"].as_u64().unwrap() > 0);
+
+    let long = fixture.prof(&[
+        "cargo",
+        "--max-events",
+        "512",
+        "--output",
+        "long.json",
+        "run",
+        "--release",
+        "--",
+        "argument with spaces",
+        "long",
+    ]);
+    success(&long);
+    let expected = 3u64 * 25_000 * (25_000 + 2);
+    assert_eq!(
+        String::from_utf8_lossy(&long.stdout).trim(),
+        (expected ^ 0x55).to_string()
+    );
+    let run = fixture.record("long.json");
+    let p = &run["profile"];
+    let events = p["events"].as_array().unwrap();
+    assert!(events.len() <= 512);
+    assert_eq!(named(events, "finalize").len(), 1);
+    assert_eq!(p["summary"]["lost_transitions"], 0);
+    assert!(p["summary"]["threads"].as_u64().unwrap() >= 4);
+    assert!(p["summary"]["total_calls"].as_u64().unwrap() > 225_000);
+    let hotspots = fixture.prof(&[
+        "hotspots",
+        "--input",
+        "long.json",
+        "--limit",
+        "1000",
+        "--json",
+    ]);
+    success(&hotspots);
+    let report: Value = serde_json::from_slice(&hotspots.stdout).unwrap();
+    assert_eq!(report["aggregation_source"], "summary");
+    for name in ["pipeline", "transform", "project_leaf"] {
+        let count: u64 = named(report["rows"].as_array().unwrap(), name)
+            .iter()
+            .map(|row| row["recorded_count"].as_u64().unwrap())
+            .sum();
+        assert_eq!(count, 75_000, "whole-run count for {name}");
+    }
 }

@@ -1,4 +1,6 @@
 //! Cargo compiles the selected target. Only its runner starts the recording.
+mod channel;
+mod collect;
 mod report;
 mod symbols;
 
@@ -16,6 +18,7 @@ use std::{
 };
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const PROBE: &str = include_str!("probe.rs");
+const CHANNEL: &str = include_str!("channel.rs");
 const OBJECT: &str = "PROF_NATIVE_OBJECT";
 const FLAGS: &[&str] = &[
     "-Cpasses=sancov-module",
@@ -37,8 +40,8 @@ pub struct Args {
     /// Also snapshot bounded .rs files from the local Cargo registry.
     #[arg(long, conflicts_with = "no_source")]
     include_dependencies: bool,
-    /// Maximum calls retained from the fixed 40,000-transition buffer.
-    #[arg(long, default_value_t = 20_000, value_parser = clap::value_parser!(u32).range(1..=20_000))]
+    /// Timeline detail budget. Function totals cover the whole process.
+    #[arg(long, default_value_t = 20_000, value_parser = clap::value_parser!(u32).range(1..=100_000))]
     max_events: u32,
     /// Disable host and process monitoring.
     #[arg(long)]
@@ -206,6 +209,7 @@ pub fn run(args: Args) -> Result<i32> {
     let object = dir.0.join("probe.o");
     let source = dir.0.join("probe.rs");
     fs::write(&source, PROBE)?;
+    fs::write(dir.0.join("channel.rs"), CHANNEL)?;
     let status = Command::new(&rustc)
         .args([
             "--edition=2024",
@@ -233,7 +237,7 @@ pub fn run(args: Args) -> Result<i32> {
     capture::private_write(&dir.0.join("options"), &settings)?;
     // Cargo does not fingerprint flags inserted by a wrapper. Keep these artifacts
     // separate from normal builds and invalidate them with the injected code.
-    let key: String = Sha256::digest([PROBE, include_str!("mod.rs")].concat())[..8]
+    let key: String = Sha256::digest([PROBE, CHANNEL, include_str!("mod.rs")].concat())[..8]
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
@@ -255,6 +259,11 @@ pub fn run(args: Args) -> Result<i32> {
 fn execute(dir: &Path, binary: &Path, params: &[OsString]) -> Result<i32> {
     let mut opts: Value = serde_json::from_slice(&fs::read(dir.join("options"))?)?;
     let log = dir.join("trace");
+    let channel = collect::Channel::create(&log)?;
+    let limit = opts["limit"]
+        .as_u64()
+        .filter(|n| (1..=100_000).contains(n))
+        .ok_or("invalid detail limit")? as usize;
     let origin = capture::monotonic_ns();
     let start = Instant::now();
     let mut child = Command::new(binary)
@@ -264,15 +273,26 @@ fn execute(dir: &Path, binary: &Path, params: &[OsString]) -> Result<i32> {
         .env("PROF_NATIVE_LOG", &log)
         .spawn()?;
     let monitor = (opts["system"] == true).then(|| crate::monitor::start(child.id(), start));
-    let code = exit(child.wait()?);
-    let duration = start.elapsed().as_nanos() as u64;
+    let done = std::sync::atomic::AtomicBool::new(false);
+    let (status, duration, recording) = std::thread::scope(|scope| {
+        let reader = scope.spawn(|| channel.collect(origin, limit, &done));
+        let status = child.wait();
+        let duration = start.elapsed().as_nanos() as u64;
+        done.store(true, std::sync::atomic::Ordering::Release);
+        reader.thread().unpark();
+        (status, duration, reader.join().unwrap())
+    });
+    let code = exit(status?);
     let series = monitor.map(|m| m.finish()).unwrap_or_default();
     opts["status"] = Value::from(match code {
         0 => "completed",
         130 => "interrupted",
         _ => "failed",
     });
-    let result = report::save(binary, &log, &opts, origin, duration, series);
+    let result = match recording {
+        Ok(capture) => report::save(binary, capture, &opts, duration, series),
+        Err(reason) => Err(reason.into()),
+    };
     if let Err(err) = result {
         eprintln!("prof: native capture failed: {err}");
         if code == 0 {
