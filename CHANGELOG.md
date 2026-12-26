@@ -8,6 +8,8 @@ The [0.1.0 release preview](docs/release-notes.md) describes the first planned d
 
 ### Added
 
+- Continuous Cargo profiling with whole-run function totals, a bounded timeline and a source-linked Hotspots view.
+
 - [Cargo capture](docs/rust.md) for native calls in Rust projects and compiled dependencies without SDK annotations.
 
 - Optional Rust function instrumentation across a module tree, executor-independent future tracking and task inspection through the CLI and browser.
