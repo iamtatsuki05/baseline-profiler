@@ -134,3 +134,20 @@ fn scalar_limits_leave_room_for_wall_time() -> io::Result<()> {
     assert_eq!(data["metrics"]["v0"], 0.75);
     Ok(())
 }
+
+#[test]
+fn continuous_spans_keep_totals_past_detail_budget() -> io::Result<()> {
+    let r = Recorder::continuous("long")?;
+    for _ in 0..25_000 {
+        drop(r.span("work")?);
+    }
+    drop(r.span("final")?);
+    let v = serde_json::to_value(r.finish()?)?;
+    assert_eq!(v["profile"]["summary"]["total_calls"], 25001);
+    assert_eq!(v["profile"]["events"].as_array().unwrap().len(), 20000);
+    assert_eq!(
+        v["profile"]["events"].as_array().unwrap().last().unwrap()["name"],
+        "final"
+    );
+    Ok(())
+}

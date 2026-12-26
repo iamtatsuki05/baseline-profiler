@@ -19,7 +19,7 @@ pub(super) type Shared = Arc<Mutex<State>>;
 #[derive(Serialize)]
 pub(super) struct Task {
     id: usize,
-    parent: Option<usize>,
+    pub(super) parent: Option<usize>,
     name: Cow<'static, str>,
     file: &'static str,
     line: u32,
@@ -75,8 +75,12 @@ impl Context {
         if state.invalid_order {
             return Err(invalid("span guards were dropped out of order"));
         }
-        let id = state.run.profile.events.len();
-        if id >= MAX_EVENTS {
+        if line == 0 || check_name(&name, 4096).is_err() {
+            state.run.profile.dropped += 1;
+            return Err(invalid("invalid automatic span location or name"));
+        }
+        let id = state.next_id();
+        if state.continuous.is_none() && id >= MAX_EVENTS {
             state.run.profile.dropped += 1;
             return Err(invalid("recording limit of 20000 spans reached"));
         }
@@ -96,7 +100,7 @@ impl Context {
             kind: "span",
             complete: false,
         };
-        state.run.profile.events.push(event);
+        state.add(event);
         drop(state);
         self.event = Some(id);
         Ok(self.push(true))
@@ -145,9 +149,7 @@ impl Drop for Guard {
             if self.event {
                 let end = now(ctx.origin);
                 let mut state = ctx.state.lock().expect("recorder lock poisoned");
-                let e = &mut state.run.profile.events[ctx.event.unwrap()];
-                e.duration_ns = end.saturating_sub(e.start_ns);
-                e.complete = true;
+                state.close(ctx.event.unwrap(), end);
             }
         });
     }
@@ -216,6 +218,7 @@ pub fn instrument<F: Future>(
 }
 
 struct Life {
+    detail: Option<Task>,
     ctx: Context,
     name: Cow<'static, str>,
     file: &'static str,
@@ -233,9 +236,10 @@ impl Life {
         line: u32,
     ) -> io::Result<Self> {
         let mut state = ctx.state.lock().expect("recorder lock poisoned");
+        let continuous = state.continuous.is_some();
         let profile = &mut state.run.profile;
         let id = profile.tasks.len();
-        if id >= MAX_EVENTS {
+        if id >= MAX_EVENTS && !continuous {
             profile.dropped += 1;
             return Err(invalid("recording task limit reached"));
         }
@@ -246,7 +250,14 @@ impl Life {
         let label = state
             .register_file(file)
             .inspect_err(|_| state.run.profile.dropped += 1)?;
-        state.run.profile.tasks.push(Task {
+        let id = if let Some(c) = &mut state.continuous {
+            let id = c.task_counts[0] as usize;
+            c.task_counts[0] += 1;
+            id
+        } else {
+            id
+        };
+        let task = Task {
             id,
             parent: ctx.task,
             name: name.clone(),
@@ -257,11 +268,18 @@ impl Life {
             busy_ns: 0,
             polls: 0,
             state: "cancelled",
-        });
+        };
+        let detail = if continuous {
+            Some(task)
+        } else {
+            state.run.profile.tasks.push(task);
+            None
+        };
         drop(state);
         ctx.task = Some(id);
         ctx.event = None;
         Ok(Self {
+            detail,
             ctx,
             name,
             file,
@@ -277,11 +295,31 @@ impl Drop for Life {
     fn drop(&mut self) {
         let end = now(self.ctx.origin);
         let mut s = self.ctx.state.lock().expect("recorder lock poisoned");
-        let task = &mut s.run.profile.tasks[self.ctx.task.unwrap()];
+        let Some(id) = self.ctx.task else {
+            return;
+        };
+        let mut detail = self.detail.take();
+        let task = match detail.as_mut() {
+            Some(t) => t,
+            None => &mut s.run.profile.tasks[id],
+        };
         task.duration_ns = end.saturating_sub(task.start_ns);
         task.state = self.outcome;
         task.polls = self.polls;
         task.busy_ns = self.busy_ns;
+        if let Some(task) = detail {
+            let c = s.continuous.as_mut().unwrap();
+            c.task_counts[match self.outcome {
+                "completed" => 1,
+                "panicked" => 3,
+                _ => 2,
+            }] += 1;
+            c.tasks.insert(id, task);
+            if c.tasks.len() > MAX_EVENTS {
+                let remove = *c.tasks.range(MAX_EVENTS / 4..).next().unwrap().0;
+                c.tasks.remove(&remove);
+            }
+        }
     }
 }
 

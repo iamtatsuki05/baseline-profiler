@@ -97,6 +97,11 @@ struct Profile {
     collector: &'static str,
     duration_ns: u64,
     events: Vec<Event>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    summary: Option<Value>,
+    #[cfg(feature = "auto")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    task_summary: Option<Value>,
     #[cfg(feature = "auto")]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     tasks: Vec<tasks::Task>,
@@ -137,7 +142,26 @@ impl Recording {
     }
 }
 
+#[derive(Default)]
+struct FunctionTotal {
+    count: u64,
+    inclusive: u64,
+    own: u64,
+}
+
+struct Continuous {
+    #[cfg(feature = "auto")]
+    task_counts: [u64; 4],
+    #[cfg(feature = "auto")]
+    tasks: BTreeMap<usize, tasks::Task>,
+    next: usize,
+    open: BTreeMap<usize, (Event, u64)>,
+    saved: BTreeMap<usize, Event>,
+    totals: BTreeMap<(Cow<'static, str>, &'static str, u32), FunctionTotal>,
+    threads: std::collections::BTreeSet<u64>,
+}
 struct State {
+    continuous: Option<Continuous>,
     run: Recording,
     #[cfg(not(feature = "auto"))]
     current: Option<usize>,
@@ -148,6 +172,53 @@ struct State {
 }
 
 impl State {
+    fn next_id(&self) -> usize {
+        self.continuous
+            .as_ref()
+            .map_or(self.run.profile.events.len(), |c| c.next)
+    }
+    fn add(&mut self, e: Event) {
+        if let Some(c) = &mut self.continuous {
+            c.next += 1;
+            c.threads.insert(e.thread);
+            c.open.insert(e.id, (e, 0));
+        } else {
+            self.run.profile.events.push(e);
+        }
+    }
+    fn close(&mut self, id: usize, end: u64) -> Option<usize> {
+        if let Some(c) = &mut self.continuous {
+            let (mut e, children) = c.open.remove(&id).expect("active span");
+            e.duration_ns = end.saturating_sub(e.start_ns);
+            e.complete = true;
+            if let Some(parent) = e.parent.and_then(|id| c.open.get_mut(&id)) {
+                parent.1 += e.duration_ns;
+            }
+            let stat = c
+                .totals
+                .entry((e.name.clone(), e.file, e.line))
+                .or_default();
+            stat.count += 1;
+            stat.inclusive = stat.inclusive.saturating_add(e.duration_ns);
+            stat.own = stat
+                .own
+                .saturating_add(e.duration_ns.saturating_sub(children));
+            let parent = e.parent;
+            c.saved.insert(id, e);
+            if c.saved.len() > MAX_EVENTS {
+                let remove = *c.saved.range(MAX_EVENTS / 4..).next().unwrap().0;
+                c.saved.remove(&remove);
+                self.run.profile.dropped += 2;
+            }
+            parent
+        } else {
+            let e = &mut self.run.profile.events[id];
+            e.duration_ns = end.saturating_sub(e.start_ns);
+            e.complete = true;
+            e.parent
+        }
+    }
+
     fn register_file(&mut self, file: &'static str) -> io::Result<&'static str> {
         if let Some((previous, name)) = self.last_file
             && std::ptr::eq(previous, file)
@@ -176,6 +247,22 @@ pub struct Recorder {
 }
 
 impl Recorder {
+    /// Keep whole-run function totals and bounded span detail.
+    pub fn continuous(name: &str) -> io::Result<Self> {
+        let run = Self::new(name)?;
+        run.state().continuous = Some(Continuous {
+            #[cfg(feature = "auto")]
+            task_counts: [0; 4],
+            #[cfg(feature = "auto")]
+            tasks: BTreeMap::new(),
+            next: 0,
+            open: BTreeMap::new(),
+            saved: BTreeMap::new(),
+            totals: BTreeMap::new(),
+            threads: std::collections::BTreeSet::new(),
+        });
+        Ok(run)
+    }
     /// Start a run with a nonempty name of at most 128 bytes.
     pub fn new(name: &str) -> io::Result<Self> {
         check_name(name, 128)?;
@@ -193,6 +280,9 @@ impl Recorder {
                 },
                 duration_ns: 0,
                 events: Vec::new(),
+                summary: None,
+                #[cfg(feature = "auto")]
+                task_summary: None,
                 #[cfg(feature = "auto")]
                 tasks: Vec::new(),
                 sources: BTreeMap::new(),
@@ -201,6 +291,7 @@ impl Recorder {
             },
         };
         let state = State {
+            continuous: None,
             run,
             #[cfg(not(feature = "auto"))]
             current: None,
@@ -301,14 +392,14 @@ impl Recorder {
             if state.invalid_order {
                 return Err(invalid("span guards were dropped out of order"));
             }
-            let id = state.run.profile.events.len();
-            if id >= MAX_EVENTS {
+            let id = state.next_id();
+            if state.continuous.is_none() && id >= MAX_EVENTS {
                 state.run.profile.dropped += 1;
                 return Err(invalid("recording limit of 20000 spans reached"));
             }
             let file = state.register_file(caller.file())?;
             let parent = state.current;
-            state.run.profile.events.push(Event {
+            state.add(Event {
                 id,
                 parent,
                 file,
@@ -347,6 +438,64 @@ impl Recorder {
                 "elapsed nanoseconds exceed the browser integer range",
             ));
         }
+        if let Some(c) = state.continuous.take() {
+            if !c.open.is_empty() {
+                return Err(invalid("open spans at finish"));
+            }
+            if c.totals
+                .values()
+                .any(|total| total.inclusive > MAX_SAFE_INTEGER)
+            {
+                return Err(invalid("aggregate time exceeds the browser integer range"));
+            }
+            let compacted = (c.next - c.saved.len()) as u64 * 2;
+            let rejected = state.run.profile.dropped - compacted;
+            let functions: Vec<_> = c
+                .totals
+                .into_iter()
+                .map(
+                    |(
+                        (name, file, line),
+                        FunctionTotal {
+                            count,
+                            inclusive,
+                            own,
+                        },
+                    )| {
+                        serde_json::json!({
+                            "name":name,"file":file,"line":line,
+                            "recorded_count":count,"inclusive_ns":inclusive,"self_ns":own
+                        })
+                    },
+                )
+                .collect();
+            state.run.profile.summary = Some(serde_json::json!({
+                "total_calls":c.next,"incomplete_calls":0,"threads":c.threads.len(),
+                "lost_transitions":rejected,"functions":functions
+            }));
+            let mut events: Vec<_> = c.saved.into_values().collect();
+            let ids: std::collections::BTreeSet<_> = events.iter().map(|e| e.id).collect();
+            for e in &mut events {
+                e.parent = e.parent.filter(|id| ids.contains(id));
+            }
+            #[cfg(feature = "auto")]
+            {
+                let ids: std::collections::BTreeSet<_> = c.tasks.keys().copied().collect();
+                for e in &mut events {
+                    e.task_id = e.task_id.filter(|id| ids.contains(id));
+                }
+                let mut tasks: Vec<_> = c.tasks.into_values().collect();
+                for t in &mut tasks {
+                    t.parent = t.parent.filter(|id| ids.contains(id));
+                }
+                state.run.profile.tasks = tasks;
+                let [total, completed, cancelled, panicked] = c.task_counts;
+                state.run.profile.task_summary = Some(
+                    serde_json::json!({"total_tasks":total,"completed":completed,"cancelled":cancelled,"panicked":panicked}),
+                );
+            }
+            state.run.profile.events = events;
+        }
         state.run.profile.duration_ns = elapsed.as_nanos() as u64;
         state
             .run
@@ -378,10 +527,7 @@ impl Drop for Span<'_> {
             state.invalid_order = true;
             return;
         }
-        let event = &mut state.run.profile.events[self.id];
-        event.duration_ns = now.saturating_sub(event.start_ns);
-        event.complete = true;
-        state.current = event.parent;
+        state.current = state.close(self.id, now);
     }
 }
 
