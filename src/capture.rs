@@ -17,7 +17,7 @@ pub struct CaptureArgs {
     #[arg(long, default_value = "prof-run.json")]
     pub output: PathBuf,
     /// Python interpreter from the target environment.
-    #[arg(long, default_value = "python3")]
+    #[arg(long, default_value = if cfg!(windows) { "python" } else { "python3" })]
     pub python: OsString,
     /// Omit all source bodies; retain relative file labels and line numbers.
     #[arg(long)]
@@ -77,9 +77,21 @@ fn monotonic_ns() -> u64 {
     stamp.tv_sec as u64 * 1_000_000_000 + stamp.tv_nsec as u64
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
 fn monotonic_ns() -> u64 {
-    0
+    use windows_sys::Win32::System::Performance::{
+        QueryPerformanceCounter, QueryPerformanceFrequency,
+    };
+    let (mut ticks, mut frequency) = (0, 0);
+    // CPython's Windows monotonic clock uses the same counter. Scale before dividing.
+    if unsafe { QueryPerformanceFrequency(&mut frequency) } == 0
+        || frequency <= 0
+        || unsafe { QueryPerformanceCounter(&mut ticks) } == 0
+        || ticks < 0
+    {
+        return 0;
+    }
+    (ticks as u128 * 1_000_000_000 / frequency as u128) as u64
 }
 
 fn private_write(path: &Path, value: &Value) -> Result<(), Box<dyn Error>> {
@@ -310,7 +322,7 @@ mod tests {
         let code = run(
             CaptureArgs {
                 output: output.clone(),
-                python: "python3".into(),
+                python: if cfg!(windows) { "python" } else { "python3" }.into(),
                 no_source: true,
                 include_dependencies: false,
                 no_system: true,

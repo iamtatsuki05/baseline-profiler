@@ -2,6 +2,8 @@
 
 Build Baseline Profiler, open the browser, and load recorded results. This tutorial uses local files and does not require an account or a model download.
 
+For PowerShell commands and the portable Windows build, see [Windows](windows.md).
+
 ## Build the app
 
 Start in a checkout of this repository. You need Make, Rust with Cargo and Bun 1.5.0.

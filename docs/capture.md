@@ -123,7 +123,7 @@ relative monotonic start/duration, callsite file/line, and optional definition
 file/line. An unfinished event has `complete: false`. Source labels are relative
 paths (dependencies use `@deps/`) rather than absolute machine paths.
 
-System series are collected by Rust unless `--no-system` is set. On macOS and
+System series are collected by Rust unless `--no-system` is set. On macOS, Windows and
 Linux their timestamps are aligned to CPython's monotonic origin and restricted
 to the captured interval. Unsupported clock alignment omits them, rather than
 claiming synchronization. Startup and final JSON writing are outside the profile

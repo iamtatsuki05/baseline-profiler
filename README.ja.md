@@ -36,6 +36,8 @@
 
 **0.1.0 はリリース準備中です。** PyPI には未公開です。macOS または Linux に Make、Rust、Bun 1.5.0、Python 3.9 以上を用意して、閲覧画面を組み込んだ CLI をビルドします。
 
+Windows では [PowerShell から CLI をビルド](docs/windows.md)できます。記録の閲覧だけならブラウザで開けます。
+
 ```sh
 git clone https://github.com/iamtatsuki05/baseline-profiler
 cd baseline-profiler

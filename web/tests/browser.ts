@@ -6,7 +6,10 @@ import { tmpdir } from 'node:os'
 import { once } from 'node:events'
 import { createInterface } from 'node:readline'
 import assert from 'node:assert/strict'
-const binary = resolve(process.env.PROF_BIN ?? '../target/debug/prof')
+const binary = resolve(
+  process.env.PROF_BIN ??
+    (process.platform === 'win32' ? '../target/debug/prof.exe' : '../target/debug/prof'),
+)
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH })
 const temp = await mkdtemp(join(tmpdir(), 'prof-browser-'))
 const proc = spawn(binary, ['serve', '--port', '0', '--data-dir', join(temp, 'workspace')], {
@@ -145,7 +148,7 @@ try {
 } finally {
   if (proc.exitCode === null && proc.signalCode === null) {
     const done = once(proc, 'exit')
-    proc.kill('SIGINT')
+    proc.kill(process.platform === 'win32' ? 'SIGTERM' : 'SIGINT')
     await done
   }
   await browser.close()

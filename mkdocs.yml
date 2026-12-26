@@ -22,6 +22,7 @@ nav:
   - Start:
       - Quickstart: quickstart.md
       - 日本語: quickstart.ja.md
+      - Windows: windows.md
   - Guides:
       - Capture Python: capture.md
       - Record Rust: rust.md

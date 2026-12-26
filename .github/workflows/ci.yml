@@ -62,6 +62,55 @@ jobs:
         with:
           path: pages
 
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.5.0'
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13.17'
+      - name: Set up Rust
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
+      - name: Build embedded and offline viewers
+        working-directory: web
+        run: bun install --frozen-lockfile && bun run build && bun run offline
+      - name: Test the SDK and CLI
+        run: cargo test --locked --manifest-path crates/baseline-profiler/Cargo.toml && cargo test --locked --release
+      - name: Verify Python capture and time-aligned Windows counters
+        shell: pwsh
+        run: |
+          .\target\release\prof.exe --trace python --output run.json python/examples/workload.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $run = Get-Content -Raw run.json | ConvertFrom-Json
+          if ($run.metrics.score -ne 34590) { throw "Unexpected workload output" }
+          $memory = @($run.profile.series | Where-Object name -eq 'Memory total')
+          if ($memory.Count -ne 1 -or $memory[0].points.Count -lt 1) { throw "Host samples missing" }
+          .\target\release\prof.exe system --input run.json --json
+      - name: Check Windows browser and workspace
+        working-directory: web
+        env:
+          PROF_BIN: ../target/release/prof.exe
+        run: bunx playwright install chromium && bun run browser
+      - name: Collect the portable Windows build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: prof-windows-x64
+          path: |
+            target/release/prof.exe
+            web/offline/baseline-profiler.html
+            LICENSE
+            packaging/THIRD-PARTY-NOTICES.txt
+            packaging/RUST-STDLIB-NOTICES.html
+          if-no-files-found: error
+
   distributions:
     if: github.event_name != 'pull_request'
     uses: ./.github/workflows/distributions.yml

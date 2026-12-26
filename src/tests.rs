@@ -8,6 +8,7 @@ use axum::{
     http::Request,
 };
 use serde_json::{Value, json};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use tempfile::TempDir;
 use tower::ServiceExt;
@@ -17,6 +18,7 @@ fn init() -> (TempDir, Store, String) {
     let directory = parent.path().join("data");
     let db = Store::open(&directory).unwrap();
     let key = directory.join("admin.key");
+    #[cfg(unix)]
     assert_eq!(
         std::fs::metadata(&key).unwrap().permissions().mode() & 0o077,
         0
@@ -225,6 +227,7 @@ async fn number_boundaries_and_body_limit() {
     assert_eq!(result["snapshot"]["runs"][0]["args"], ok["runs"][0]["args"]);
 }
 
+#[cfg(unix)]
 #[test]
 fn refuse_exposed_storage_and_key() {
     let (temp, _, _) = init();

@@ -2,15 +2,50 @@ use crate::model::{Batch, Run, SavedRun, ShareRequest, Snapshot};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::{
     fs,
     io::{self, Write},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
 use subtle::ConstantTimeEq;
+#[cfg(windows)]
+mod windows;
+
+fn private_options() -> fs::OpenOptions {
+    let mut options = fs::OpenOptions::new();
+    #[cfg(unix)]
+    options.mode(0o600);
+    options.read(true);
+    options
+}
+
+fn private(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    if fs::symlink_metadata(path)?.permissions().mode() & 0o077 != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "use a private workspace directory and key (0700/0600)",
+        ));
+    }
+    #[cfg(windows)]
+    windows::check_private(path)?;
+    Ok(())
+}
+
+fn create_directory(dir: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
+    #[cfg(windows)]
+    windows::create_private_dir(dir)?;
+    Ok(())
+}
 
 #[derive(Clone)]
 pub struct Store {
@@ -76,38 +111,37 @@ fn now() -> Result<i64, Error> {
 
 impl Store {
     pub fn open(dir: &Path) -> Result<Self, Box<dyn std::error::Error>> {
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)?;
+        create_directory(dir)?;
         let info = fs::symlink_metadata(dir)?;
-        if !info.is_dir() || info.permissions().mode() & 0o077 != 0 {
+        if !info.is_dir() {
             return Err("use a dedicated, private data directory (0700)".into());
         }
+        private(dir)?;
         for name in ["workspace.lock", "workspace.sqlite"] {
             match fs::symlink_metadata(dir.join(name)) {
                 Ok(info) if !info.is_file() => {
                     return Err("workspace files must be regular files".into());
                 }
-                Ok(_) => (),
+                Ok(_) => {
+                    #[cfg(windows)]
+                    private(&dir.join(name))?;
+                }
                 Err(e) if e.kind() == io::ErrorKind::NotFound => (),
                 Err(e) => return Err(e.into()),
             }
         }
-        let lock = fs::OpenOptions::new()
+        let lock = private_options()
             .create(true)
             .truncate(false)
             .read(true)
             .write(true)
-            .mode(0o600)
             .open(dir.join("workspace.lock"))?;
         lock.try_lock()
             .map_err(|_| "workspace is already open; stop the server before migration")?;
         let key_file = dir.join("admin.key");
-        match fs::OpenOptions::new()
+        match private_options()
             .create_new(true)
             .write(true)
-            .mode(0o600)
             .open(&key_file)
         {
             Ok(mut file) => writeln!(file, "{}", random_key()?)?,
@@ -115,9 +149,10 @@ impl Store {
             Err(e) => return Err(e.into()),
         }
         let info = fs::symlink_metadata(&key_file)?;
-        if !info.is_file() || info.permissions().mode() & 0o077 != 0 {
+        if !info.is_file() {
             return Err("admin.key must be a private regular file".into());
         }
+        private(&key_file)?;
         let s = fs::read_to_string(key_file)?;
         let key = s.trim();
         if key.len() != 64 || !key.bytes().all(|x| x.is_ascii_hexdigit()) {
@@ -125,6 +160,8 @@ impl Store {
         }
         let path = dir.join("workspace.sqlite");
         let conn = Connection::open(&path)?;
+        #[cfg(windows)]
+        private(&path)?;
         let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         let tables: i64 = conn.query_row(
             "SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
@@ -339,25 +376,28 @@ fn ensure_membership(conn: &Connection, project: &str, group: &str) -> Result<(i
 impl Store {
     pub fn migrate(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
         let info = fs::symlink_metadata(dir)?;
-        if !info.is_dir() || info.permissions().mode() & 0o077 != 0 {
+        if !info.is_dir() {
             return Err("use a private data directory (0700)".into());
         }
+        private(dir)?;
         for name in ["workspace.lock", "workspace.sqlite"] {
             match fs::symlink_metadata(dir.join(name)) {
                 Ok(info) if !info.is_file() => {
                     return Err("workspace files must be regular files".into());
                 }
-                Ok(_) => (),
+                Ok(_) => {
+                    #[cfg(windows)]
+                    private(&dir.join(name))?;
+                }
                 Err(e) if e.kind() == io::ErrorKind::NotFound => (),
                 Err(e) => return Err(e.into()),
             }
         }
-        let lock = fs::OpenOptions::new()
+        let lock = private_options()
             .create(true)
             .truncate(false)
             .read(true)
             .write(true)
-            .mode(0o600)
             .open(dir.join("workspace.lock"))?;
         lock.try_lock()
             .map_err(|_| "workspace is already open; stop the server before migration")?;
@@ -410,7 +450,9 @@ impl Store {
             "VACUUM INTO ?1",
             [backup.to_str().ok_or("invalid backup path")?],
         )?;
+        #[cfg(unix)]
         fs::set_permissions(&backup, fs::Permissions::from_mode(0o600))?;
+        private(&backup)?;
         let check = Connection::open(&backup)?;
         let integrity: String = check.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
         if integrity != "ok" {

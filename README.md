@@ -36,6 +36,8 @@ The examples run in your browser. [Download the standalone viewer](https://iamta
 
 **0.1.0 is in preparation.** The package has not been published to PyPI. To build the CLI and its embedded viewer, use Make, Rust, Bun 1.5.0 and Python 3.9+ on macOS or Linux.
 
+On Windows, [build the native CLI with PowerShell](docs/windows.md) or open a recording directly in the browser.
+
 ```sh
 git clone https://github.com/iamtatsuki05/baseline-profiler
 cd baseline-profiler
