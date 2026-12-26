@@ -87,6 +87,13 @@ fn submit<const PRIMARY: bool, const EXIT: bool>(
     if !has_room::<PRIMARY>(log, queue, index) {
         return;
     }
+    // Put the address in place before the entry clock read. Only the
+    // final release store makes these fields visible to the reader.
+    let (row, thread) = queue.slot(index, PRIMARY);
+    if let Some(thread) = thread {
+        thread.store(tid, Ordering::Relaxed);
+    }
+    row[1].store(pc, Ordering::Relaxed);
     let stamp = if EXIT {
         exit_stamp
     } else {
@@ -96,11 +103,6 @@ fn submit<const PRIMARY: bool, const EXIT: bool>(
         };
         stamp
     };
-    let (row, thread) = queue.slot(index, PRIMARY);
-    if let Some(thread) = thread {
-        thread.store(tid, Ordering::Relaxed);
-    }
-    row[1].store(pc, Ordering::Relaxed);
     #[cfg(target_os = "linux")]
     let stamp = stamp | channel::phase(index);
     row[0].store(stamp, Ordering::Release);
@@ -189,11 +191,23 @@ fn wait_for_reader(log: &Log, queue: &channel::Queue, index: u64) -> bool {
             return false;
         }
         platform::yield_cpu();
+        // On a full queue the reader returns capacity in batches. Give it
+        // time to advance before polling the watchdog clock again.
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        for _ in 0..64 {
+            if queue.consumed.0.load(Ordering::Relaxed) != previous {
+                break;
+            }
+            core::hint::spin_loop();
+        }
+        let next = queue.consumed.0.load(Ordering::Acquire);
+        if index < next + CAPACITY as u64 {
+            return true;
+        }
         let Some(now) = time_ns(log) else {
             fail(log);
             return false;
         };
-        let next = queue.consumed.0.load(Ordering::Acquire);
         if next != previous {
             since = now;
             previous = next;

@@ -20,10 +20,26 @@ fn pipeline(value: u64) -> u64 {
 #[inline(never)]
 fn finalize(total: u64) -> u64 {black_box(total ^ 0x55)}
 
+#[inline(never)]
+fn timed_leaf() -> u128 {
+    let start = std::time::Instant::now();
+    std::thread::sleep(std::time::Duration::from_millis(1));
+    start.elapsed().as_nanos()
+}
+
 fn main() {
     let args: Vec<_> = std::env::args().collect();
     assert_eq!(args[1], "argument with spaces");
     std::fs::write("ran.marker", "ran").unwrap();
+    if args[2]=="clock" {
+        for _ in 0..12 {
+            let outer = std::time::Instant::now();
+            let inner = timed_leaf();
+            let elapsed = outer.elapsed().as_nanos();
+            println!("{inner} {elapsed}");
+        }
+        return;
+    }
     if args[2]=="long" {
         let run = || (0..25_000).map(pipeline).sum::<u64>();
         let workers: Vec<_> = (0..9).map(|_| std::thread::spawn(run)).collect();
@@ -282,6 +298,41 @@ fn cargo_capture_preserves_program_behavior_and_records_dependency_calls() {
     );
     fixture.assert_sources_unchanged();
     assert!(fixture.root.path().join("ran.marker").exists());
+    // A trace interval must contain the timer inside the callee and be
+    // contained by the caller's timer. No fixed scheduling tolerance is needed.
+    let clock = fixture.prof(&[
+        "cargo",
+        "--no-system",
+        "--output",
+        "clock.json",
+        "run",
+        "--release",
+        "--",
+        "argument with spaces",
+        "clock",
+    ]);
+    success(&clock);
+    let clock_run = fixture.record("clock.json");
+    let profile = &clock_run["profile"];
+    assert_eq!(profile["summary"]["lost_transitions"], 0);
+    assert_eq!(profile["summary"]["incomplete_calls"], 0);
+    let calls = named(profile["events"].as_array().unwrap(), "timed_leaf");
+    let stdout = String::from_utf8(clock.stdout).unwrap();
+    assert_eq!(stdout.lines().count(), 12);
+    assert_eq!(calls.len(), 12);
+    for (call, times) in calls.iter().zip(stdout.lines()) {
+        let (inner, outer) = times.split_once(' ').unwrap();
+        let elapsed = call["duration_ns"].as_u64().unwrap();
+        assert!(
+            inner.parse::<u64>().unwrap() <= elapsed,
+            "{times} {elapsed}"
+        );
+        assert!(
+            elapsed <= outer.parse::<u64>().unwrap(),
+            "{times} {elapsed}"
+        );
+    }
+
     let short = fixture.prof(&[
         "cargo",
         "--output",
