@@ -46,6 +46,10 @@ jobs:
         run: |
           rustc --edition=2024 --test research/native/clocks/clock.rs -o "$RUNNER_TEMP/clock-tests"
           "$RUNNER_TEMP/clock-tests"
+      - name: Check trace loss detection and boundary clock witnesses
+        run: |
+          python -B -m unittest discover -s research/native/hardware/pt
+          python -B research/native/hardware/pt/stamped.py --transport control
       - name: Check QA evaluation logic without model downloads
         run: |
           python -m pip install pytest==9.0.3
