@@ -103,6 +103,7 @@ fn unique_label(labels: &mut BTreeMap<String, PathBuf>, proposed: String, path: 
 pub fn save(
     binary: &Path,
     capture: Capture,
+    resolver: symbols::Resolver,
     opts: &Value,
     duration: u64,
     mut series: Vec<Value>,
@@ -145,7 +146,7 @@ pub fn save(
         .chain(stats.keys().copied())
         .map(|pc| pc.checked_sub(base).ok_or("invalid native address"))
         .collect::<std::result::Result<_, _>>()?;
-    let frames = symbols::resolve(binary, pcs.into_iter().collect())?;
+    let frames = resolver.resolve(pcs.into_iter().collect())?;
     let root = Path::new(opts["root"].as_str().ok_or("missing workspace")?).canonicalize()?;
     let mut sources = BTreeMap::new();
     let mut files = BTreeMap::new();

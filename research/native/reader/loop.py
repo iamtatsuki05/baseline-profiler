@@ -3,6 +3,7 @@
 import argparse
 import csv
 import json
+import os
 import subprocess
 import time
 from pathlib import Path
@@ -44,9 +45,12 @@ def run(args):
                 cmd.extend(
                     ["run", "--release", "--locked", "--offline", "--", "1000000"]
                 )
+                # Switching RUSTC_WRAPPER paths in a shared target can invalidate
+                # Cargo's cached compiler information on every mode change.
+                env = dict(os.environ, CARGO_TARGET_DIR=str(work / "target" / name))
                 start = time.monotonic_ns()
                 result = subprocess.run(
-                    cmd, cwd=work, capture_output=True, check=True, timeout=80
+                    cmd, cwd=work, env=env, capture_output=True, check=True, timeout=80
                 )
                 wall = time.monotonic_ns() - start
                 answer, body = map(int, result.stdout.split())
