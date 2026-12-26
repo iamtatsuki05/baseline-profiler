@@ -33,6 +33,7 @@ The [0.1.0 release preview](docs/release-notes.md) describes the first planned d
 
 ### Changed
 
+- Rust tracing now keeps clock conversion off the normal hook path, separates writers across eight queues and reuses Cargo builds without recompiling the probe. The queue mapping grows from about 1.5 MiB to 6 MiB. See the [native benchmark](research/native/README.md).
 - Bun 1.5.0 manages the Vite frontend and runs its builds and browser checks. Vitest runs on Node.js 24.
 - Package metadata now lives at the repository root. Use the root build in place of installing the former SDK-only subdirectory.
 
