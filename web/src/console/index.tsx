@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from 'preact/hooks'
-import type { SavedRun, Run, Profile, TraceEvent, Scalar } from '../types'
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import type { SavedRun, Run, Profile, TraceEvent, Scalar, AsyncTask } from '../types'
 import { QaReplay } from './qa'
+import { Tasks } from './tasks'
+import { profileIndex, sourceIndex } from './profile-index'
 import './console.css'
 
 type Page = 'Runs' | 'Profile' | 'System' | 'QA'
-type View = 'Timeline' | 'Calls' | 'System' | 'Agent JSON'
+type View = 'Timeline' | 'Calls' | 'Tasks' | 'System' | 'Agent JSON'
 const colors = ['#c2f87a', '#71cafa', '#b29aff', '#ffa36f', '#f1cc71']
 const duration = (ns: number) =>
   ns >= 1e9
@@ -106,12 +108,7 @@ export function observedEvent(profile: Profile, time: number): TraceEvent | unde
   )
 }
 export function sourceTargets(profile: Profile, file: string, line: number) {
-  return profile.events
-    .filter(
-      (e) =>
-        e.file === file && e.line === line && e.definition_file && e.definition_line !== undefined,
-    )
-    .map((e) => ({ file: e.definition_file!, line: e.definition_line!, name: e.name }))
+  return sourceIndex(profile.events).get(file)?.get(line) ?? []
 }
 function download(name: string, data: unknown) {
   const url = URL.createObjectURL(
@@ -428,7 +425,13 @@ export function Console({
               key={`${active.id}-${page}`}
               run={active.run}
               initialEvent={eventId}
-              initialView={page === 'System' ? 'System' : 'Timeline'}
+              initialView={
+                page === 'System'
+                  ? 'System'
+                  : initialPage === 'Profile' && active.run.profile?.tasks?.length
+                    ? 'Tasks'
+                    : 'Timeline'
+              }
             />
           ) : (
             <Empty>Select or import a run to inspect its profile.</Empty>
@@ -787,18 +790,20 @@ function Inspector({
   initialView?: View
 }) {
   const profile = run.profile
+  const derived = useMemo(() => (profile ? profileIndex(profile) : undefined), [profile])
   const [view, setView] = useState<View>(initialView)
   const [selected, setSelected] = useState(initialEvent ?? profile?.events[0]?.id)
   const [zoom, setZoom] = useState<[number, number]>([0, profile?.duration_ns || 1])
   const [search, setSearch] = useState('')
-  const event = profile?.events.find((e) => e.id === selected)
-  const [file, setFile] = useState(event?.file ?? Object.keys(profile?.sources ?? {})[0] ?? '')
+  const event = selected === undefined ? undefined : derived?.byId.get(selected)
+  const [file, setFile] = useState(event?.file ?? derived?.sourceFiles[0] ?? '')
   const [line, setLine] = useState(event?.line ?? 1)
   const [history, setHistory] = useState([
-    { file: event?.file ?? Object.keys(profile?.sources ?? {})[0] ?? '', line: event?.line ?? 1 },
+    { file: event?.file ?? derived?.sourceFiles[0] ?? '', line: event?.line ?? 1 },
   ])
   const [historyIndex, setHistoryIndex] = useState(0)
   const [jumpMessage, setJumpMessage] = useState('')
+  const [selectedTask, setSelectedTask] = useState<number | undefined>(profile?.tasks?.[0]?.id)
   function navigateSource(nextFile: string, nextLine: number) {
     if (nextFile === file && nextLine === line) return
     setHistory([...history.slice(0, historyIndex + 1), { file: nextFile, line: nextLine }])
@@ -825,9 +830,30 @@ function Inspector({
   }, [file, line])
   function choose(e: TraceEvent) {
     setSelected(e.id)
+    setSelectedTask(e.task_id)
     navigateSource(e.file, e.line)
   }
-  if (!profile)
+  const sorted = useMemo(() => {
+    if (!derived) return []
+    const needle = search.toLowerCase()
+    return needle
+      ? derived.ranked.filter((e) => derived.search.get(e.id)!.includes(needle))
+      : derived.ranked
+  }, [derived, search])
+  const visibleEvents = useMemo(
+    () =>
+      profile
+        ? profile.events.filter(
+            (e) =>
+              e.start_ns + (isSample(profile, e) || e.complete === false ? 0 : e.duration_ns) >=
+                zoom[0] && e.start_ns <= zoom[1],
+          )
+        : [],
+    [profile, zoom],
+  )
+  const visibleIds = useMemo(() => new Set(visibleEvents.map((e) => e.id)), [visibleEvents])
+  const sourceLines = useMemo(() => profile?.sources[file]?.split('\n'), [profile?.sources, file])
+  if (!profile || !derived)
     return (
       <section class="pc-panel">
         <Empty>
@@ -845,46 +871,12 @@ function Inspector({
         </div>
       </section>
     )
+  const task = selectedTask === undefined ? undefined : derived.tasks.get(selectedTask)
   const sampled = profile.mode === 'sample'
-  const sampleFrames = profile.events.filter((e) => isSample(profile, e))
-  const chronological = [...profile.events].sort((a, b) => a.start_ns - b.start_ns || a.id - b.id)
-  const eventIndex = chronological.findIndex((e) => e.id === selected)
-  const events = profile.events.filter(
-    (e) => !search || `${e.name} ${e.file}`.toLowerCase().includes(search.toLowerCase()),
-  )
-  const byId = new Map(profile.events.map((e) => [e.id, e]))
-  const depth = (e: TraceEvent) => {
-    let d = 0,
-      p = e.parent
-    const seen = new Set<number>([e.id])
-    while (p !== null && !seen.has(p)) {
-      seen.add(p)
-      const parent = byId.get(p)
-      if (!parent) break
-      d++
-      p = parent.parent
-    }
-    return d
-  }
-  const threads = [...new Set(profile.events.map((e) => e.thread))].sort((a, b) => a - b)
-  const lanes = new Map<number, number>()
-  let total = 0
-  threads.forEach((t) => {
-    lanes.set(t, total)
-    total +=
-      profile.events.filter((e) => e.thread === t).reduce((max, e) => Math.max(max, depth(e)), 0) +
-      2
-  })
-  const sorted = [...events].sort((a, b) =>
-    sampled ? a.start_ns - b.start_ns : b.duration_ns - a.duration_ns,
-  )
-  const visibleEvents = profile.events.filter(
-    (e) =>
-      e.start_ns + (isSample(profile, e) || e.complete === false ? 0 : e.duration_ns) >= zoom[0] &&
-      e.start_ns <= zoom[1],
-  )
+  const { chronological, byId, threads, lanes, total, sampleFrames } = derived
+  const eventIndex = selected === undefined ? -1 : (derived.positions.get(selected) ?? -1)
   const timelineEvents = visibleEvents.slice(0, 2000)
-  if (event && visibleEvents.includes(event) && !timelineEvents.includes(event))
+  if (event && visibleIds.has(event.id) && !timelineEvents.includes(event))
     timelineEvents.push(event)
   function focus(e: TraceEvent) {
     choose(e)
@@ -909,13 +901,12 @@ function Inspector({
           <strong>
             {number(
               sampled
-                ? (profile.sampling?.observations ??
-                    new Set(sampleFrames.map((e) => e.start_ns)).size)
+                ? (profile.sampling?.observations ?? derived.observations)
                 : profile.events.length,
             )}{' '}
             <small>
               {sampled
-                ? `${sampleFrames.length} sampled frames; ${profile.events.length - sampleFrames.length} spans`
+                ? `${sampleFrames} sampled frames; ${profile.events.length - sampleFrames} spans`
                 : profile.mode}
             </small>
           </strong>
@@ -952,11 +943,30 @@ function Inspector({
       <section class="pc-panel pc-inspector">
         <div class="pc-row pc-inspect-head">
           <nav class="pc-tabs" aria-label="Profile views">
-            {(['Timeline', 'Calls', 'System', 'Agent JSON'] as View[]).map((v) => (
+            {(
+              [
+                'Timeline',
+                'Calls',
+                ...(profile.tasks?.length ? ['Tasks'] : []),
+                'System',
+                'Agent JSON',
+              ] as View[]
+            ).map((v) => (
               <button
                 key={v}
                 aria-current={view === v ? 'page' : undefined}
-                onClick={() => setView(v)}
+                onClick={() => {
+                  setView(v)
+                  if (v === 'Tasks') {
+                    const task =
+                      (selectedTask === undefined ? undefined : derived.tasks.get(selectedTask)) ??
+                      profile.tasks?.[0]
+                    if (task) {
+                      setSelectedTask(task.id)
+                      navigateSource(task.file, task.line)
+                    }
+                  }
+                }}
               >
                 {v === 'Calls' && sampled ? 'Samples' : v}
               </button>
@@ -1015,9 +1025,9 @@ function Inspector({
                         width:
                           isSample(profile, e) || e.complete === false
                             ? '7px'
-                            : `${Math.max(0.25, ((end - start) / (zoom[1] - zoom[0])) * 100)}%`,
-                        top: 49 + ((lanes.get(e.thread) ?? 0) + depth(e)) * 30,
-                        background: colors[depth(e) % colors.length],
+                            : `${((end - start) / (zoom[1] - zoom[0])) * 100}%`,
+                        top: 49 + ((lanes.get(e.thread) ?? 0) + derived.depths.get(e.id)!) * 30,
+                        background: colors[derived.depths.get(e.id)! % colors.length],
                       }}
                       title={`${e.name} · ${isSample(profile, e) ? 'observed at ' + duration(e.start_ns) : eventDuration(profile, e)} · ${e.file}:${e.line}`}
                       aria-label={`Event ${e.id}: ${e.name}`}
@@ -1043,11 +1053,11 @@ function Inspector({
                 onInput={(e) => setSearch(e.currentTarget.value)}
               />
               <span class="pc-dim">
-                {events.length}{' '}
+                {sorted.length}{' '}
                 {sampled
                   ? 'recorded frames / spans · chronological order'
                   : 'recorded events · inclusive time'}
-                {events.length > 500 ? ' · Showing top 500; search to narrow results.' : ''}
+                {sorted.length > 500 ? ' · Showing top 500; search to narrow results.' : ''}
               </span>
             </div>
             <div class="pc-table-scroll pc-call-table">
@@ -1090,6 +1100,17 @@ function Inspector({
             </div>
           </>
         )}
+        {view === 'Tasks' && (
+          <Tasks
+            profile={profile}
+            selected={selectedTask}
+            onEvent={focus}
+            onSelect={(task: AsyncTask) => {
+              setSelectedTask(task.id)
+              navigateSource(task.file, task.line)
+            }}
+          />
+        )}
         {view === 'System' && (
           <System
             profile={profile}
@@ -1131,10 +1152,42 @@ function Inspector({
         <div class="pc-detail-grid">
           <section class="pc-panel pc-event-detail">
             <div class="pc-row">
-              <span class="pc-eyebrow">SELECTED EVENT</span>
-              {event && <span class="pc-badge pc-push">#{event.id}</span>}
+              <span class="pc-eyebrow">
+                {view === 'Tasks' ? 'SELECTED TASK' : 'SELECTED EVENT'}
+              </span>
+              {view === 'Tasks' && task ? (
+                <span class="pc-badge pc-push">#{task.id}</span>
+              ) : (
+                event && <span class="pc-badge pc-push">#{event.id}</span>
+              )}
             </div>
-            {event ? (
+            {view === 'Tasks' && task ? (
+              <>
+                <h2>{task.name}</h2>
+                <dl>
+                  <dt>State</dt>
+                  <dd>{task.state}</dd>
+                  <dt>Start</dt>
+                  <dd>{duration(task.start_ns)}</dd>
+                  <dt>Elapsed</dt>
+                  <dd>{duration(task.duration_ns)}</dd>
+                  <dt>In polls</dt>
+                  <dd>{duration(task.busy_ns)}</dd>
+                  <dt>Outside polls</dt>
+                  <dd>{duration(task.duration_ns - task.busy_ns)}</dd>
+                  <dt>Polls</dt>
+                  <dd>{task.polls}</dd>
+                  <dt>Source</dt>
+                  <dd>
+                    <button onClick={() => navigateSource(task.file, task.line)}>
+                      {task.file}:{task.line}
+                    </button>
+                  </dd>
+                  <dt>Parent</dt>
+                  <dd>{task.parent === null ? '—' : `#${task.parent}`}</dd>
+                </dl>
+              </>
+            ) : event ? (
               <>
                 <h2>{event.name}</h2>
                 <dl>
@@ -1144,6 +1197,24 @@ function Inspector({
                   <dd>{duration(event.start_ns)}</dd>
                   <dt>Thread</dt>
                   <dd>{event.thread}</dd>
+                  {event.task_id !== undefined && (
+                    <>
+                      <dt>Task</dt>
+                      <dd>
+                        <button
+                          aria-label={`Open task ${event.task_id}`}
+                          onClick={() => {
+                            setSelectedTask(event.task_id)
+                            setView('Tasks')
+                            const t = derived.tasks.get(event.task_id!)
+                            if (t) navigateSource(t.file, t.line)
+                          }}
+                        >
+                          #{event.task_id} ↗
+                        </button>
+                      </dd>
+                    </>
+                  )}
                   <dt>Call site</dt>
                   <dd>
                     <button
@@ -1222,19 +1293,19 @@ function Inspector({
                   navigateSource(e.currentTarget.value, 1)
                 }}
               >
-                {[...new Set([file, ...Object.keys(profile.sources)])].filter(Boolean).map((f) => (
+                {[...new Set([file, ...derived.sourceFiles])].filter(Boolean).map((f) => (
                   <option key={f}>{f}</option>
                 ))}
               </select>
               <span class="pc-badge">L{line}</span>
             </div>
             <div class="pc-source" ref={sourceRef}>
-              {profile.sources[file] !== undefined ? (
-                profile.sources[file].split('\n').map((text, i) => (
+              {sourceLines !== undefined ? (
+                sourceLines.map((text, i) => (
                   <div key={i} class={line === i + 1 ? 'pc-source-active' : ''}>
                     <span>{i + 1}</span>
                     <code>{text || ' '}</code>
-                    {sourceTargets(profile, file, i + 1).map((target, j) => (
+                    {(derived.sources.get(file)?.get(i + 1) ?? []).map((target, j) => (
                       <button
                         key={j}
                         class="pc-source-link"

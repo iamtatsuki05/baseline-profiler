@@ -25,3 +25,12 @@ Self time subtracts the union of recorded direct-child intervals on the same thr
 `system` summarizes each recorded series by name, unit, device, point count, minimum, maximum, and first/last relative timestamps. It does not query the current host or infer an average from irregular samples. Empty series have null extrema and timestamps. An empty series list means no system samples were recorded.
 
 `hotspots`, `calls`, and `system` accept `--limit` between 1 and 1,000 and report whether rows were truncated. Their defaults are 20, 50, and 50 respectively. Limits affect output only; hotspots still aggregates all recorded events. Source content is returned only by the explicit `source show` command. Event names and locations remain visible in other reports, so review those reports before sharing them.
+
+## Async tasks
+
+```sh
+prof tasks --input tasks.json --limit 20 --json
+prof tasks --input tasks.json --task 1 --json
+```
+
+The task list shows parent task IDs, state, lifetime, poll count and time in and outside polls. `first_event` links to the first recorded event for `prof explain` and is null if none was retained. An older run without tasks returns an empty list. A request for an unknown ID fails. In instrumented async runs, `hotspots` counts individual polls alongside synchronous spans. See [Rust recording](rust.md) for timing boundaries.

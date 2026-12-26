@@ -13,3 +13,5 @@ prof --trace python --no-system --output compact.json python/examples/web_api.py
 The stored examples remove `capture_finished_unix_ms` and replace thread IDs by their one-based order of first observation. The two API runs use the labels `JSON · default` and `JSON · compact` in that order. Durations, arguments, content and metrics are unchanged. The QA recording is the existing authored demonstration in `research/qa/demo.json`.
 
 After changing a workload, check its embedded source and the displayed examples before replacing a recording. Use `bun run test:pages --preview` in `web/` to regenerate the README preview from a local build with Playwright Chromium installed.
+
+The Rust example in `rust.json` is the unmodified output of `cargo run --release --locked --manifest-path examples/rust-tasks/Cargo.toml` run in an empty output directory with the manifest path adjusted to the checkout. It contains the source of the example program, five tracked futures, and the events observed in that particular execution. The project page checks the recorded source against the example.

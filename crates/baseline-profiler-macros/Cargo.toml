@@ -1,0 +1,20 @@
+[package]
+name = "baseline-profiler-macros"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+authors = ["Tatsuki Okada"]
+description = "Opt-in function instrumentation for Baseline Profiler"
+repository = "https://github.com/iamtatsuki05/baseline-profiler"
+readme = "README.md"
+keywords = ["profiling", "tracing", "macros"]
+categories = ["development-tools::profiling"]
+include = ["src/**", "README.md", "LICENSE", "Cargo.toml", "Cargo.lock"]
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2 = { version = "1", features = ["span-locations"] }
+quote = "1"
+syn = { version = "2", features = ["full", "visit-mut"] }

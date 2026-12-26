@@ -29,9 +29,19 @@ check-web: build-web
 	cd web && bun run offline
 
 SDK_MANIFEST = crates/baseline-profiler/Cargo.toml
+MACRO_MANIFEST = crates/baseline-profiler-macros/Cargo.toml
+TASKS_MANIFEST = examples/rust-tasks/Cargo.toml
 
 .PHONY: check-sdk
 check-sdk:
+	$(BUILD_ENV) cargo test --locked --all-features --manifest-path $(SDK_MANIFEST)
+	$(BUILD_ENV) cargo clippy --locked --manifest-path $(SDK_MANIFEST) --all-features --all-targets -- -D warnings
+	$(BUILD_ENV) cargo fmt --manifest-path $(MACRO_MANIFEST) --check
+	$(BUILD_ENV) cargo test --locked --manifest-path $(MACRO_MANIFEST)
+	$(BUILD_ENV) cargo clippy --locked --manifest-path $(MACRO_MANIFEST) --all-targets -- -D warnings
+	$(BUILD_ENV) cargo fmt --manifest-path $(TASKS_MANIFEST) --check
+	$(BUILD_ENV) cargo test --locked --manifest-path $(TASKS_MANIFEST)
+	$(BUILD_ENV) cargo clippy --locked --manifest-path $(TASKS_MANIFEST) --all-targets -- -D warnings
 	$(BUILD_ENV) cargo fmt --manifest-path $(SDK_MANIFEST) --check
 	$(BUILD_ENV) cargo test --locked --manifest-path $(SDK_MANIFEST)
 	$(BUILD_ENV) cargo clippy --locked --manifest-path $(SDK_MANIFEST) --all-targets -- -D warnings

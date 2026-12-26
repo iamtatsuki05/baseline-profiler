@@ -138,12 +138,49 @@ try {
   assert.equal(hotspots.total_groups, 4)
   await local.locator('input[type=file]').setInputFiles(input)
   await local.getByRole('button', { name: 'Profile daily-report', exact: true }).click()
-  await local.getByRole('button', { name: 'Event 2: summarize', exact: true }).click()
+  const summary = local.getByRole('button', { name: 'Event 2: summarize', exact: true })
+  const fits = await summary.evaluate((el) => {
+    const start = el.getBoundingClientRect().left
+    const next = el.parentElement!.querySelector('[aria-label="Event 3: output"]')!
+    return el.getBoundingClientRect().width <= next.getBoundingClientRect().left - start + 1
+  })
+  assert(fits)
+  await local.getByRole('button', { name: 'Calls', exact: true }).click()
+  await local.getByRole('button', { name: 'Jump to summarize', exact: true }).click()
+  await summary.click()
   await local.locator('.pc-source-active').filter({ hasText: 'run.span("summarize")' }).waitFor()
+  const asyncManifest = resolve('../examples/rust-tasks/Cargo.toml')
+  const total = execFileSync(
+    'cargo',
+    ['run', '--locked', '--quiet', '--manifest-path', asyncManifest],
+    { cwd: temp, encoding: 'utf8' },
+  )
+  assert.equal(total.trim(), 'total=2080')
+  const tasksFile = join(temp, 'tasks.json')
+  const tasks = JSON.parse(
+    execFileSync(binary, ['tasks', '--input', tasksFile, '--json'], { encoding: 'utf8' }),
+  )
+  assert.equal(tasks.total_tasks, 5)
+  const left = tasks.tasks.find((task: { name: string }) => task.name === 'left')
+  assert.equal(left.parent, 0)
+  assert.equal(left.state, 'completed')
+  assert(left.polls >= 1)
+  assert.equal(left.duration_ns, left.outside_poll_ns + left.busy_ns)
+  await local.locator('input[type=file]').setInputFiles(tasksFile)
+  await local.getByRole('button', { name: 'Profile async-report', exact: true }).click()
+  await local.getByRole('button', { name: 'Tasks', exact: true }).click()
+  const table = local.getByRole('table', { name: 'Recorded async tasks' })
+  assert.equal(await table.locator('tbody tr').count(), 5)
+  await local
+    .getByRole('button', { name: 'Jump to first poll of task ' + left.id, exact: true })
+    .click()
+  await local.locator('.pc-source-active').filter({ hasText: 'track_task("left"' }).waitFor()
+  await local.getByRole('button', { name: 'Open task ' + left.id, exact: true }).click()
+  await table.waitFor()
   await offline.close()
   assert.deepEqual(errors, [])
   console.log(
-    'QA prefixes 1–3 match the CLI. Workspace creation, import, redaction and revocation passed.',
+    'QA prefixes 1–3 match the CLI. Workspaces, sharing, Rust spans and async tasks passed.',
   )
 } finally {
   if (proc.exitCode === null && proc.signalCode === null) {

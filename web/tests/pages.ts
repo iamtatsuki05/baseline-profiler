@@ -13,6 +13,14 @@ for (const file of ['report', 'api']) {
     assert.deepEqual(run.profile.sources, { [path]: await readFile('../' + path, 'utf8') })
   }
 }
+const [rust] = parseFile(await readFile('project/rust.json', 'utf8'))
+assert.equal(rust.metrics.total, 2080)
+assert.deepEqual(rust.profile?.sources, {
+  'src/main.rs': (await readFile('../examples/rust-tasks/src/main.rs', 'utf8')).replaceAll(
+    '\r\n',
+    '\n',
+  ),
+})
 const remote = process.env.PROF_SITE_URL
 const server = remote
   ? null
@@ -66,6 +74,12 @@ try {
     await page.locator('svg[aria-label="args.compact versus response_bytes"] circle').count(),
     2,
   )
+  await page.getByRole('link', { name: 'Rust tasks' }).click()
+  const tasks = page.getByRole('table', { name: 'Recorded async tasks' })
+  await tasks.waitFor()
+  assert.equal(await tasks.locator('tbody tr').count(), 5)
+  await page.getByRole('button', { name: 'Jump to first poll of task 1', exact: true }).click()
+  await page.locator('.pc-source-active').filter({ hasText: 'track_task("left"' }).waitFor()
   await page.getByRole('link', { name: 'Question answering' }).click()
   await page.locator('#qa-example').selectOption('synthetic-late')
   await page.getByRole('button', { name: /^Keep first 3 windows/ }).click()

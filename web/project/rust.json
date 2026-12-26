@@ -1,0 +1,252 @@
+{
+  "name": "async-report",
+  "args": {},
+  "metrics": {
+    "total": 2080,
+    "wall_time_s": 0.02755975
+  },
+  "profile": {
+    "schema": 1,
+    "mode": "spans",
+    "collector": "rust-instrumented",
+    "duration_ns": 27559750,
+    "events": [
+      {
+        "id": 0,
+        "parent": null,
+        "name": "report",
+        "task_id": 0,
+        "file": "src/main.rs",
+        "line": 25,
+        "start_ns": 30917,
+        "duration_ns": 18208,
+        "thread": 1,
+        "kind": "span",
+        "complete": true
+      },
+      {
+        "id": 1,
+        "parent": null,
+        "name": "left",
+        "task_id": 1,
+        "file": "src/main.rs",
+        "line": 26,
+        "start_ns": 1233833,
+        "duration_ns": 6292,
+        "thread": 2,
+        "kind": "span",
+        "complete": true
+      },
+      {
+        "id": 2,
+        "parent": 1,
+        "name": "rust_tasks::pipeline::load",
+        "task_id": 3,
+        "file": "src/main.rs",
+        "line": 6,
+        "start_ns": 1237208,
+        "duration_ns": 2625,
+        "thread": 2,
+        "kind": "span",
+        "complete": true
+      },
+      {
+        "id": 3,
+        "parent": null,
+        "name": "right",
+        "task_id": 2,
+        "file": "src/main.rs",
+        "line": 27,
+        "start_ns": 1241292,
+        "duration_ns": 3916,
+        "thread": 2,
+        "kind": "span",
+        "complete": true
+      },
+      {
+        "id": 4,
+        "parent": 3,
+        "name": "rust_tasks::pipeline::load",
+        "task_id": 4,
+        "file": "src/main.rs",
+        "line": 6,
+        "start_ns": 1244250,
+        "duration_ns": 833,
+        "thread": 2,
+        "kind": "span",
+        "complete": true
+      },
+      {
+        "id": 5,
+        "parent": null,
+        "name": "right",
+        "task_id": 2,
+        "file": "src/main.rs",
+        "line": 27,
+        "start_ns": 19147833,
+        "duration_ns": 4209,
+        "thread": 2,
+        "kind": "span",
+        "complete": true
+      },
+      {
+        "id": 6,
+        "parent": 5,
+        "name": "rust_tasks::pipeline::load",
+        "task_id": 4,
+        "file": "src/main.rs",
+        "line": 6,
+        "start_ns": 19149250,
+        "duration_ns": 2208,
+        "thread": 2,
+        "kind": "span",
+        "complete": true
+      },
+      {
+        "id": 7,
+        "parent": 6,
+        "name": "rust_tasks::pipeline::sum",
+        "task_id": 4,
+        "file": "src/main.rs",
+        "line": 11,
+        "start_ns": 19150792,
+        "duration_ns": 250,
+        "thread": 2,
+        "kind": "span",
+        "complete": true
+      },
+      {
+        "id": 8,
+        "parent": null,
+        "name": "left",
+        "task_id": 1,
+        "file": "src/main.rs",
+        "line": 26,
+        "start_ns": 19154292,
+        "duration_ns": 28083,
+        "thread": 2,
+        "kind": "span",
+        "complete": true
+      },
+      {
+        "id": 9,
+        "parent": 8,
+        "name": "rust_tasks::pipeline::load",
+        "task_id": 3,
+        "file": "src/main.rs",
+        "line": 6,
+        "start_ns": 19181542,
+        "duration_ns": 625,
+        "thread": 2,
+        "kind": "span",
+        "complete": true
+      },
+      {
+        "id": 10,
+        "parent": 9,
+        "name": "rust_tasks::pipeline::sum",
+        "task_id": 3,
+        "file": "src/main.rs",
+        "line": 11,
+        "start_ns": 19181917,
+        "duration_ns": 125,
+        "thread": 2,
+        "kind": "span",
+        "complete": true
+      },
+      {
+        "id": 11,
+        "parent": null,
+        "name": "report",
+        "task_id": 0,
+        "file": "src/main.rs",
+        "line": 25,
+        "start_ns": 27519583,
+        "duration_ns": 4250,
+        "thread": 1,
+        "kind": "span",
+        "complete": true
+      },
+      {
+        "id": 12,
+        "parent": 11,
+        "name": "rust_tasks::pipeline::combine",
+        "task_id": 0,
+        "file": "src/main.rs",
+        "line": 15,
+        "start_ns": 27523583,
+        "duration_ns": 125,
+        "thread": 1,
+        "kind": "span",
+        "complete": true
+      }
+    ],
+    "tasks": [
+      {
+        "id": 0,
+        "parent": null,
+        "name": "report",
+        "file": "src/main.rs",
+        "line": 25,
+        "start_ns": 30458,
+        "duration_ns": 27493542,
+        "busy_ns": 21584,
+        "polls": 2,
+        "state": "completed"
+      },
+      {
+        "id": 1,
+        "parent": 0,
+        "name": "left",
+        "file": "src/main.rs",
+        "line": 26,
+        "start_ns": 45917,
+        "duration_ns": 19136541,
+        "busy_ns": 6375,
+        "polls": 2,
+        "state": "completed"
+      },
+      {
+        "id": 2,
+        "parent": 0,
+        "name": "right",
+        "file": "src/main.rs",
+        "line": 27,
+        "start_ns": 48333,
+        "duration_ns": 19103834,
+        "busy_ns": 7291,
+        "polls": 2,
+        "state": "completed"
+      },
+      {
+        "id": 3,
+        "parent": 1,
+        "name": "rust_tasks::pipeline::load",
+        "file": "src/main.rs",
+        "line": 6,
+        "start_ns": 1236458,
+        "duration_ns": 17945792,
+        "busy_ns": 2708,
+        "polls": 2,
+        "state": "completed"
+      },
+      {
+        "id": 4,
+        "parent": 2,
+        "name": "rust_tasks::pipeline::load",
+        "file": "src/main.rs",
+        "line": 6,
+        "start_ns": 1241708,
+        "duration_ns": 17909959,
+        "busy_ns": 2334,
+        "polls": 2,
+        "state": "completed"
+      }
+    ],
+    "sources": {
+      "src/main.rs": "use baseline_profiler::{Recorder, track_task};\nuse baseline_profiler_macros::profile;\n\n#[profile]\nmod pipeline {\n    pub async fn load(offset: u32) -> u32 {\n        tokio::time::sleep(std::time::Duration::from_millis(12)).await;\n        sum(offset)\n    }\n\n    fn sum(offset: u32) -> u32 {\n        (offset..offset + 32).sum()\n    }\n\n    pub fn combine(left: u32, right: u32) -> u32 {\n        left + right\n    }\n}\n\n#[tokio::main(worker_threads = 2)]\nasync fn main() -> Result<(), Box<dyn std::error::Error>> {\n    let run = Recorder::new(\"async-report\")?;\n    run.source(include_str!(\"main.rs\"))?;\n    let result = run\n        .task(\"report\", async {\n            let left = tokio::spawn(track_task(\"left\", pipeline::load(1)));\n            let right = tokio::spawn(track_task(\"right\", pipeline::load(33)));\n            Ok::<_, tokio::task::JoinError>(pipeline::combine(left.await?, right.await?))\n        })?\n        .await?;\n    run.metric(\"total\", result)?;\n    run.finish()?.save_new(\"tasks.json\")?;\n    println!(\"total={result}\");\n    Ok(())\n}\n"
+    },
+    "series": [],
+    "dropped": 0
+  }
+}

@@ -1,0 +1,13 @@
+[package]
+name = "rust-tasks"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+baseline-profiler = { path = "../../crates/baseline-profiler", features = ["auto"] }
+baseline-profiler-macros = { path = "../../crates/baseline-profiler-macros" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+
+[dev-dependencies]
+serde_json = "1"
