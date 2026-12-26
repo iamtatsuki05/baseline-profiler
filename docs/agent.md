@@ -22,7 +22,7 @@ Comparison returns points, explicit excluded IDs and reasons, and `unverified`. 
 prof plan --input runs.json --base 41 --grid grid.json --json
 ```
 
-`grid.json` is an object such as `{"workers":[4,8,12],"quality":[80,90]}`. The command keeps every base argument outside the grid, deduplicates numeric equivalents while preserving string/number/bool types, and rejects more than 256 combinations before expansion. Each candidate is `succeeded`, `unrun`, or `retry_or_unresolved`. Only a successful record with matching project, all five context fields, and typed effective arguments can count as succeeded. Missing project or context never counts as prior success. The command does not generate an executable shell command because a summary record does not establish the original launch method.
+`grid.json` is an object such as `{"workers":[4,8,12],"quality":[80,90]}`. The command keeps every base argument outside the grid, deduplicates numeric equivalents while preserving string/number/bool types, and rejects more than 256 combinations before expansion. Each candidate is `succeeded`, `unrun`, or `retry_or_unresolved`. Records with capture status `completed` or existing status `succeeded` are successful. Only a successful record with matching project, all five context fields, and typed effective arguments can count as succeeded. Missing project or context never counts as prior success. The command does not generate an executable shell command because a summary record does not establish the original launch method.
 
 ## Handoff, next and verify
 

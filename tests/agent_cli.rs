@@ -26,7 +26,7 @@ fn local_confirmation_workflow_and_grid() {
     let grid = dir.join("grid.json");
     let definition = json!({"unit":"ms","population":"fixed","aggregation":"median","window":"whole","direction":"lower"});
     let policy = json!({"schema":1,"pairs":6,"minimum_improvement":0.05,"confidence":0.95,"interval_method":"exact_binomial_order_statistics","metric_definition":definition});
-    let base = json!({"name":"base","args":{"workers":1},"metrics":{"time":100},"status":"succeeded","context":{"target":"demo","source_id":"v1","input_id":"i1","environment_id":"e1","measurement_id":"m1"}});
+    let base = json!({"name":"base","args":{"workers":1},"metrics":{"time":100},"status":"completed","context":{"target":"demo","source_id":"v1","input_id":"i1","environment_id":"e1","measurement_id":"m1"}});
     let mut candidate = base.clone();
     candidate["name"] = json!("candidate");
     candidate["args"]["workers"] = json!(2);

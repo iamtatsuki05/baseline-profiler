@@ -173,7 +173,7 @@ pub fn verify(handoff_path: &Path, comparison_path: &Path) -> Result<Value> {
             if !seen.insert(row["id"].to_string()) {
                 mismatches.push(format!("pairs.{index}.{side}: repeated measurement ID"));
             }
-            if run["status"] != "succeeded" {
+            if !successful(run) {
                 missing.push(format!("pairs.{index}.{side}.succeeded"));
             }
             if !complete_context(run) {
@@ -441,6 +441,21 @@ mod confirmation_tests {
         let (lo, hi, c) = median_interval(&values, 0.95).unwrap();
         assert_eq!((lo, hi), (6., 15.));
         assert!(c >= 0.95);
+    }
+    #[test]
+    fn collector_completed_status_is_eligible_for_confirmation() {
+        let temp = tempfile::tempdir().unwrap();
+        let (hp, cp, mut comparison) = fixtures(temp.path(), "lower", 80.);
+        for pair in comparison["pairs"].as_array_mut().unwrap() {
+            for side in ["base", "candidate"] {
+                pair[side]["run"]["status"] = json!("completed");
+            }
+        }
+        fs::write(&cp, serde_json::to_vec(&comparison).unwrap()).unwrap();
+        assert_eq!(verify(&hp, &cp).unwrap()["verdict"], "candidate");
+        comparison["pairs"][0]["base"]["run"]["status"] = json!("failed");
+        fs::write(&cp, serde_json::to_vec(&comparison).unwrap()).unwrap();
+        assert_eq!(verify(&hp, &cp).unwrap()["verdict"], "unverified");
     }
     #[test]
     fn directional_candidate_and_no_gain() {
