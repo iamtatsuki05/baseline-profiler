@@ -15,6 +15,8 @@ pub struct Counter(pub AtomicU64);
 pub struct Log {
     pub state: AtomicU64,
     pub base: AtomicU64,
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    pub primary: AtomicU64,
     pub wait_count: AtomicU64,
     pub wait_ns: AtomicU64,
     pub numerator: AtomicU64,
@@ -29,9 +31,21 @@ pub struct Queue {
 }
 pub const BYTES: usize = core::mem::size_of::<Log>();
 
-// The same thread must always return to its queue. Collisions share an
-// atomic reservation counter and never conflate thread identities.
-#[inline(always)]
-pub fn shard(tid: u64) -> usize {
-    (tid.wrapping_mul(0x9e3779b97f4a7c15) >> (64 - SHARDS.ilog2())) as usize
+impl Log {
+    #[inline(always)]
+    pub fn shard(&self, tid: u64) -> usize {
+        let hash = tid.wrapping_mul(0x9e3779b97f4a7c15);
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        {
+            if self.primary.load(core::sync::atomic::Ordering::Relaxed) == tid {
+                return 0;
+            }
+            // Reserve lane zero for the thread that initialized the probe.
+            1 + (((hash >> 32) * (SHARDS as u64 - 1)) >> 32) as usize
+        }
+        #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+        {
+            (hash >> (64 - SHARDS.ilog2())) as usize
+        }
+    }
 }

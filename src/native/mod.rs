@@ -210,7 +210,6 @@ pub fn run(args: Args) -> Result<i32> {
         return Err(format!("output already exists: {}", output.display()).into());
     }
     let opts = &args.command[1..];
-    let (root, target) = workspace(opts)?;
     let config = cargo_config2::Config::load()?;
     if config
         .build
@@ -241,7 +240,14 @@ pub fn run(args: Args) -> Result<i32> {
     }
     let mut version_cmd = Command::new(&rustc);
     version_cmd.arg("-vV");
-    let version = checked(version_cmd)?;
+    let (meta, version, tool) = std::thread::scope(|scope| {
+        let version = scope.spawn(|| checked(version_cmd).map_err(|err| err.to_string()));
+        let tool = scope.spawn(|| symbols::check().map_err(|err| err.to_string()));
+        let meta = workspace(opts);
+        (meta, version.join().unwrap(), tool.join().unwrap())
+    });
+    let (root, target) = meta?;
+    let version = version?;
     let host = version
         .lines()
         .find_map(|s| s.strip_prefix("host: "))
@@ -266,7 +272,7 @@ pub fn run(args: Args) -> Result<i32> {
     {
         return Err("prof cargo cannot override a configured nonhost build target".into());
     }
-    symbols::check()?;
+    tool?;
     let dir = capture::scratch()?;
     let object = dir.0.join("probe.o");
     let exe = env::current_exe()?;
@@ -318,13 +324,19 @@ fn execute(dir: &Path, binary: &Path, params: &[OsString]) -> Result<i32> {
         .spawn()?;
     let monitor = (opts["system"] == true).then(|| crate::monitor::start(child.id(), start));
     let done = std::sync::atomic::AtomicBool::new(false);
-    let (status, duration, recording) = std::thread::scope(|scope| {
+    let (status, duration, recording, resolver) = std::thread::scope(|scope| {
         let reader = scope.spawn(|| channel.collect(origin, limit, &done));
+        let symbols = scope.spawn(|| symbols::Resolver::new(binary).map_err(|err| err.to_string()));
         let status = child.wait();
         let duration = start.elapsed().as_nanos() as u64;
         done.store(true, std::sync::atomic::Ordering::Release);
         reader.thread().unpark();
-        (status, duration, reader.join().unwrap())
+        (
+            status,
+            duration,
+            reader.join().unwrap(),
+            symbols.join().unwrap(),
+        )
     });
     let code = exit(status?);
     let series = monitor.map(|m| m.finish()).unwrap_or_default();
@@ -333,9 +345,12 @@ fn execute(dir: &Path, binary: &Path, params: &[OsString]) -> Result<i32> {
         130 => "interrupted",
         _ => "failed",
     });
-    let result = match recording {
-        Ok(capture) => report::save(binary, capture, &opts, duration, series),
-        Err(reason) => Err(reason.into()),
+    let result = match (recording, resolver) {
+        (Ok(capture), Ok(resolver)) => {
+            report::save(binary, capture, resolver, &opts, duration, series)
+        }
+        (Err(reason), _) => Err(reason.into()),
+        (_, Err(reason)) => Err(reason.into()),
     };
     if let Err(err) = result {
         eprintln!("prof: native capture failed: {err}");

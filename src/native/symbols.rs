@@ -45,7 +45,7 @@ fn frame(symbol: &str, position: &str, pc: u64) -> Frame {
 }
 
 #[cfg(target_os = "macos")]
-fn batch(binary: &Path, addresses: &[u64], _: u64) -> Result<Vec<Frame>> {
+fn batch(binary: &Path, addresses: &[u64]) -> Result<Vec<Frame>> {
     let mut cmd = Command::new(TOOL);
     cmd.args(["-offset", "-fullPath", "-o"]).arg(binary);
     cmd.args(addresses.iter().map(|a| format!("0x{a:x}")));
@@ -64,10 +64,9 @@ fn batch(binary: &Path, addresses: &[u64], _: u64) -> Result<Vec<Frame>> {
         .collect())
 }
 
-#[cfg(not(target_os = "macos"))]
-fn batch(binary: &Path, addresses: &[u64], base: u64) -> Result<Vec<Frame>> {
+#[cfg(windows)]
+fn batch(binary: &Path, addresses: &[u64]) -> Result<Vec<Frame>> {
     let mut cmd = Command::new(TOOL);
-    #[cfg(windows)]
     cmd.args([
         "--output-style=GNU",
         "--relative-address",
@@ -75,19 +74,18 @@ fn batch(binary: &Path, addresses: &[u64], base: u64) -> Result<Vec<Frame>> {
         "--obj",
     ])
     .arg(binary);
-    #[cfg(not(windows))]
-    cmd.args(["-f", "-e"]).arg(binary);
-    cmd.args(
-        addresses
-            .iter()
-            .map(|a| format!("0x{:x}", a.saturating_add(base))),
-    );
+    cmd.args(addresses.iter().map(|a| format!("0x{a:x}")));
     let output = checked(cmd)?;
+    pairs(&output, addresses, 0)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn pairs(output: &str, addresses: &[u64], skip: usize) -> Result<Vec<Frame>> {
     let lines: Vec<_> = output.lines().filter(|s| !s.is_empty()).collect();
-    if lines.len() != addresses.len() * 2 {
+    if lines.len() != (addresses.len() + skip) * 2 {
         return Err("unexpected native symbolizer output".into());
     }
-    Ok(lines
+    Ok(lines[skip * 2..]
         .as_chunks::<2>()
         .0
         .iter()
@@ -96,14 +94,56 @@ fn batch(binary: &Path, addresses: &[u64], base: u64) -> Result<Vec<Frame>> {
         .collect())
 }
 
-pub fn resolve(binary: &Path, pcs: Vec<u64>) -> Result<BTreeMap<u64, Frame>> {
-    // ELF executables with a fixed load address need link-time virtual addresses.
-    #[cfg(not(any(target_os = "macos", windows)))]
-    let base = {
+#[cfg(any(target_os = "macos", windows))]
+pub struct Resolver {
+    binary: PathBuf,
+}
+
+#[cfg(any(target_os = "macos", windows))]
+impl Resolver {
+    pub fn new(binary: &Path) -> Result<Self> {
+        Ok(Self {
+            binary: binary.to_owned(),
+        })
+    }
+    pub fn resolve(self, pcs: Vec<u64>) -> Result<BTreeMap<u64, Frame>> {
+        let mut out = BTreeMap::new();
+        for group in pcs.chunks(if cfg!(windows) { 512 } else { 4096 }) {
+            let frames = batch(&self.binary, group)?;
+            if frames.len() != group.len() {
+                return Err("incomplete native symbolization".into());
+            }
+            out.extend(group.iter().copied().zip(frames));
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+pub struct Resolver {
+    base: u64,
+    child: Option<std::process::Child>,
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+impl Drop for Resolver {
+    fn drop(&mut self) {
+        // The target or reader can fail before a report needs symbols.
+        if let Some(child) = &mut self.child {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+impl Resolver {
+    pub fn new(binary: &Path) -> Result<Self> {
+        use std::{io::Write, process::Stdio};
         let mut cmd = Command::new("readelf");
         cmd.env("LC_ALL", "C").args(["-lW"]).arg(binary);
-        let output = checked(cmd)?;
-        let addr = output
+        let headers = checked(cmd)?;
+        let base = headers
             .lines()
             .find_map(|line| {
                 let mut fields = line.split_whitespace();
@@ -114,17 +154,68 @@ pub fn resolve(binary: &Path, pcs: Vec<u64>) -> Result<BTreeMap<u64, Frame>> {
                 }
             })
             .ok_or("ELF image has no load segment")?;
-        u64::from_str_radix(addr.trim_start_matches("0x"), 16)?
-    };
-    #[cfg(any(target_os = "macos", windows))]
-    let base = 0;
-    let mut out = BTreeMap::new();
-    for group in pcs.chunks(if cfg!(windows) { 512 } else { 4096 }) {
-        let frames = batch(binary, group, base)?;
-        if frames.len() != group.len() {
-            return Err("incomplete native symbolization".into());
-        }
-        out.extend(group.iter().copied().zip(frames));
+        let base = u64::from_str_radix(base.trim_start_matches("0x"), 16)?;
+        let entry = headers
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("Entry point "))
+            .ok_or("ELF image has no entry point")?;
+        let entry = u64::from_str_radix(entry.trim().trim_start_matches("0x"), 16)?;
+        let child = Command::new(TOOL)
+            .args(["-f", "-e"])
+            .arg(binary)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let mut resolver = Self {
+            base,
+            child: Some(child),
+        };
+        // Query the ELF entry while the program is running to load debug info.
+        // This synthetic address is never included in the recording.
+        let input = resolver.child.as_mut().unwrap().stdin.as_mut().unwrap();
+        writeln!(input, "0x{entry:x}")?;
+        Ok(resolver)
     }
-    Ok(out)
+
+    pub fn resolve(mut self, pcs: Vec<u64>) -> Result<BTreeMap<u64, Frame>> {
+        use std::io::{BufWriter, Write};
+        let mut child = self.child.take().unwrap();
+        let mut input = BufWriter::new(child.stdin.take().unwrap());
+        let base = self.base;
+        // Both pipes may fill for large programs. Drain output as we send addresses.
+        let output = std::thread::scope(|scope| -> Result<_> {
+            let addresses = &pcs;
+            let writer = scope.spawn(move || -> std::io::Result<()> {
+                for pc in addresses {
+                    writeln!(input, "0x{:x}", pc.saturating_add(base))?;
+                }
+                input.flush()
+            });
+            let output = child.wait_with_output()?;
+            let written = writer.join().unwrap();
+            if !output.status.success() {
+                return Err(String::from_utf8_lossy(&output.stderr).into_owned().into());
+            }
+            written?;
+            Ok(String::from_utf8(output.stdout)?)
+        })?;
+        let frames = pairs(&output, &pcs, 1)?;
+        Ok(pcs.into_iter().zip(frames).collect())
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn warmup_is_excluded_and_partial_output_is_rejected() {
+        let lines = "entry\n??:?\nalpha\nsrc/main.rs:7\nbeta\nsrc/lib.rs:24\n";
+        let frames = pairs(lines, &[10, 20], 1).unwrap();
+        assert_eq!(frames[0].name, "alpha");
+        assert_eq!(frames[1].location, Some((PathBuf::from("src/lib.rs"), 24)));
+        assert!(pairs(lines, &[10, 20, 30], 1).is_err());
+        assert!(pairs(lines, &[10], 1).is_err());
+    }
 }

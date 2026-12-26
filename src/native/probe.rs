@@ -61,8 +61,9 @@ fn record(pc: u64) {
         return;
     }
     let tid = platform::thread();
-    let queue = &log.queues[channel::shard(tid)];
-    let index = queue.next.0.fetch_add(1, Ordering::Relaxed);
+    let lane = log.shard(tid);
+    let queue = &log.queues[lane];
+    let index = reserve(queue, lane);
     if index >= queue.consumed.0.load(Ordering::Acquire) + CAPACITY as u64
         && !wait_for_reader(log, queue, index)
     {
@@ -76,6 +77,27 @@ fn record(pc: u64) {
     slot[1].store(tid, Ordering::Relaxed);
     slot[2].store(pc, Ordering::Relaxed);
     slot[0].store(stamp, Ordering::Release);
+}
+
+#[inline(always)]
+fn reserve(queue: &channel::Queue, _lane: usize) -> u64 {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    if _lane == 0 {
+        // Only the initializing pthread writes this aligned counter. A single
+        // xadd cannot be interrupted halfway by a signal on that thread. Other
+        // CPUs only read the counter. The release store to the row publishes it.
+        let mut index = 1u64;
+        unsafe {
+            core::arch::asm!(
+                "xadd qword ptr [{next}], {index}",
+                next = in(reg) queue.next.0.as_ptr(),
+                index = inout(reg) index,
+                options(nostack),
+            );
+        }
+        return index;
+    }
+    queue.next.0.fetch_add(1, Ordering::Relaxed)
 }
 
 fn time_ns(log: &Log) -> Option<u64> {
@@ -93,6 +115,7 @@ fn fail(log: &Log) {
 }
 
 #[cold]
+#[cfg_attr(all(target_os = "linux", target_arch = "x86_64"), inline(never))]
 fn wait_for_reader(log: &Log, queue: &channel::Queue, index: u64) -> bool {
     // Bounded backpressure keeps a stalled or killed runner from hanging the
     // user's program. A stalled recording is rejected, never reported as whole.
@@ -141,6 +164,7 @@ fn wait_for_reader(log: &Log, queue: &channel::Queue, index: u64) -> bool {
 }
 
 #[cold]
+#[cfg_attr(all(target_os = "linux", target_arch = "x86_64"), inline(never))]
 fn initialize() -> bool {
     match STATE.compare_exchange(OFF, INITIALIZING, Ordering::AcqRel, Ordering::Acquire) {
         Ok(_) => (),
@@ -177,6 +201,8 @@ fn initialize() -> bool {
     log.numerator.store(numerator, Ordering::Relaxed);
     log.denominator.store(denominator, Ordering::Relaxed);
     log.base.store(platform::image_base(), Ordering::Relaxed);
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    log.primary.store(platform::thread(), Ordering::Relaxed);
     LOG.store(raw, Ordering::Relaxed);
     if STATE
         .compare_exchange(INITIALIZING, RUNNING, Ordering::Release, Ordering::Relaxed)

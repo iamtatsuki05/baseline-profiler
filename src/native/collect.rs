@@ -93,7 +93,7 @@ fn drain(log: &Log, origin: u64, limit: usize, done: &AtomicBool) -> Result<Capt
                 };
                 let time = ns.checked_sub(origin).ok_or("invalid native clock")?;
                 let tid = row[1].load(Ordering::Relaxed);
-                debug_assert_eq!(super::channel::shard(tid), lane);
+                debug_assert_eq!(log.shard(tid), lane);
                 let pc = row[2].load(Ordering::Relaxed);
                 capture.record(tid, pc, time)?;
                 row[0].store(0, Ordering::Relaxed);
@@ -236,7 +236,7 @@ impl Timeline {
     }
 }
 
-const DIRECT_SLOTS: usize = 256;
+const DIRECT_SLOTS: usize = 2048;
 
 fn slot(pc: u64) -> usize {
     (pc.wrapping_mul(0x9e3779b97f4a7c15) >> (64 - DIRECT_SLOTS.ilog2())) as usize
@@ -490,9 +490,26 @@ mod tests {
         }
     }
 
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn only_the_initial_thread_uses_the_single_writer_lane() {
+        use super::super::channel::SHARDS;
+        let dir = tempfile::tempdir().unwrap();
+        let queue = Channel::create(&dir.path().join("queue")).unwrap();
+        let log = queue.log();
+        log.primary.store(0x1000, Ordering::Relaxed);
+        assert_eq!(log.shard(0x1000), 0);
+        let mut occupied = [false; SHARDS];
+        for tid in (0x2000..0x100000).step_by(4096) {
+            let lane = log.shard(tid);
+            assert!((1..SHARDS).contains(&lane));
+            occupied[lane] = true;
+        }
+        assert!(occupied[1..].iter().all(|&used| used));
+    }
+
     #[test]
     fn colliding_threads_and_reversed_queue_order_preserve_times() {
-        use super::super::channel::shard;
         let dir = tempfile::tempdir().unwrap();
         let q = Channel::create(&dir.path().join("queue")).unwrap();
         let log = q.log();
@@ -500,8 +517,8 @@ mod tests {
         log.denominator.store(1, Ordering::Relaxed);
         log.state.store(ACTIVE, Ordering::Release);
         let a = 1;
-        let b = (2..100).find(|&t| shard(t) == shard(a)).unwrap();
-        let c = (2..100).find(|&t| shard(t) > shard(a)).unwrap();
+        let b = (2..100).find(|&t| log.shard(t) == log.shard(a)).unwrap();
+        let c = (2..100).find(|&t| log.shard(t) > log.shard(a)).unwrap();
         for (tid, pc, stamp) in [
             (a, 100, 12),
             (b, 101, 14),
@@ -512,7 +529,7 @@ mod tests {
             (c, 103, 1),
             (c, 0, 10),
         ] {
-            let queue = &log.queues[shard(tid)];
+            let queue = &log.queues[log.shard(tid)];
             let i = queue.next.0.fetch_add(1, Ordering::Relaxed);
             let row = &queue.rows[i as usize];
             row[1].store(tid, Ordering::Relaxed);

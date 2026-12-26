@@ -25,8 +25,9 @@ fn main() {
     assert_eq!(args[1], "argument with spaces");
     std::fs::write("ran.marker", "ran").unwrap();
     if args[2]=="long" {
-        let workers: Vec<_> = (0..3).map(|_|std::thread::spawn(|| (0..25_000).map(pipeline).sum::<u64>())).collect();
-        let total=workers.into_iter().map(|worker|worker.join().unwrap()).sum::<u64>();
+        let run = || (0..25_000).map(pipeline).sum::<u64>();
+        let workers: Vec<_> = (0..9).map(|_| std::thread::spawn(run)).collect();
+        let total = run() + workers.into_iter().map(|worker| worker.join().unwrap()).sum::<u64>();
         println!("{}",finalize(total));
         return;
     }
@@ -311,7 +312,8 @@ fn cargo_capture_preserves_program_behavior_and_records_dependency_calls() {
         "long",
     ]);
     success(&long);
-    let expected = 3u64 * 25_000 * (25_000 + 2);
+    // The initial thread wraps its own queue and nine workers force shared reservations.
+    let expected = 10u64 * 25_000 * (25_000 + 2);
     assert_eq!(
         String::from_utf8_lossy(&long.stdout).trim(),
         (expected ^ 0x55).to_string()
@@ -326,8 +328,8 @@ fn cargo_capture_preserves_program_behavior_and_records_dependency_calls() {
     assert_eq!(p["summary"]["incomplete_calls"], 0);
     assert_eq!(named(events, "finalize").len(), 1);
     assert_eq!(p["summary"]["lost_transitions"], 0);
-    assert!(p["summary"]["threads"].as_u64().unwrap() >= 4);
-    assert!(p["summary"]["total_calls"].as_u64().unwrap() > 225_000);
+    assert!(p["summary"]["threads"].as_u64().unwrap() >= 10);
+    assert!(p["summary"]["total_calls"].as_u64().unwrap() > 750_000);
     let hotspots = fixture.prof(&[
         "hotspots",
         "--input",
@@ -344,7 +346,7 @@ fn cargo_capture_preserves_program_behavior_and_records_dependency_calls() {
             .iter()
             .map(|row| row["recorded_count"].as_u64().unwrap())
             .sum();
-        assert_eq!(count, 75_000, "whole-run count for {name}");
+        assert_eq!(count, 250_000, "whole-run count for {name}");
     }
 }
 
