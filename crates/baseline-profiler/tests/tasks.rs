@@ -289,3 +289,103 @@ fn context_only_polls_still_reject_out_of_order_guards() -> io::Result<()> {
     assert!(other.finish().is_err());
     Ok(())
 }
+
+#[test]
+fn task_limit_preserves_automatic_context_and_restores_polling_parent() -> io::Result<()> {
+    let r = Recorder::new("task limit")?;
+    for _ in 0..19_999 {
+        drop(r.task("unpolled", pending::<()>())?);
+    }
+    let root = r.task("root", async {
+        track_task("omitted", async {
+            drop(baseline_profiler::__private::enter("nested", "test.rs", 1));
+        })
+        .await;
+        drop(baseline_profiler::__private::enter(
+            "restored", "test.rs", 1,
+        ));
+        let child = track_task("migrated", async {
+            drop(baseline_profiler::__private::enter("worker", "test.rs", 1));
+            twice().await;
+            drop(baseline_profiler::__private::enter("resumed", "test.rs", 1));
+        });
+        (child,)
+    })?;
+    let Poll::Ready((child,)) = step(pin!(root)) else {
+        panic!()
+    };
+    let error = match r.task("manual overflow", pending::<()>()) {
+        Err(error) => error,
+        Ok(_) => panic!("manual task must report capacity exhaustion"),
+    };
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    assert_eq!(error.to_string(), "recording task limit reached");
+    let mut child = Box::pin(child);
+    let mut child = thread::spawn(move || {
+        assert!(step(child.as_mut()).is_pending());
+        assert!(baseline_profiler::__private::enter("leaked", "test.rs", 1).is_none());
+        child
+    })
+    .join()
+    .unwrap();
+    assert_eq!(step(child.as_mut()), Poll::Ready(()));
+    drop(child);
+    assert!(baseline_profiler::__private::enter("leaked", "test.rs", 1).is_none());
+    let v = serde_json::to_value(r.finish()?)?;
+    assert_eq!(v["profile"]["tasks"].as_array().unwrap().len(), 20_000);
+    assert_eq!(v["profile"]["dropped"], 3);
+    let events = v["profile"]["events"].as_array().unwrap();
+    assert_eq!(events.len(), 5);
+    let event = |name| events.iter().find(|e| e["name"] == name).unwrap();
+    assert!(event("nested")["task_id"].is_null());
+    assert_eq!(event("nested")["parent"], event("root")["id"]);
+    assert_eq!(event("restored")["task_id"], 19_999);
+    assert_eq!(event("restored")["parent"], event("root")["id"]);
+    for name in ["worker", "resumed"] {
+        assert!(event(name)["task_id"].is_null());
+        assert!(event(name)["parent"].is_null());
+    }
+    assert_ne!(event("worker")["thread"], event("resumed")["thread"]);
+    Ok(())
+}
+
+#[test]
+fn omitted_macro_async_context_survives_panic_and_restores_other_recorder() -> io::Result<()> {
+    let r = Recorder::new("macro task limit")?;
+    for _ in 0..20_000 {
+        drop(r.task("unpolled", pending::<()>())?);
+    }
+    let child = r.scope(|| {
+        baseline_profiler::__private::instrument("macro async", "test.rs", 1, async {
+            drop(baseline_profiler::__private::enter(
+                "before panic",
+                "test.rs",
+                1,
+            ));
+            panic!("sentinel");
+        })
+    });
+    let other = Recorder::new("other")?;
+    other.scope(|| {
+        let _parent = other.span("other parent").unwrap();
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| step(pin!(child)))).is_err()
+        );
+        drop(baseline_profiler::__private::enter(
+            "restored", "test.rs", 1,
+        ));
+    });
+    let v = serde_json::to_value(r.finish()?)?;
+    assert_eq!(v["profile"]["dropped"], 1);
+    let events = v["profile"]["events"].as_array().unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["name"], "before panic");
+    assert!(events[0]["task_id"].is_null());
+    assert!(events[0]["parent"].is_null());
+    let v = serde_json::to_value(other.finish()?)?;
+    let events = v["profile"]["events"].as_array().unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[1]["name"], "restored");
+    assert_eq!(events[1]["parent"], 0);
+    Ok(())
+}
