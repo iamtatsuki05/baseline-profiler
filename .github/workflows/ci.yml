@@ -48,6 +48,7 @@ jobs:
           "$RUNNER_TEMP/clock-tests"
       - name: Check trace loss detection and boundary clock witnesses
         run: |
+          python -B -m unittest discover -s research/native/hardware -p test_bench.py
           python -B -m unittest discover -s research/native/hardware/pt
           python -B research/native/hardware/pt/stamped.py --transport control
       - name: Check QA evaluation logic without model downloads

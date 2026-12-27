@@ -1,0 +1,298 @@
+--- a/src/native/channel.rs
++++ b/src/native/channel.rs
+@@ -3,8 +3,9 @@
+ use core::sync::atomic::AtomicU64;
+
+ pub const SHARDS: usize = 8;
++pub const DEDICATED: usize = 5;
+ pub const CAPACITY: usize = 32_768;
+-pub const READY: u64 = 0x50524f4636;
++pub const READY: u64 = 0x50524f4641;
+ pub const ACTIVE: u64 = READY + 1;
+ pub const FAILED: u64 = READY + 2;
+
+@@ -16,7 +17,7 @@
+     pub state: AtomicU64,
+     pub base: AtomicU64,
+     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+-    pub primary: AtomicU64,
++    pub owners: [AtomicU64; DEDICATED],
+     pub wait_count: AtomicU64,
+     pub wait_ns: AtomicU64,
+     pub numerator: AtomicU64,
+@@ -34,15 +35,45 @@
+
+ impl Log {
+     #[inline(always)]
++    pub fn claim_shard(&self, tid: u64) -> usize {
++        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
++        {
++            use core::sync::atomic::Ordering::Relaxed;
++            if self.owners[0].load(Relaxed) == tid {
++                return 0;
++            }
++            // Claims are permanent and visited in order. A reentrant hook can
++            // claim the current vacancy first; the resumed CAS then finds its
++            // own ID, instead of assigning that pthread a second queue.
++            for lane in 1..DEDICATED {
++                let owner = &self.owners[lane];
++                let current = owner.load(Relaxed);
++                if current == tid {
++                    return lane;
++                }
++                if current == 0 {
++                    match owner.compare_exchange(0, tid, Relaxed, Relaxed) {
++                        Ok(_) => return lane,
++                        Err(found) if found == tid => return lane,
++                        Err(_) => (),
++                    }
++                }
++            }
++        }
++        self.shard(tid)
++    }
++
++    #[inline(always)]
+     pub fn shard(&self, tid: u64) -> usize {
+         let hash = tid.wrapping_mul(0x9e3779b97f4a7c15);
+         #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+         {
+-            if self.primary.load(core::sync::atomic::Ordering::Relaxed) == tid {
+-                return 0;
++            for (lane, owner) in self.owners.iter().enumerate() {
++                if owner.load(core::sync::atomic::Ordering::Relaxed) == tid {
++                    return lane;
++                }
+             }
+-            // Reserve lane zero for the thread that initialized the probe.
+-            1 + (((hash >> 32) * (SHARDS as u64 - 1)) >> 32) as usize
++            DEDICATED + (((hash >> 32) * (SHARDS - DEDICATED) as u64) >> 32) as usize
+         }
+         #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+         {
+@@ -63,7 +94,7 @@
+
+ #[inline(always)]
+ pub fn single_writer(lane: usize) -> bool {
+-    cfg!(all(target_os = "linux", target_arch = "x86_64")) && lane == 0
++    cfg!(all(target_os = "linux", target_arch = "x86_64")) && lane < DEDICATED
+ }
+
+ impl Queue {
+--- a/src/native/collect.rs
++++ b/src/native/collect.rs
+@@ -68,7 +68,7 @@
+     let tid = match thread {
+         Some(value) => value.load(Ordering::Relaxed),
+         #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+-        None => log.primary.load(Ordering::Relaxed),
++        None => log.owners[lane].load(Ordering::Relaxed),
+         #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+         None => unreachable!(),
+     };
+@@ -592,20 +592,102 @@
+
+     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+     #[test]
+-    fn only_the_initial_thread_uses_the_single_writer_lane() {
++    fn initial_and_first_four_workers_keep_their_single_writer_lanes() {
+         use super::super::channel::SHARDS;
+         let dir = tempfile::tempdir().unwrap();
+         let queue = Channel::create(&dir.path().join("queue")).unwrap();
+         let log = queue.log();
+-        log.primary.store(0x1000, Ordering::Relaxed);
++        log.owners[0].store(0x1000, Ordering::Relaxed);
++        for (lane, tid) in (0x2000..=0x5000).step_by(4096).enumerate() {
++            assert_eq!(log.claim_shard(tid), lane + 1);
++            assert_eq!(log.claim_shard(tid), lane + 1);
++        }
+         assert_eq!(log.shard(0x1000), 0);
+         let mut occupied = [false; SHARDS];
+-        for tid in (0x2000..0x100000).step_by(4096) {
+-            let lane = log.shard(tid);
+-            assert!((1..SHARDS).contains(&lane));
++        for tid in (0x6000..0x100000).step_by(4096) {
++            let lane = log.claim_shard(tid);
++            assert_eq!(log.shard(tid), lane);
++            assert!((super::super::channel::DEDICATED..SHARDS).contains(&lane));
+             occupied[lane] = true;
+         }
+-        assert!(occupied[1..].iter().all(|&used| used));
++        assert!(
++            occupied[super::super::channel::DEDICATED..]
++                .iter()
++                .all(|&used| used)
++        );
++        for (lane, tid) in (0x1000..=0x5000).step_by(4096).enumerate() {
++            assert_eq!(log.claim_shard(tid), lane);
++        }
++    }
++
++    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
++    #[test]
++    fn concurrent_claims_remain_unique_and_permanent() {
++        use super::super::channel::{DEDICATED, SHARDS};
++        let dir = tempfile::tempdir().unwrap();
++        let q = Channel::create(&dir.path().join("queue")).unwrap();
++        let log = q.log();
++        log.owners[0].store(1000, Ordering::Relaxed);
++        let barrier = std::sync::Barrier::new(32);
++        let assigned = std::thread::scope(|scope| {
++            let handles: Vec<_> = (1..=32)
++                .map(|tid| {
++                    let barrier = &barrier;
++                    scope.spawn(move || {
++                        barrier.wait();
++                        let lane = log.claim_shard(tid);
++                        for _ in 0..1000 {
++                            assert_eq!(log.claim_shard(tid), lane);
++                            assert_eq!(log.shard(tid), lane);
++                        }
++                        (tid, lane)
++                    })
++                })
++                .collect();
++            handles
++                .into_iter()
++                .map(|h| h.join().unwrap())
++                .collect::<Vec<_>>()
++        });
++        for lane in 1..DEDICATED {
++            let owners: Vec<_> = assigned.iter().filter(|(_, at)| *at == lane).collect();
++            assert_eq!(owners.len(), 1);
++            assert_eq!(log.owners[lane].load(Ordering::Relaxed), owners[0].0);
++        }
++        assert_eq!(
++            assigned
++                .iter()
++                .filter(|(_, lane)| *lane >= DEDICATED)
++                .count(),
++            28
++        );
++        assert!(assigned.iter().all(|(_, lane)| (1..SHARDS).contains(lane)));
++        assert_eq!(log.claim_shard(1000), 0);
++    }
++
++    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
++    #[test]
++    fn every_dedicated_lane_reads_its_owner_across_wraps() {
++        use super::super::channel::{CAPACITY, DEDICATED};
++        let dir = tempfile::tempdir().unwrap();
++        let q = Channel::create(&dir.path().join("queue")).unwrap();
++        let log = q.log();
++        log.owners[0].store(1000, Ordering::Relaxed);
++        for tid in 1001..1000 + DEDICATED as u64 {
++            assert_eq!(log.claim_shard(tid), (tid - 1000) as usize);
++        }
++        for lap in 0..3 {
++            for lane in 0..DEDICATED {
++                let index = lap * CAPACITY as u64;
++                assert_eq!(read(log, lane, index), None);
++                // The slot omits the supplied per-event ID, using its immutable owner.
++                log.queues[lane].publish(lane, index, 9999, 12, index + 1);
++                assert_eq!(
++                    read(log, lane, index),
++                    Some((index + 1, 1000 + lane as u64, 12))
++                );
++            }
++        }
+     }
+
+     #[test]
+@@ -618,6 +700,7 @@
+         log.state.store(ACTIVE, Ordering::Release);
+         let a = 1;
+         let b = (2..100).find(|&t| log.shard(t) == log.shard(a)).unwrap();
++        assert!(!super::super::channel::single_writer(log.shard(a)));
+         let c = (2..100).find(|&t| log.shard(t) > log.shard(a)).unwrap();
+         for (tid, pc, stamp) in [
+             (a, 100, 12),
+@@ -684,6 +767,7 @@
+         let a = 1;
+         let lane = log.shard(a);
+         let b = (2..100).find(|&tid| log.shard(tid) == lane).unwrap();
++        assert!(!super::super::channel::single_writer(lane));
+         let queue = &log.queues[lane];
+         let mut reference = Capture::new(50);
+         let rows = [
+--- a/src/native/probe.rs
++++ b/src/native/probe.rs
+@@ -65,13 +65,13 @@
+         0
+     };
+     let tid = platform::thread();
+-    let lane = log.shard(tid);
++    let lane = log.claim_shard(tid);
+     // The dedicated producer never needs a thread ID after choosing its
+     // queue. Keep it out of the clock call's live register set.
+     if channel::single_writer(lane) {
+-        submit::<true, EXIT>(log, &log.queues[0], tid, pc, exit_stamp);
++        submit::<true, EXIT>(log, &log.queues[lane], lane, tid, pc, exit_stamp);
+     } else {
+-        submit::<false, EXIT>(log, &log.queues[lane], tid, pc, exit_stamp);
++        submit::<false, EXIT>(log, &log.queues[lane], lane, tid, pc, exit_stamp);
+     }
+ }
+
+@@ -79,12 +79,13 @@
+ fn submit<const PRIMARY: bool, const EXIT: bool>(
+     log: &Log,
+     queue: &channel::Queue,
++    lane: usize,
+     tid: u64,
+     pc: u64,
+     exit_stamp: u64,
+ ) {
+     let index = reserve(queue, PRIMARY);
+-    if !has_room::<PRIMARY>(log, queue, index) {
++    if !has_room::<PRIMARY>(log, queue, lane, index) {
+         return;
+     }
+     // Put the address in place before the entry clock read. Only the
+@@ -109,17 +110,22 @@
+ }
+
+ #[inline(always)]
+-fn has_room<const PRIMARY: bool>(log: &Log, queue: &channel::Queue, index: u64) -> bool {
++fn has_room<const PRIMARY: bool>(
++    log: &Log,
++    queue: &channel::Queue,
++    lane: usize,
++    index: u64,
++) -> bool {
+     // A stale local bound can only trigger an earlier acquire. Only the
+-    // initial pthread uses this cache, including its reentrant reservations.
+-    static LIMIT: core::sync::atomic::AtomicU64 =
+-        core::sync::atomic::AtomicU64::new(CAPACITY as u64);
+-    if PRIMARY && index < LIMIT.load(Ordering::Relaxed) {
++    // owner pthread uses its cache, including its reentrant reservations.
++    static LIMIT: [core::sync::atomic::AtomicU64; channel::DEDICATED] =
++        [const { core::sync::atomic::AtomicU64::new(CAPACITY as u64) }; channel::DEDICATED];
++    if PRIMARY && index < LIMIT[lane].load(Ordering::Relaxed) {
+         return true;
+     }
+     let limit = queue.consumed.0.load(Ordering::Acquire) + CAPACITY as u64;
+     if PRIMARY {
+-        LIMIT.store(limit, Ordering::Relaxed);
++        LIMIT[lane].store(limit, Ordering::Relaxed);
+     }
+     index < limit || wait_for_reader(log, queue, index)
+ }
+@@ -128,7 +134,7 @@
+ fn reserve(queue: &channel::Queue, _primary: bool) -> u64 {
+     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+     if _primary {
+-        // Only the initializing pthread writes this aligned counter. A single
++        // Only the owner pthread writes this aligned counter. A single
+         // xadd cannot be interrupted halfway by a signal on that thread. Other
+         // CPUs only read the counter. The release store to the row publishes it.
+         let mut index = 1u64;
+@@ -259,7 +265,7 @@
+     log.denominator.store(denominator, Ordering::Relaxed);
+     log.base.store(platform::image_base(), Ordering::Relaxed);
+     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+-    log.primary.store(platform::thread(), Ordering::Relaxed);
++    log.owners[0].store(platform::thread(), Ordering::Relaxed);
+     LOG.store(raw, Ordering::Relaxed);
+     if STATE
+         .compare_exchange(INITIALIZING, RUNNING, Ordering::Release, Ordering::Relaxed)

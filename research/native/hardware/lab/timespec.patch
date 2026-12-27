@@ -1,0 +1,238 @@
+--- a/src/native/channel.rs
++++ b/src/native/channel.rs
+@@ -4,7 +4,7 @@
+
+ pub const SHARDS: usize = 8;
+ pub const CAPACITY: usize = 32_768;
+-pub const READY: u64 = 0x50524f4636;
++pub const READY: u64 = 0x50524f4642;
+ pub const ACTIVE: u64 = READY + 1;
+ pub const FAILED: u64 = READY + 2;
+
+@@ -27,9 +27,48 @@
+ pub struct Queue {
+     pub next: Counter,
+     pub consumed: Counter,
+-    rows: [[AtomicU64; 2]; CAPACITY],
++    rows: [[AtomicU64; ROW_WORDS]; CAPACITY],
+     threads: [AtomicU64; CAPACITY],
+ }
++#[cfg(target_os = "linux")]
++const ROW_WORDS: usize = 3;
++#[cfg(not(target_os = "linux"))]
++const ROW_WORDS: usize = 2;
++
++#[cfg(not(target_os = "linux"))]
++pub type Stamp = u64;
++
++#[cfg(target_os = "linux")]
++#[derive(Clone, Copy, Default)]
++pub struct Stamp {
++    pub seconds: u64,
++    pub nanos: u64,
++}
++
++#[cfg(target_os = "linux")]
++impl Stamp {
++    #[inline(always)]
++    pub fn new(seconds: i64, nanos: i64) -> Option<Self> {
++        // Keep the full non-negative ktime_t range without multiplying in the hook.
++        const LAST_SECOND: u64 = i64::MAX as u64 / 1_000_000_000;
++        const LAST_NANO: u64 = i64::MAX as u64 % 1_000_000_000;
++        let seconds = seconds as u64;
++        let nanos = nanos as u64;
++        if nanos >= 1_000_000_000
++            || seconds > LAST_SECOND
++            || (seconds == LAST_SECOND && nanos > LAST_NANO)
++        {
++            return None;
++        }
++        Some(Self { seconds, nanos })
++    }
++
++    #[inline(always)]
++    pub fn nanoseconds(self) -> u64 {
++        self.seconds * 1_000_000_000 + self.nanos
++    }
++}
++
+ pub const BYTES: usize = core::mem::size_of::<Log>();
+
+ impl Log {
+@@ -51,7 +90,7 @@
+     }
+ }
+
+-// On Linux the high bit of a non-negative ktime_t is free. The phase
++// On Linux the high bit of the nanoseconds field is free. The phase
+ // alternates every lap and starts at one so zero-filled slots are empty.
+ // A producer cannot lap an unconsumed row: consumed is released only after
+ // all its fields have been read.
+@@ -68,8 +107,43 @@
+
+ impl Queue {
+     #[inline(always)]
+-    pub fn slot(&self, index: u64, primary: bool) -> (&[AtomicU64; 2], Option<&AtomicU64>) {
++    pub fn slot(&self, index: u64, primary: bool) -> (&[AtomicU64; ROW_WORDS], Option<&AtomicU64>) {
+         let at = index as usize % CAPACITY;
+         (&self.rows[at], (!primary).then_some(&self.threads[at]))
+     }
+ }
++
++#[cfg(all(test, target_os = "linux"))]
++mod tests {
++    use super::Stamp;
++
++    #[test]
++    fn raw_timespec_preserves_the_full_nonnegative_ktime_range() {
++        for ns in [
++            0,
++            999_999_999,
++            1_000_000_000,
++            ((1u64 << 33) - 1) * 1_000_000_000 + 999_999_999,
++            (1u64 << 33) * 1_000_000_000,
++            i64::MAX as u64,
++        ] {
++            let stamp =
++                Stamp::new((ns / 1_000_000_000) as i64, (ns % 1_000_000_000) as i64).unwrap();
++            assert_eq!(stamp.nanoseconds(), ns);
++        }
++    }
++
++    #[test]
++    fn invalid_or_out_of_range_timespec_is_rejected_without_overflow() {
++        for (seconds, nanos) in [
++            (-1, 0),
++            (0, -1),
++            (0, 1_000_000_000),
++            (i64::MAX / 1_000_000_000, i64::MAX % 1_000_000_000 + 1),
++            (i64::MAX / 1_000_000_000 + 1, 0),
++            (i64::MAX, i64::MAX),
++        ] {
++            assert!(Stamp::new(seconds, nanos).is_none());
++        }
++    }
++}
+--- a/src/native/collect.rs
++++ b/src/native/collect.rs
+@@ -59,7 +59,11 @@
+         if (stamp & (1 << 63)) != super::channel::phase(index) {
+             return None;
+         }
+-        stamp & !(1 << 63)
++        super::channel::Stamp {
++            seconds: row[2].load(Ordering::Relaxed),
++            nanos: stamp & !(1 << 63),
++        }
++        .nanoseconds()
+     };
+     #[cfg(not(target_os = "linux"))]
+     if stamp == 0 {
+@@ -473,8 +477,43 @@
+             }
+             row[1].store(pc, Ordering::Relaxed);
+             #[cfg(target_os = "linux")]
+-            let stamp = stamp | super::super::channel::phase(index);
++            let stamp = {
++                row[2].store(stamp / 1_000_000_000, Ordering::Relaxed);
++                stamp % 1_000_000_000 | super::super::channel::phase(index)
++            };
+             row[0].store(stamp, Ordering::Release);
++        }
++    }
++
++    #[cfg(target_os = "linux")]
++    #[test]
++    fn raw_timespec_fields_are_hidden_until_publication() {
++        use super::super::channel::{CAPACITY, phase, single_writer};
++        let dir = tempfile::tempdir().unwrap();
++        let q = Channel::create(&dir.path().join("queue")).unwrap();
++        let log = q.log();
++        let tid = 0x1234;
++        let lane = log.shard(tid);
++        let queue = &log.queues[lane];
++        for (lap, stamp) in [
++            999_999_999,
++            1_000_000_000,
++            (1u64 << 33) * 1_000_000_000,
++            i64::MAX as u64,
++        ]
++        .into_iter()
++        .enumerate()
++        {
++            let index = lap as u64 * CAPACITY as u64;
++            let (row, thread) = queue.slot(index, single_writer(lane));
++            row[1].store(123, Ordering::Relaxed);
++            row[2].store(stamp / 1_000_000_000, Ordering::Relaxed);
++            if let Some(thread) = thread {
++                thread.store(tid, Ordering::Relaxed);
++            }
++            assert_eq!(read(log, lane, index), None);
++            row[0].store(stamp % 1_000_000_000 | phase(index), Ordering::Release);
++            assert_eq!(read(log, lane, index), Some((stamp, tid, 123)));
+         }
+     }
+
+--- a/src/native/probe.rs
++++ b/src/native/probe.rs
+@@ -62,7 +62,7 @@
+         };
+         stamp
+     } else {
+-        0
++        channel::Stamp::default()
+     };
+     let tid = platform::thread();
+     let lane = log.shard(tid);
+@@ -81,7 +81,7 @@
+     queue: &channel::Queue,
+     tid: u64,
+     pc: u64,
+-    exit_stamp: u64,
++    exit_stamp: channel::Stamp,
+ ) {
+     let index = reserve(queue, PRIMARY);
+     if !has_room::<PRIMARY>(log, queue, index) {
+@@ -104,7 +104,10 @@
+         stamp
+     };
+     #[cfg(target_os = "linux")]
+-    let stamp = stamp | channel::phase(index);
++    let stamp = {
++        row[2].store(stamp.seconds, Ordering::Relaxed);
++        stamp.nanos | channel::phase(index)
++    };
+     row[0].store(stamp, Ordering::Release);
+ }
+
+@@ -146,8 +149,11 @@
+ }
+
+ fn time_ns(log: &Log) -> Option<u64> {
++    let stamp = platform::stamp()?;
++    #[cfg(target_os = "linux")]
++    let stamp = stamp.nanoseconds();
+     Some(scale::nanoseconds(
+-        platform::stamp()?,
++        stamp,
+         log.numerator.load(Ordering::Relaxed),
+         log.denominator.load(Ordering::Relaxed),
+     ))
+@@ -380,15 +386,14 @@
+         pub fn timebase() -> Option<(u64, u64)> {
+             Some((1, 1))
+         }
+-        pub fn stamp() -> Option<u64> {
++        pub fn stamp() -> Option<channel::Stamp> {
+             let mut stamp = core::mem::MaybeUninit::<Timespec>::uninit();
+             if unsafe { clock_gettime(1, stamp.as_mut_ptr()) } != 0 {
+                 return None;
+             }
+             // CLOCK_MONOTONIC initializes both fields on success.
+             let stamp = unsafe { stamp.assume_init() };
+-            let ns = stamp.seconds as u64 * 1_000_000_000 + stamp.nanos as u64;
+-            (ns <= i64::MAX as u64).then_some(ns)
++            channel::Stamp::new(stamp.seconds as i64, stamp.nanos as i64)
+         }
+
+         pub fn base() -> u64 {
