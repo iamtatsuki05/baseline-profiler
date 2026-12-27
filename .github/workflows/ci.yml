@@ -38,6 +38,17 @@ jobs:
         run: |
           rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
           rustup default 1.100.1
+      - &rust-cache
+        name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: 'false'
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          workspaces: |
+            .
+            crates/baseline-profiler
+            crates/baseline-profiler-macros
+            examples/rust-tasks
       - name: Set up uv for Python checks
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -104,6 +115,7 @@ jobs:
         run: |
           rustup toolchain install 1.100.1 --profile minimal
           rustup default 1.100.1
+      - *rust-cache
       - name: Build embedded and offline viewers
         working-directory: web
         run: bun install --frozen-lockfile && bun run build && bun run offline
