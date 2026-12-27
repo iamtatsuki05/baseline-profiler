@@ -13,62 +13,12 @@ import { QaReplay } from './qa'
 import { Tasks } from './tasks'
 import { Hotspots, rankFunctions } from './hotspots'
 import { profileIndex, sourceIndex, timelineDetail } from './profile-index'
+import { compileRunFilter, formatDelta, formatNumber as number, formatValue as value } from './run-values'
 import './console.css'
 
 type Page = 'Runs' | 'Profile' | 'System' | 'QA'
 type View = 'Timeline' | 'Hotspots' | 'Calls' | 'Tasks' | 'System' | 'Agent JSON'
 const colors = ['#c2f87a', '#71cafa', '#b29aff', '#ffa36f', '#f1cc71']
-const number = (n: number) =>
-  Number.isInteger(n)
-    ? n.toLocaleString('en-US')
-    : n.toLocaleString('en-US', { maximumFractionDigits: 4 })
-const value = (v: unknown) =>
-  v === undefined ? '—' : typeof v === 'number' ? number(v) : String(v)
-export function matchesRun(row: SavedRun, query: string): boolean {
-  const tokens = query.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? []
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i]!
-    const comparison = token.match(/^(?:--)?([\w.-]+)(>=|<=|!=|=|>|<)(.*)$/)
-    if (comparison) {
-      const [, key = '', op = '', raw = ''] = comparison
-      const actual = row.run.args[key] ?? row.run.args[`--${key}`] ?? row.run.metrics[key]
-      const wanted = raw.replace(/^['"]|['"]$/g, '')
-      if (actual === undefined) return false
-      if (op === '=' || op === '!=') {
-        const equal =
-          String(actual) === wanted || (typeof actual === 'number' && actual === Number(wanted))
-        if (op === '=' ? !equal : equal) return false
-      } else {
-        const a = Number(actual),
-          b = Number(wanted)
-        if (
-          !Number.isFinite(a) ||
-          !Number.isFinite(b) ||
-          !(op === '>' ? a > b : op === '<' ? a < b : op === '>=' ? a >= b : a <= b)
-        )
-          return false
-      }
-    } else if (token.startsWith('--') && tokens[i + 1]) {
-      const key = token.slice(2),
-        expected = tokens[++i]!.replace(/^['"]|['"]$/g, '')
-      const actual = row.run.args[key] ?? row.run.args[token]
-      if (
-        actual === undefined ||
-        !(
-          String(actual) === expected ||
-          (typeof actual === 'number' && actual === Number(expected))
-        )
-      )
-        return false
-    } else if (
-      !JSON.stringify([row.run.name, row.run.args, row.run.metrics, row.group])
-        .toLowerCase()
-        .includes(token.replace(/^['"]|['"]$/g, '').toLowerCase())
-    )
-      return false
-  }
-  return true
-}
 export function shareRows(page: Page, visible: SavedRun[], selected: number[], active?: SavedRun) {
   return page === 'Runs'
     ? visible.filter((row) => selected.includes(row.id))
@@ -156,7 +106,14 @@ export function Console({
   const [clone, setClone] = useState<Run | null>(null)
   const [eventId, setEventId] = useState(initialEvent)
   const projects = [...new Set(records.map((r) => r.project))]
-  const rows = records.filter((r) => (!project || r.project === project) && matchesRun(r, query))
+  const { rows, filterError } = useMemo(() => {
+    const scoped = records.filter((r) => !project || r.project === project)
+    try {
+      return { rows: scoped.filter(compileRunFilter(scoped, query)), filterError: '' }
+    } catch (error) {
+      return { rows: [], filterError: error instanceof Error ? error.message : 'Invalid search.' }
+    }
+  }, [records, project, query])
   const active = records.find((r) => r.id === activeId) ?? rows[0] ?? records[0]
   const selectedRows = rows.filter((r) => selected.includes(r.id))
   const shareSelection = shareRows(page, rows, selected, active)
@@ -306,6 +263,7 @@ export function Console({
                 {selectedRows.length > 0 && `(${selectedRows.length})`}
               </button>
             </div>
+            {filterError && <p role="alert">{filterError}</p>}
             {compare && selectedRows.length >= 2 && <Diff rows={selectedRows} />}
             <div class="pc-panel pc-table-scroll">
               <table class="pc-run-table">
@@ -581,7 +539,7 @@ function Parallel({
                 key={r.id}
                 class="pc-chart-run"
                 role="button"
-                tabIndex={0}
+                tabindex={0}
                 aria-label={`Select ${r.run.name} in chart`}
                 onClick={() => onSelect(r.id)}
                 onKeyDown={(e) => {
@@ -711,11 +669,14 @@ function Scatter({
           fill={palette.get(r.id)}
           stroke={selected.includes(r.id) ? 'white' : 'none'}
           role="button"
-          tabIndex={0}
+          tabindex={0}
           aria-label={`Select ${r.run.name} in scatter`}
           onClick={() => onSelect(r.id)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') onSelect(r.id)
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault()
+              onSelect(r.id)
+            }
           }}
         >
           <title>
@@ -764,13 +725,7 @@ function Diff({ rows }: { rows: SavedRun[] }) {
                     <td key={r.id} class={i > 0 && v !== base ? 'pc-changed' : ''}>
                       {value(v)}
                       {i > 0 && typeof v === 'number' && typeof base === 'number' && v !== base && (
-                        <small>
-                          {v - base > 0 ? '+' : ''}
-                          {number(v - base)}
-                          {base !== 0
-                            ? ` (${(((v - base) / Math.abs(base)) * 100).toFixed(1)}%)`
-                            : ''}
-                        </small>
+                        <small>{formatDelta(base, v)}</small>
                       )}
                     </td>
                   )

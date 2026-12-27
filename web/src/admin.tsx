@@ -5,6 +5,7 @@ import { Console } from './console'
 import { parseFile, saved } from './data'
 import type { SavedRun } from './types'
 import { Header } from './header'
+import { formatValue } from './console/run-values'
 import './workspace.css'
 
 const identity = z.object({ admin: z.boolean(), scopes: z.array(z.string()) })
@@ -550,7 +551,7 @@ function Share({
                   <td key={k}>{run.metrics[k] ?? '—'}</td>
                 ))}
                 {args.map((k) => (
-                  <td key={k}>{String(run.args[k] ?? '—')}</td>
+                  <td key={k}>{formatValue(run.args[k])}</td>
                 ))}
               </tr>
             ))}

@@ -115,6 +115,28 @@ try {
       .innerText(),
     'Mira Chen',
   )
+  const precise = join(temp, 'precise.json')
+  await writeFile(precise, JSON.stringify([
+    { name: 'trial-a', args: { lr: 1e-5, flag: false }, metrics: { delay: 0.123451 } },
+    { name: 'trial-b', args: { lr: 2e-5, flag: 'false' }, metrics: { delay: 0.123452 } },
+  ]))
+  await local.locator('input[type=file]').setInputFiles(precise)
+  await local.getByLabel('Select trial-a', { exact: true }).waitFor()
+  await local.getByLabel('Select all visible runs').check()
+  await local.getByRole('button', { name: /Compare selected/ }).click()
+  const diff = await local.locator('.pc-diff').innerText()
+  for (const text of ['1e-5', '2e-5', '+1e-5 (100%)', '"false"', '0.123451', '0.123452', '+1e-6']) {
+    assert(diff.includes(text), diff)
+  }
+  for (const [filter, result] of [['args.flag=false', 'trial-a'], ['args.flag="false"', 'trial-b']] as const) {
+    await local.getByLabel('Search runs').fill(filter)
+    await local.getByLabel(`Select ${result}`, { exact: true }).waitFor()
+    const other = result === 'trial-a' ? 'trial-b' : 'trial-a'
+    await local.getByLabel(`Select ${other}`, { exact: true }).waitFor({ state: 'detached' })
+    const cli = JSON.parse(execFileSync(binary, ['compare', '--input', precise, '--x', 'args.lr',
+      '--y', 'metrics.delay', '--where', filter, '--json'], { encoding: 'utf8' }))
+    assert.deepEqual(cli.points.map((point: { name: string }) => point.name), [result])
+  }
   const manifest = resolve('../crates/baseline-profiler/Cargo.toml')
   const output = execFileSync(
     'cargo',
