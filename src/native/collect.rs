@@ -67,9 +67,15 @@ fn read(log: &Log, lane: usize, index: u64) -> Option<(u64, u64, u64)> {
     }
     let tid = match thread {
         Some(value) => value.load(Ordering::Relaxed),
-        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        #[cfg(any(
+            all(target_os = "linux", target_arch = "x86_64"),
+            all(target_os = "macos", target_arch = "aarch64")
+        ))]
         None => log.primary.load(Ordering::Relaxed),
-        #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+        #[cfg(not(any(
+            all(target_os = "linux", target_arch = "x86_64"),
+            all(target_os = "macos", target_arch = "aarch64")
+        )))]
         None => unreachable!(),
     };
     let pc = row[1].load(Ordering::Relaxed);
@@ -590,7 +596,10 @@ mod tests {
         }
     }
 
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(any(
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64")
+    ))]
     #[test]
     fn only_the_initial_thread_uses_the_single_writer_lane() {
         use super::super::channel::SHARDS;
@@ -599,6 +608,9 @@ mod tests {
         let log = queue.log();
         log.primary.store(0x1000, Ordering::Relaxed);
         assert_eq!(log.shard(0x1000), 0);
+        let primary = &log.queues[0];
+        primary.publish(0, 0, 0x1000, 123, 42);
+        assert_eq!(read(log, 0, 0), Some((42, 0x1000, 123)));
         let mut occupied = [false; SHARDS];
         for tid in (0x2000..0x100000).step_by(4096) {
             let lane = log.shard(tid);
@@ -606,6 +618,30 @@ mod tests {
             occupied[lane] = true;
         }
         assert!(occupied[1..].iter().all(|&used| used));
+    }
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[test]
+    fn primary_and_worker_slots_are_cleared_before_reuse() {
+        use super::super::channel::CAPACITY;
+        let dir = tempfile::tempdir().unwrap();
+        let channel = Channel::create(&dir.path().join("queue")).unwrap();
+        let log = channel.log();
+        log.primary.store(0x1000, Ordering::Relaxed);
+        for tid in [0x1000, 0x2000] {
+            let lane = log.shard(tid);
+            let queue = &log.queues[lane];
+            for lap in 0..4 {
+                let start = lap * CAPACITY as u64;
+                let ticks = 100 + start;
+                queue.publish(lane, start + 1, tid, 0, ticks + 1);
+                assert_eq!(read(log, lane, start), None);
+                queue.publish(lane, start, tid, 33, ticks);
+                assert_eq!(read(log, lane, start), Some((ticks, tid, 33)));
+                assert_eq!(read(log, lane, start + 1), Some((ticks + 1, tid, 0)));
+                assert_eq!(read(log, lane, start + 1), None);
+            }
+        }
     }
 
     #[test]
@@ -739,7 +775,7 @@ mod tests {
         }
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
     #[test]
     fn a_hole_after_wrap_cannot_replay_an_old_call() {
         use super::super::channel::CAPACITY;

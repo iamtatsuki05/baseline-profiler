@@ -4,7 +4,13 @@ use core::sync::atomic::AtomicU64;
 
 pub const SHARDS: usize = 8;
 pub const CAPACITY: usize = 32_768;
-pub const READY: u64 = 0x50524f4636;
+// The Apple Silicon header gained an owner without growing its aligned size.
+// A size check alone cannot distinguish the two layouts.
+pub const READY: u64 = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+    0x50524f4643
+} else {
+    0x50524f4636
+};
 pub const ACTIVE: u64 = READY + 1;
 pub const FAILED: u64 = READY + 2;
 
@@ -15,7 +21,10 @@ pub struct Counter(pub AtomicU64);
 pub struct Log {
     pub state: AtomicU64,
     pub base: AtomicU64,
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(any(
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64")
+    ))]
     pub primary: AtomicU64,
     pub wait_count: AtomicU64,
     pub wait_ns: AtomicU64,
@@ -36,7 +45,10 @@ impl Log {
     #[inline(always)]
     pub fn shard(&self, tid: u64) -> usize {
         let hash = tid.wrapping_mul(0x9e3779b97f4a7c15);
-        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        #[cfg(any(
+            all(target_os = "linux", target_arch = "x86_64"),
+            all(target_os = "macos", target_arch = "aarch64")
+        ))]
         {
             if self.primary.load(core::sync::atomic::Ordering::Relaxed) == tid {
                 return 0;
@@ -44,7 +56,10 @@ impl Log {
             // Reserve lane zero for the thread that initialized the probe.
             1 + (((hash >> 32) * (SHARDS as u64 - 1)) >> 32) as usize
         }
-        #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+        #[cfg(not(any(
+            all(target_os = "linux", target_arch = "x86_64"),
+            all(target_os = "macos", target_arch = "aarch64")
+        )))]
         {
             (hash >> (64 - SHARDS.ilog2())) as usize
         }
@@ -63,7 +78,10 @@ pub fn phase(index: u64) -> u64 {
 
 #[inline(always)]
 pub fn single_writer(lane: usize) -> bool {
-    cfg!(all(target_os = "linux", target_arch = "x86_64")) && lane == 0
+    cfg!(any(
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64")
+    )) && lane == 0
 }
 
 impl Queue {
