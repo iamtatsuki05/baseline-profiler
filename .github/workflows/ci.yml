@@ -61,6 +61,7 @@ jobs:
           cd web
           bunx playwright install --with-deps chromium
           bun run browser
+          bun run test:workspace
       - name: Build and check the project site
         run: |
           (cd web && bun run pages && bun run test:pages)

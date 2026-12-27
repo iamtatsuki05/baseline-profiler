@@ -10,6 +10,7 @@
     "typecheck": "bun --bun tsc --noEmit",
     "test": "vitest run",
     "browser": "bun tests/browser.ts",
+    "test:workspace": "bun tests/workspace.ts",
     "pages": "bun tools/pages.ts",
     "test:pages": "bun tests/pages.ts"
   },

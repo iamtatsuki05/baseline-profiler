@@ -765,3 +765,227 @@ async fn explicit_profile_budget_allows_large_runs_but_keeps_evidence_bounded() 
         .unwrap();
     assert_eq!(rejected.status(), 400);
 }
+
+#[tokio::test]
+async fn v2_summary_pages_preserve_permissions_and_full_records() {
+    let (_temp, db, admin) = init();
+    let (p, g) = setup_v2(&db, &admin).await;
+    let other = v2(
+        &db,
+        "POST",
+        "projects",
+        &admin,
+        json!({"name":"other"}),
+        None,
+        201,
+    )
+    .await["id"]
+        .as_i64()
+        .unwrap();
+    let other_group = v2(
+        &db,
+        "POST",
+        &format!("projects/{other}/groups"),
+        &admin,
+        json!({"name":"other"}),
+        None,
+        201,
+    )
+    .await["id"]
+        .as_i64()
+        .unwrap();
+    let second_group = v2(
+        &db,
+        "POST",
+        &format!("projects/{p}/groups"),
+        &admin,
+        json!({"name":"second"}),
+        None,
+        201,
+    )
+    .await["id"]
+        .as_i64()
+        .unwrap();
+    let mut original = run();
+    original["profile"] = json!({"sources":{"a.py":"private source"},"qa":{"examples":[]}});
+    original["evidence"] = json!({"secret":"private evidence"});
+    for (i, project, group) in [
+        (1, p, g),
+        (2, other, other_group),
+        (3, p, second_group),
+        (4, p, g),
+    ] {
+        let mut row = original.clone();
+        row["name"] = json!(format!("run-{i}"));
+        v2(
+            &db,
+            "POST",
+            "runs",
+            &admin,
+            json!({"project_id":project,"group_id":group,"runs":[row]}),
+            None,
+            201,
+        )
+        .await;
+    }
+    let first = v2(
+        &db,
+        "GET",
+        &format!("runs?project_id={p}&page_size=2"),
+        &admin,
+        Value::Null,
+        None,
+        200,
+    )
+    .await;
+    assert_eq!(first["total"], 3);
+    assert_eq!(first["next_after"], 3);
+    assert_eq!(
+        first["runs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["id"].as_i64().unwrap())
+            .collect::<Vec<_>>(),
+        vec![1, 3]
+    );
+    assert_eq!(first["runs"][0]["run"]["args"], original["args"]);
+    assert_eq!(first["runs"][0]["has_qa"], true);
+    for field in ["profile", "evidence", "context"] {
+        assert!(first["runs"][0]["run"].get(field).is_none());
+    }
+    let last = v2(
+        &db,
+        "GET",
+        &format!("runs?project_id={p}&page_size=2&after=3"),
+        &admin,
+        Value::Null,
+        None,
+        200,
+    )
+    .await;
+    assert_eq!(last["total"], 3);
+    assert_eq!(last["runs"].as_array().unwrap().len(), 1);
+    assert_eq!(last["runs"][0]["id"], 4);
+    assert!(last["next_after"].is_null());
+    let empty = v2(
+        &db,
+        "GET",
+        &format!("runs?project_id={p}&page_size=2&after=4"),
+        &admin,
+        Value::Null,
+        None,
+        200,
+    )
+    .await;
+    assert_eq!(empty["runs"], json!([]));
+    assert_eq!(empty["total"], 3);
+    assert!(empty["next_after"].is_null());
+    let grouped = v2(
+        &db,
+        "GET",
+        &format!("runs?group_id={g}&page_size=1"),
+        &admin,
+        Value::Null,
+        None,
+        200,
+    )
+    .await;
+    assert_eq!(grouped["total"], 2);
+    assert_eq!(grouped["next_after"], 1);
+    let full = v2(
+        &db,
+        "GET",
+        &format!("runs?project_id={p}"),
+        &admin,
+        Value::Null,
+        None,
+        200,
+    )
+    .await;
+    assert_eq!(full.as_array().unwrap().len(), 3);
+    assert_eq!(full[0]["run"]["profile"], original["profile"]);
+    assert_eq!(full[0]["run"]["evidence"], original["evidence"]);
+    for mask in 1..16 {
+        let scopes: Vec<_> = ["read", "write", "share", "private"]
+            .into_iter()
+            .enumerate()
+            .filter_map(|(bit, scope)| {
+                if mask & (1 << bit) != 0 {
+                    Some(scope)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let key = v2(
+            &db,
+            "POST",
+            "keys",
+            &admin,
+            json!({"name":format!("key-{mask}"),"project_id":p,"scopes":scopes}),
+            None,
+            201,
+        )
+        .await;
+        let token = key["token"].as_str().unwrap();
+        let can_read = scopes.contains(&"read");
+        let page = v2(
+            &db,
+            "GET",
+            "runs?page_size=100",
+            token,
+            Value::Null,
+            None,
+            if can_read { 200 } else { 403 },
+        )
+        .await;
+        if can_read {
+            assert_eq!(page["total"], 3);
+            assert_eq!(page["runs"].as_array().unwrap().len(), 3);
+            for row in page["runs"].as_array().unwrap() {
+                assert_eq!(row["project_id"], p);
+                assert_eq!(row["has_qa"], scopes.contains(&"private"));
+                for field in ["profile", "evidence", "context"] {
+                    assert!(row["run"].get(field).is_none());
+                }
+                assert_eq!(
+                    row["run"]["args"],
+                    if scopes.contains(&"private") {
+                        original["args"].clone()
+                    } else {
+                        json!({})
+                    }
+                );
+            }
+            for query in [
+                format!("runs?project_id={other}&page_size=1"),
+                format!("runs?group_id={other_group}&page_size=1"),
+            ] {
+                v2(&db, "GET", &query, token, Value::Null, None, 404).await;
+            }
+        }
+    }
+    for query in [
+        "runs?page_size=0",
+        "runs?page_size=101",
+        "runs?page_size=no",
+        "runs?page_size=1&page_size=2",
+        "runs?after=1",
+        "runs?page_size=1&after=0",
+        "runs?page_size=1&after=-1",
+        "runs?page_size=1&after=1&after=2",
+    ] {
+        v2(&db, "GET", query, &admin, Value::Null, None, 400).await;
+    }
+    v2(
+        &db,
+        "GET",
+        &format!("runs?project_id={p}&group_id={other_group}&page_size=1"),
+        &admin,
+        Value::Null,
+        None,
+        400,
+    )
+    .await;
+}

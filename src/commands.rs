@@ -152,6 +152,12 @@ pub enum RunCommand {
         project: Option<u64>,
         #[arg(long)]
         group: Option<u64>,
+        /// Return one summary page instead of all full records (1..=100).
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..=100))]
+        page_size: Option<u64>,
+        /// Continue a summary page after this run ID.
+        #[arg(long, requires = "page_size", value_parser = clap::value_parser!(u64).range(1..))]
+        after: Option<u64>,
     },
     Show {
         id: u64,
@@ -531,7 +537,22 @@ async fn execute(command: ServerCommand, c: &Connection) -> Result<Value> {
             }
         },
         ServerCommand::Run { command, .. } => match command {
-            RunCommand::List { project, group } => Request::get(runs_path(project, group)),
+            RunCommand::List {
+                project,
+                group,
+                page_size,
+                after,
+            } => {
+                let mut path = runs_path(project, group);
+                if let Some(size) = page_size {
+                    path.push(if path.contains('?') { '&' } else { '?' });
+                    path.push_str(&format!("page_size={size}"));
+                    if let Some(id) = after {
+                        path.push_str(&format!("&after={id}"));
+                    }
+                }
+                Request::get(path)
+            }
             RunCommand::Show { id } => Request::get(format!("/api/v2/runs/{id}")),
             RunCommand::Move { id, group } => Request::new(
                 Method::PATCH,
