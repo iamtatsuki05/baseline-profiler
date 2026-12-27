@@ -1,5 +1,5 @@
 import { duration } from './duration'
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type {
   SavedRun,
   Run,
@@ -13,6 +13,7 @@ import { QaReplay } from './qa'
 import { SystemChart } from './system-chart'
 import { Tasks } from './tasks'
 import { Hotspots, rankFunctions, type HotspotSort } from './hotspots'
+import { hotspotData, type HotspotKind } from './hotspot-data'
 import { profileIndex, sourceIndex, timelineDetail } from './profile-index'
 import { compileRunFilter, formatDelta, formatNumber as number, formatValue as value } from './run-values'
 import './console.css'
@@ -44,27 +45,27 @@ export function eventDuration(profile: Profile, event: TraceEvent) {
         : duration(event.duration_ns)
 }
 export function observedEvent(profile: Profile, time: number): TraceEvent | undefined {
-  const containing = profile.events
-    .filter(
-      (e) =>
-        !isSample(profile, e) &&
-        e.complete === true &&
-        e.start_ns <= time &&
-        e.start_ns + e.duration_ns >= time,
-    )
-    .sort((a, b) => a.duration_ns - b.duration_ns)[0]
-  if (containing) return containing
-  const exact = profile.events.find((e) => e.start_ns === time)
-  if (exact) return exact
-  if (profile.mode !== 'sample') return undefined
-  const samples = profile.events.filter((e) => isSample(profile, e))
-  const min = samples.reduce((n, e) => Math.min(n, e.start_ns), Infinity),
-    max = samples.reduce((n, e) => Math.max(n, e.start_ns), -Infinity)
-  if (time < min || time > max) return undefined
-  return samples.reduce<TraceEvent | undefined>(
-    (best, e) => (!best || Math.abs(e.start_ns - time) < Math.abs(best.start_ns - time) ? e : best),
-    undefined,
-  )
+  let containing: TraceEvent | undefined
+  let exact: TraceEvent | undefined
+  let nearest: TraceEvent | undefined
+  let first = Infinity
+  let last = -Infinity
+  for (const event of profile.events) {
+    const start = event.start_ns
+    if (start === time && !exact) exact = event
+    if (isSample(profile, event)) {
+      first = Math.min(first, start)
+      last = Math.max(last, start)
+      if (!nearest || Math.abs(start - time) < Math.abs(nearest.start_ns - time)) nearest = event
+    } else if (
+      event.complete !== false && start <= time && start + event.duration_ns >= time &&
+      (!containing || event.duration_ns < containing.duration_ns)
+    ) {
+      containing = event
+    }
+  }
+  if (containing || exact) return containing ?? exact
+  return profile.mode === 'sample' && first <= time && time <= last ? nearest : undefined
 }
 export function sourceTargets(profile: Profile, file: string, line: number) {
   return sourceIndex(profile.events).get(file)?.get(line) ?? []
@@ -838,33 +839,28 @@ function Inspector({
   const profile = run.profile
   const derived = useMemo(() => (profile ? profileIndex(profile) : undefined), [profile])
   const [view, setView] = useState<View>(initialView)
-  const [hotspotKind, setHotspotKind] = useState<'samples' | 'spans'>(
-    profile?.sample_summary && (profile.sample_summary.total_frames > 0 || !profile.span_summary)
+  const [hotspotKind, setHotspotKind] = useState<HotspotKind>(
+    profile?.mode === 'sample' &&
+      ((profile.sample_summary?.total_frames ?? derived?.sampleFrames ?? 0) > 0 ||
+        !profile.span_summary)
       ? 'samples'
       : 'spans',
   )
   const [hotspotSort, setHotspotSort] = useState<HotspotSort>('self')
+  const [hotspotsOpened, setHotspotsOpened] = useState(initialView === 'Hotspots')
   const sampledHotspots = hotspotKind === 'samples'
+  const hotspot = useMemo(
+    () => (profile && hotspotsOpened ? hotspotData(profile, hotspotKind) : undefined),
+    [profile, hotspotsOpened, hotspotKind],
+  )
+  const effectiveSort = sampledHotspots
+    ? 'count'
+    : hotspotSort === 'self' && !hotspot?.selfAvailable
+      ? 'inclusive'
+      : hotspotSort
   const functions = useMemo(
-    () =>
-      rankFunctions(
-        sampledHotspots
-          ? (profile?.sample_summary?.functions.map((f) => ({
-              ...f,
-              inclusive_ns: 0,
-              self_ns: 0,
-            })) ?? [])
-          : ((profile?.span_summary ?? profile?.summary)?.functions ?? []),
-        sampledHotspots,
-        sampledHotspots ? 'count' : hotspotSort,
-      ),
-    [
-      profile?.summary,
-      profile?.sample_summary,
-      profile?.span_summary,
-      sampledHotspots,
-      hotspotSort,
-    ],
+    () => rankFunctions(hotspot?.rows ?? [], sampledHotspots, effectiveSort),
+    [hotspot, sampledHotspots, effectiveSort],
   )
   const [selectedFunction, setSelectedFunction] = useState<FunctionSummary>()
   const [selected, setSelected] = useState(initialEvent ?? derived?.firstEvent)
@@ -890,6 +886,9 @@ function Inspector({
     setSelectedFunction(f)
     navigateSource(f.file, f.line)
   }
+  useLayoutEffect(() => {
+    if (view === 'Hotspots' && !selectedFunction && functions[0]) chooseFunction(functions[0])
+  }, [view, selectedFunction, functions])
   function historyStep(delta: number) {
     const next = history[historyIndex + delta]
     if (next) {
@@ -964,12 +963,14 @@ function Inspector({
   function focus(e: TraceEvent) {
     choose(e)
     setView('Timeline')
-    const pad = isSample(profile!, e)
-      ? Math.max(profile!.duration_ns / 40, 1)
-      : Math.max(e.duration_ns * 0.1, 1)
+    const measuredDuration = isSample(profile!, e) || e.complete === false ? 0 : e.duration_ns
+    const pad =
+      isSample(profile!, e) || e.complete === false
+        ? Math.max(profile!.duration_ns / 40, 1)
+        : Math.max(e.duration_ns * 0.1, 1)
     setZoom([
       Math.max(0, e.start_ns - pad),
-      Math.max(1, Math.min(profile!.duration_ns, e.start_ns + e.duration_ns + pad)),
+      Math.max(1, Math.min(profile!.duration_ns, e.start_ns + measuredDuration + pad)),
     ])
   }
   return (
@@ -1051,9 +1052,7 @@ function Inspector({
             {(
               [
                 'Timeline',
-                ...(profile.summary || profile.sample_summary || profile.span_summary
-                  ? ['Hotspots']
-                  : []),
+                'Hotspots',
                 'Calls',
                 ...(profile.tasks?.length ? ['Tasks'] : []),
                 'System',
@@ -1065,8 +1064,10 @@ function Inspector({
                 aria-current={view === v ? 'page' : undefined}
                 onClick={() => {
                   setView(v)
-                  if (view === 'Hotspots' && v !== 'Hotspots' && event) choose(event)
+                  if ((view === 'Hotspots' || view === 'Tasks') && v !== 'Hotspots' && v !== 'Tasks' && event)
+                    choose(event)
                   if (v === 'Hotspots') {
+                    setHotspotsOpened(true)
                     const f = selectedFunction ?? functions[0]
                     if (f) chooseFunction(f)
                   }
@@ -1160,30 +1161,34 @@ function Inspector({
         )}
         {view === 'Hotspots' && (
           <>
-            {profile.sample_summary && profile.span_summary && (
+            {sampled && (
               <div class="pc-row pc-timeline-tools">
                 <select
                   aria-label="Hotspot measurement"
                   value={hotspotKind}
                   onChange={(e) => {
-                    setHotspotKind(e.currentTarget.value as 'samples' | 'spans')
+                    setHotspotKind(e.currentTarget.value as HotspotKind)
                     setSelectedFunction(undefined)
                   }}
                 >
                   <option value="samples">
-                    Observed frames ({profile.sample_summary.total_frames})
+                    Observed frames ({profile.sample_summary?.total_frames ?? sampleFrames})
                   </option>
                   <option value="spans">
                     Measured spans (
-                    {profile.span_summary.total_calls - profile.span_summary.incomplete_calls}{' '}
-                    completed)
+                    {profile.span_summary
+                      ? profile.span_summary.total_calls - profile.span_summary.incomplete_calls
+                      : retainedSpans}{' '}
+                    {profile.span_summary ? 'completed' : 'retained'})
                   </option>
                 </select>
               </div>
             )}
             <Hotspots
               sampled={sampledHotspots}
-              sort={sampledHotspots ? 'count' : hotspotSort}
+              sort={effectiveSort}
+              selfAvailable={hotspot?.selfAvailable ?? false}
+              retained={hotspot?.retained ?? false}
               onSort={setHotspotSort}
               rows={functions}
               selected={selectedFunction}
@@ -1270,7 +1275,7 @@ function Inspector({
               const observed = observedEvent(profile, time)
               if (observed) {
                 setJumpMessage(
-                  sampled
+                  isSample(profile, observed)
                     ? `Nearest recorded observation at ${duration(observed.start_ns)}. No position is inferred between samples.`
                     : '',
                 )
@@ -1295,7 +1300,9 @@ function Inspector({
             <div class="pc-row">
               <span class="pc-eyebrow">
                 {view === 'Hotspots'
-                  ? 'WHOLE-RUN FUNCTION'
+                  ? hotspot?.retained
+                    ? 'RETAINED FUNCTION'
+                    : 'WHOLE-RUN FUNCTION'
                   : view === 'Tasks'
                     ? 'SELECTED TASK'
                     : 'SELECTED EVENT'}
@@ -1316,7 +1323,11 @@ function Inspector({
                     {!sampledHotspots && (
                       <>
                         <dt>Self time</dt>
-                        <dd>{duration(selectedFunction.self_ns)}</dd>
+                        <dd>
+                          {hotspot?.selfAvailable
+                            ? duration(selectedFunction.self_ns)
+                            : 'Unavailable'}
+                        </dd>
                         <dt>Inclusive time</dt>
                         <dd>{duration(selectedFunction.inclusive_ns)}</dd>
                       </>
