@@ -376,7 +376,7 @@ pub fn plan(rows: &[Record], base: &str, grid: Value) -> Result<Value> {
         json!({"schema":1,"base":base.id,"count":candidates.len(),"candidates":candidates,"execution":"not_started","context_complete":complete}),
     )
 }
-struct StrictJson(Value);
+pub(crate) struct StrictJson(pub(crate) Value);
 impl<'de> Deserialize<'de> for StrictJson {
     fn deserialize<D: serde::Deserializer<'de>>(
         deserializer: D,

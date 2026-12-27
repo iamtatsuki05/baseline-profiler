@@ -24,7 +24,7 @@ prof capabilities --json
 
 Stable operation errors include `invalid_input`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `rate_limited`, `server_error`, `connection_failed`, and `local_error`. The client does not retry automatically. It omits raw server error bodies because those bodies could contain private data.
 
-Without `--json`, commands print the response data as formatted JSON. `export` returns authorized server records with their IDs, project, group, and nested `run`. It can contain private source, arguments, and evidence. An exported record array is not a Run array. For import, extract each record's `run` and choose the destination project and group explicitly.
+Without `--json`, commands print the response data as formatted JSON. `export` returns authorized server records with their IDs, project, group, and nested `run`. It can contain private source, arguments, and evidence. You can [import the export directly](#reuse-an-export). Choose the destination project and group explicitly. Each run keeps its authorized arguments and context.
 
 ## Projects, groups, and runs
 
@@ -55,7 +55,7 @@ IDs in these reference examples are placeholders for returned IDs. The server ha
 
 ## Import
 
-Input can be one Run object, an array of Runs, or an object containing a `runs` array. A Run contains `name`, `args`, and `metrics`. Optional `context`, `status`, `profile`, and `evidence` pass through unchanged. The server validates the complete batch atomically. Projects and groups must already exist.
+Input can be one Run object, an array of Runs, a `runs` wrapper, or a complete CLI export. A Run contains `name`, `args`, and `metrics`. Optional `context`, `status`, `profile`, and `evidence` pass through unchanged. The server validates the complete batch atomically. Projects and groups must already exist.
 
 ```sh
 prof import examples/image-batch.json --project 1 --group 1 --request-id import-1 --json

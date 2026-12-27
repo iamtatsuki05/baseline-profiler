@@ -7,7 +7,7 @@ import signal
 import sys
 from pathlib import Path
 
-from . import configure, finish
+from . import argument, configure, finish
 
 
 def main():
@@ -15,7 +15,14 @@ def main():
     script = sys.argv[1]
     sys.argv = sys.argv[1:]
     sys.path[0] = str(Path(script).resolve().parent)
+    metadata_path = options.pop("metadata_args_path", None)
+    metadata_args = {}
+    if metadata_path is not None:
+        with open(metadata_path, encoding="utf-8") as source:
+            metadata_args = json.load(source)
     configure(**options)
+    for name, value in metadata_args.items():
+        argument(name, value)
     def terminated(signum, frame):
         raise SystemExit(128 + signum)
     signal.signal(signal.SIGTERM, terminated)

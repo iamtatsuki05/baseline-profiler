@@ -77,6 +77,16 @@ fn displayable(number: &serde_json::Number) -> bool {
         .is_some_and(|v| v.abs() <= 9_007_199_254_740_991.0)
 }
 
+pub(crate) fn valid_arguments(args: &BTreeMap<String, Scalar>) -> bool {
+    args.len() <= 64
+        && args.keys().all(|k| key(k))
+        && args.values().all(|v| match v {
+            Scalar::String(s) => s.len() <= 1024 && !s.chars().any(char::is_control),
+            Scalar::Number(n) => displayable(n),
+            Scalar::Bool(_) => true,
+        })
+}
+
 impl Run {
     pub fn valid(&self) -> bool {
         self.valid_with_limit(4_194_304)
@@ -89,16 +99,11 @@ impl Run {
                     v.as_ref()
                         .is_none_or(|v| v.is_object() && v.to_string().len() <= limit)
                 })
-            && self.args.len() <= 64
+            && valid_arguments(&self.args)
             && self.metrics.len() <= 64
             && !self.metrics.is_empty()
-            && self.args.keys().chain(self.metrics.keys()).all(|k| key(k))
+            && self.metrics.keys().all(|k| key(k))
             && self.metrics.values().all(displayable)
-            && self.args.values().all(|v| match v {
-                Scalar::String(s) => s.len() <= 1024 && !s.chars().any(char::is_control),
-                Scalar::Number(n) => displayable(n),
-                Scalar::Bool(_) => true,
-            })
     }
 }
 

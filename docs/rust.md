@@ -23,6 +23,19 @@ prof cargo --no-source --no-system --max-events 5000 --output small.json run --r
 
 Select **Profile** to open the captured Rust main function when available. In **Calls**, search for a crate or function, then use **Jump** for the nested interval. Locations identify the function entry reported by the symbolizer. The label `<no line info>` marks an unresolved location. Its schema-required line value is a placeholder.
 
+### Explicit experiment metadata
+
+Add `--metadata experiment.json` before `run` to save typed arguments and the
+comparison context. You can leave the program unchanged.
+
+```sh
+prof cargo --metadata experiment.json --output run.json run --release
+```
+
+Both capture commands use the same [metadata file contract](capture.md#explicit-experiment-metadata).
+Invalid metadata fails before Cargo or the workload starts. No raw application
+arguments or environment variables are inferred or saved as metadata.
+
 ### What the trace covers
 
 - Hooks run on entry and exit of compiled functions, including very short calls and work on other threads. Optimized builds can inline, merge or eliminate functions. Precompiled libraries, C/C++ code, dynamic library internals, build scripts and subprocesses are outside the supported scope.

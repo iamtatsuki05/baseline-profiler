@@ -16,6 +16,14 @@ The filter uses JSON scalar values. `args.chunk=32` and `args.chunk="32"` select
 
 Comparison returns points, explicit excluded IDs and reasons, and `unverified`. It does not synthesize confidence intervals or profile events. `--runs` preserves the explicitly supplied order and restricts the input selection. Diff returns changed args, metrics and context values; missing fields are JSON null rather than zero.
 
+Capture declared conditions with `prof python --metadata experiment.json app.py`
+or `prof cargo --metadata experiment.json run --release`. The shared
+[metadata file](capture.md#explicit-experiment-metadata) supplies typed `args`
+and `target`, `source_id`, `input_id`, `environment_id`, `measurement_id`
+context strings. These commands do not infer provenance or add a project.
+For prior-success and confirmation checks, supply project provenance through
+the existing server-row input shape as well as complete context.
+
 ## Clone a configuration grid
 
 ```sh

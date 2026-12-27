@@ -13,6 +13,8 @@ use std::{
 #[derive(Args, Debug)]
 #[command(trailing_var_arg = true)]
 pub struct CaptureArgs {
+    #[command(flatten)]
+    pub(crate) metadata: crate::metadata::Options,
     /// Save a private Run JSON file. An existing file is never overwritten.
     #[arg(long, default_value = "prof-run.json")]
     pub output: PathBuf,
@@ -117,6 +119,7 @@ pub fn run(args: CaptureArgs, trace: bool) -> Result<i32, Box<dyn Error>> {
     if args.output.exists() {
         return Err(format!("output already exists: {}", args.output.display()).into());
     }
+    let metadata = args.metadata.load()?;
     let script = PathBuf::from(args.command.first().ok_or("a Python script is required")?);
     if !script.is_file() {
         return Err(format!("Python script not found: {}", script.display()).into());
@@ -134,12 +137,19 @@ pub fn run(args: CaptureArgs, trace: bool) -> Result<i32, Box<dyn Error>> {
         include_str!("../python/baseline_profiler/_runner.py"),
     )?;
     let raw_output = temporary.0.join("capture.json");
-    let config = json!({
+    let mut config = json!({
         "output":raw_output,"clock_origin":true,"mode":if trace {"trace"} else {"sample"},"root":root,
         "no_source":args.no_source,"include_dependencies":args.include_dependencies,
         "interval_ms":args.interval_ms,"max_events":args.max_events,
         "name":script.file_name().unwrap_or_default().to_string_lossy(),
     });
+    if let Some(metadata) = &metadata {
+        // Keep opted-in values out of the child environment and avoid platform
+        // environment size limits for a large but valid configuration.
+        let path = temporary.0.join("arguments.json");
+        private_write(&path, &metadata["args"])?;
+        config["metadata_args_path"] = json!(path);
+    }
     // Import the embedded SDK without changing the target's inherited PYTHONPATH.
     let bootstrap = format!(
         "import sys; sys.path.insert(0, {}); from baseline_profiler._runner import main; main()",
@@ -217,6 +227,9 @@ pub fn run(args: CaptureArgs, trace: bool) -> Result<i32, Box<dyn Error>> {
             return Ok(if code == 0 { 1 } else { code });
         }
     };
+    if let Some(metadata) = metadata {
+        crate::metadata::apply(&mut record, &metadata)?;
+    }
     let python_origin = record
         .as_object_mut()
         .and_then(|value| value.remove("_capture_origin_ns"))
@@ -325,6 +338,7 @@ mod tests {
         .unwrap();
         let code = run(
             CaptureArgs {
+                metadata: Default::default(),
                 output: output.clone(),
                 python: if cfg!(windows) { "python" } else { "python3" }.into(),
                 no_source: true,
@@ -340,6 +354,8 @@ mod tests {
         assert_eq!(code, 7);
         let record: Value = serde_json::from_slice(&fs::read(&output).unwrap()).unwrap();
         assert_eq!(record["status"], "failed");
+        assert_eq!(record["args"], json!({}));
+        assert!(record.get("context").is_none());
         assert_eq!(record["profile"]["sources"], json!({}));
         assert!(
             record["profile"]["events"]
@@ -366,6 +382,7 @@ mod tests {
         fs::write(&output, b"retain me").unwrap();
         let result = run(
             CaptureArgs {
+                metadata: Default::default(),
                 output: output.clone(),
                 python: "must-not-run".into(),
                 no_source: true,

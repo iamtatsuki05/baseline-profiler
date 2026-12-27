@@ -33,6 +33,8 @@ const FLAGS: &[&str] = &[
 #[derive(Debug, clap::Args)]
 #[command(trailing_var_arg = true)]
 pub struct Args {
+    #[command(flatten)]
+    metadata: crate::metadata::Options,
     /// Destination for the new recording.
     #[arg(long, default_value = "prof-run.json")]
     output: PathBuf,
@@ -209,6 +211,7 @@ pub fn run(args: Args) -> Result<i32> {
     if output.try_exists()? {
         return Err(format!("output already exists: {}", output.display()).into());
     }
+    let metadata = args.metadata.load()?;
     let opts = &args.command[1..];
     let config = cargo_config2::Config::load()?;
     if config
@@ -280,10 +283,13 @@ pub fn run(args: Args) -> Result<i32> {
         "target.{host}.runner={}",
         serde_json::to_string(&(&exe, "__native_run"))?
     );
-    let settings = serde_json::json!({
+    let mut settings = serde_json::json!({
         "root":root, "output":output, "source":!args.no_source, "registry":args.include_dependencies,
         "system":!args.no_system, "limit":args.max_events
     });
+    if let Some(metadata) = metadata {
+        settings["metadata"] = metadata;
+    }
     capture::private_write(&dir.0.join("options"), &settings)?;
     // Cargo does not fingerprint flags inserted by a wrapper. Keep these artifacts
     // separate from normal builds and invalidate them with the injected code.
