@@ -71,7 +71,7 @@ jobs:
       - name: Build and check the project site
         run: |
           (cd web && bun run pages && bun run test:pages)
-          python scripts/check-docs.py pages
+          python scripts/check-docs.py pages --base-path /baseline-profiler/
       - name: Stage the public site
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
