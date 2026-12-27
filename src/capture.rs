@@ -146,7 +146,7 @@ pub(crate) fn run_with_metadata(
     args: CaptureArgs,
     trace: bool,
     metadata: Option<Value>,
-    worker_label: Option<&str>,
+    worker: Option<&mut crate::torchrun::Worker>,
 ) -> Result<i32, Box<dyn Error>> {
     if args.output.exists() {
         return Err(format!("output already exists: {}", args.output.display()).into());
@@ -173,7 +173,7 @@ pub(crate) fn run_with_metadata(
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned();
-    let suffix = worker_label.unwrap_or_default();
+    let suffix = worker.as_ref().map_or("", |worker| worker.label.as_str());
     while name.len() + suffix.len() > 128 {
         name.pop();
     }
@@ -215,8 +215,7 @@ pub(crate) fn run_with_metadata(
         }
     };
     #[cfg(unix)]
-    let signal_streams = if worker_label.is_none() && tokio::runtime::Handle::try_current().is_ok()
-    {
+    let signal_streams = if worker.is_none() && tokio::runtime::Handle::try_current().is_ok() {
         Some((
             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?,
             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?,
@@ -225,16 +224,22 @@ pub(crate) fn run_with_metadata(
         None
     };
     let mut command = Command::new(&args.options.python);
-    if worker_label.is_some() {
+    if worker.is_some() {
         command.arg("-u");
     }
-    let mut child = command
+    command
         .arg("-c")
         .arg(bootstrap)
         .arg(&script)
         .args(&args.command[1..])
-        .env("BASELINE_PROFILER_CONFIG", config.to_string())
-        .spawn()?;
+        .env("BASELINE_PROFILER_CONFIG", config.to_string());
+    // Group signals sent while preparing the embedded SDK have no Python
+    // recipient yet. Once started, the worker receives them directly.
+    #[cfg(unix)]
+    if let Some(signal) = worker.and_then(crate::torchrun::Worker::pending_shutdown) {
+        return Ok(128 + signal);
+    }
+    let mut child = command.spawn()?;
     let monitor = clock_origin.map(|origin| crate::monitor::start(child.id(), origin));
     #[cfg(unix)]
     let signals = signal_streams.map(|(mut interrupt, mut terminate)| {

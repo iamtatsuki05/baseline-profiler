@@ -63,8 +63,9 @@ prof hotspots --input rank-runs/attempt-0-rank-0.json --json
 ```
 
 Omit `--trace` for sampling. The launcher uses PyTorch's own argument parser,
-rendezvous and restart handling. Workers honor `PYTHON_EXEC` and use unbuffered
-output. Supply a Python script path. Module, non-Python and in-process launch
+rendezvous and restart handling. Workers use unbuffered output. Unset `PYTHON_EXEC`
+to use the launcher interpreter or set it to a valid executable. An empty
+value stops the launch. Supply a Python script path. Module, non-Python and in-process launch
 modes (`-m`, `--no-python`, `--run-path`) are unsupported.
 
 Each worker saves `attempt-N-rank-R.json`. The global rank identifies a worker
