@@ -767,6 +767,98 @@ async fn explicit_profile_budget_allows_large_runs_but_keeps_evidence_bounded() 
 }
 
 #[tokio::test]
+async fn v2_summary_index_survives_reopen_and_payload_updates() {
+    let (temp, db, admin) = init();
+    let (p, g) = setup_v2(&db, &admin).await;
+    let mut original = run();
+    original["profile"] = json!({"sources":{"large.py":"x".repeat(1_048_576)},"qa":{}});
+    v2(
+        &db,
+        "POST",
+        "runs",
+        &admin,
+        json!({"project_id":p,"group_id":g,"runs":[original.clone()]}),
+        None,
+        201,
+    )
+    .await;
+    let conn = rusqlite::Connection::open(temp.path().join("data/workspace.sqlite")).unwrap();
+    let mut explain = conn
+        .prepare(&format!("EXPLAIN {}", crate::v2::RUN_SUMMARY_QUERY))
+        .unwrap();
+    let ops: Vec<(String, i64, i64, Option<String>)> = explain
+        .query_map(
+            rusqlite::params![None::<i64>, p, None::<i64>, 0, true, 2],
+            |r| Ok((r.get(1)?, r.get(2)?, r.get(3)?, r.get(5)?)),
+        )
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert!(
+        !ops.iter().any(|(op, _, _, detail)| op == "Function"
+            && detail.as_ref().is_some_and(|v| v.starts_with("json_"))),
+        "summary must read stored expressions"
+    );
+    let root: i64 = conn
+        .query_row(
+            "SELECT rootpage FROM sqlite_master WHERE name='runs'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    for (_, cursor, _, _) in ops
+        .iter()
+        .filter(|(op, _, page, _)| op == "OpenRead" && *page == root)
+    {
+        assert!(
+            !ops.iter()
+                .any(|(op, source, _, _)| op == "Column" && source == cursor),
+            "summary must not read the payload table"
+        );
+    }
+    let before: String = conn
+        .query_row("SELECT payload FROM runs WHERE id=1", [], |r| r.get(0))
+        .unwrap();
+    drop(explain);
+    conn.execute_batch("DROP INDEX runs_summary").unwrap();
+    drop(conn);
+    drop(db);
+    let db = Store::open(&temp.path().join("data")).unwrap();
+    let conn = rusqlite::Connection::open(temp.path().join("data/workspace.sqlite")).unwrap();
+    let after: String = conn
+        .query_row("SELECT payload FROM runs WHERE id=1", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(before, after);
+    v2(
+        &db,
+        "PATCH",
+        "runs/1",
+        &admin,
+        json!({"name":"renamed","starred":true}),
+        None,
+        200,
+    )
+    .await;
+    let page = v2(
+        &db,
+        "GET",
+        "runs?page_size=1",
+        &admin,
+        Value::Null,
+        None,
+        200,
+    )
+    .await;
+    assert_eq!(page["runs"][0]["run"]["name"], "renamed");
+    assert_eq!(page["runs"][0]["run"]["metrics"], original["metrics"]);
+    assert_eq!(page["runs"][0]["run"]["args"], original["args"]);
+    assert_eq!(page["runs"][0]["starred"], true);
+    assert_eq!(page["runs"][0]["has_qa"], true);
+    let full = v2(&db, "GET", "runs/1", &admin, Value::Null, None, 200).await;
+    assert_eq!(full["run"]["profile"], original["profile"]);
+}
+
+#[tokio::test]
 async fn v2_summary_pages_preserve_permissions_and_full_records() {
     let (_temp, db, admin) = init();
     let (p, g) = setup_v2(&db, &admin).await;
@@ -943,6 +1035,28 @@ async fn v2_summary_pages_preserve_permissions_and_full_records() {
         if can_read {
             assert_eq!(page["total"], 3);
             assert_eq!(page["runs"].as_array().unwrap().len(), 3);
+            let full = v2(&db, "GET", "runs", token, Value::Null, None, 200).await;
+            assert_eq!(full.as_array().unwrap().len(), 3);
+            for row in full.as_array().unwrap() {
+                let detail = v2(
+                    &db,
+                    "GET",
+                    &format!("runs/{}", row["id"]),
+                    token,
+                    Value::Null,
+                    None,
+                    200,
+                )
+                .await;
+                assert_eq!(*row, detail);
+                assert_eq!(row["project_id"], p);
+                if !scopes.contains(&"private") {
+                    assert_eq!(row["run"]["args"], json!({}));
+                    for field in ["profile", "evidence", "context"] {
+                        assert!(row["run"].get(field).is_none());
+                    }
+                }
+            }
             for row in page["runs"].as_array().unwrap() {
                 assert_eq!(row["project_id"], p);
                 assert_eq!(row["has_qa"], scopes.contains(&"private"));

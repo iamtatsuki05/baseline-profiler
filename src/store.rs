@@ -181,6 +181,11 @@ impl Store {
             }
             _ => return Err("unsupported database schema version".into()),
         }
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS runs_summary ON runs(id,name,
+             json_extract(payload,'$.args'),json_extract(payload,'$.metrics'),
+             json_extract(payload,'$.status'),json_type(payload,'$.profile.qa'))",
+        )?;
         Ok(Store {
             path: Arc::new(path),
             admin: digest(key),
