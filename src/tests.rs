@@ -989,3 +989,195 @@ async fn v2_summary_pages_preserve_permissions_and_full_records() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn v2_project_delete_cleans_only_its_revoked_keys() {
+    let (_temp, db, admin) = init();
+    let request = async |method, path: &str, body, status| {
+        v2(
+            &db,
+            method,
+            path,
+            &admin,
+            body,
+            Some("project-lifecycle"),
+            status,
+        )
+        .await
+    };
+    let mut projects = Vec::new();
+    let mut keys = Vec::new();
+    for name in ["delete", "keep"] {
+        let p = v2(
+            &db,
+            "POST",
+            "projects",
+            &admin,
+            json!({"name":name}),
+            None,
+            201,
+        )
+        .await["id"]
+            .as_i64()
+            .unwrap();
+        projects.push(p);
+        for name in ["revoked", "active"] {
+            let key = v2(
+                &db,
+                "POST",
+                "keys",
+                &admin,
+                json!({"name":name,"project_id":p,"scopes":["read","write"]}),
+                None,
+                201,
+            )
+            .await;
+            if name == "revoked" {
+                request("DELETE", &format!("keys/{}", key["id"]), Value::Null, 204).await;
+            }
+            keys.push(key);
+        }
+    }
+    let path = format!("projects/{}", projects[0]);
+    for key in [&keys[1], &keys[3]] {
+        v2(
+            &db,
+            "DELETE",
+            &path,
+            key["token"].as_str().unwrap(),
+            Value::Null,
+            None,
+            403,
+        )
+        .await;
+    }
+    request("DELETE", &path, Value::Null, 409).await;
+    let rows = db
+        .query(|conn, _| {
+            Ok(conn.query_row("SELECT COUNT(*) FROM api_keys", [], |r| r.get::<_, i64>(0))?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(rows, 4, "failed deletion must restore revoked metadata");
+    request(
+        "DELETE",
+        &format!("keys/{}", keys[1]["id"]),
+        Value::Null,
+        204,
+    )
+    .await;
+    for _ in 0..2 {
+        request("DELETE", &path, Value::Null, 204).await;
+    }
+    v2(&db, "DELETE", &path, &admin, Value::Null, None, 404).await;
+    let remaining = db
+        .query(|conn, _| {
+            let mut stmt =
+                conn.prepare("SELECT id,project_id,revoked FROM api_keys ORDER BY id")?;
+            Ok(stmt
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, i64>(2)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        remaining,
+        vec![
+            (keys[2]["id"].as_i64().unwrap(), projects[1], 1),
+            (keys[3]["id"].as_i64().unwrap(), projects[1], 0)
+        ]
+    );
+    for (i, key) in keys.iter().enumerate() {
+        v2(
+            &db,
+            "GET",
+            "projects",
+            key["token"].as_str().unwrap(),
+            Value::Null,
+            None,
+            if i == 3 { 200 } else { 401 },
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn v2_project_delete_rolls_back_revoked_keys_for_each_reference() {
+    for blocker in ["group", "run", "share"] {
+        let (_temp, db, admin) = init();
+        let request = async |method, path: &str, body, status| {
+            v2(&db, method, path, &admin, body, None, status).await
+        };
+        let (p, g) = setup_v2(&db, &admin).await;
+        if blocker != "group" {
+            request(
+                "POST",
+                "runs",
+                json!({"project_id":p,"group_id":g,"runs":[run()]}),
+                201,
+            )
+            .await;
+        }
+        let mut shared = None;
+        if blocker == "share" {
+            shared = Some(request("POST", "shares", share(), 201).await);
+            // Isolate the share reference from the group and run deletion blockers.
+            db.query(|conn, _| {
+                conn.execute_batch("DELETE FROM run_meta; DELETE FROM runs; DELETE FROM groups;")?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        }
+        let key = request(
+            "POST",
+            "keys",
+            json!({"name":"revoked","project_id":p,"scopes":["read"]}),
+            201,
+        )
+        .await;
+        request("DELETE", &format!("keys/{}", key["id"]), Value::Null, 204).await;
+        request("DELETE", &format!("projects/{p}"), Value::Null, 409).await;
+        let rows = db
+            .query(|conn, _| {
+                Ok(
+                    conn.query_row("SELECT COUNT(*) FROM api_keys WHERE revoked=1", [], |r| {
+                        r.get::<_, i64>(0)
+                    })?,
+                )
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            rows, 1,
+            "{blocker}-blocked deletion must restore revoked metadata"
+        );
+        let groups = request("GET", &format!("projects/{p}/groups"), Value::Null, 200).await;
+        assert_eq!(
+            groups.as_array().unwrap().len(),
+            usize::from(blocker != "share")
+        );
+        let runs = request("GET", "runs", Value::Null, 200).await;
+        assert_eq!(
+            runs.as_array().unwrap().len(),
+            usize::from(blocker == "run")
+        );
+        if let Some(shared) = shared {
+            call(
+                &db,
+                "GET",
+                "shared",
+                shared["token"].as_str().unwrap(),
+                Value::Null,
+                200,
+            )
+            .await;
+        }
+    }
+}
