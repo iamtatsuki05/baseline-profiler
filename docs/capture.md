@@ -115,7 +115,12 @@ Without `configure`, the first decorator call, span, or metric starts a standalo
 spans capture in `prof-run.json`, flushed on normal interpreter shutdown. Call
 `finish(status="failed")` yourself when handling an application failure in
 standalone use. The CLI tracks exceptions and nonzero exits automatically.
-Repeated `finish()` calls are harmless. Async and generator functions are
+After `finish()`, decorated functions still run, but later calls, spans, metrics,
+and arguments do not start a new recording. Use `configure()` to start another
+capture explicitly. You can call `finish()` repeatedly or from another thread.
+Trace hooks on surviving threads detach when those threads next execute a profile
+event; hooks installed by the application during capture are preserved.
+Async and generator functions are
 rejected by `@profile`. Nesting, recursive synchronous calls, thread IDs, and
 exceptions within measured regions are recorded. Explicit spans can coexist
 with sampling or tracing; when the active trace hook already records a decorated function, the decorator
