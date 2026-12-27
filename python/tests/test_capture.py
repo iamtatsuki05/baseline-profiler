@@ -123,6 +123,157 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual(calls[0]["kind"], "trace")
         self.assertEqual(next(e for e in events if e["name"] == "inner")["parent"], calls[0]["id"])
 
+    def test_profile_accepts_bound_methods(self):
+        for mode in ("spans", "trace"):
+            with self.subTest(mode=mode):
+                result, run, _ = self.run_script(
+                    "from baseline_profiler import profile\n"
+                    "class Service:\n    def method(self, x):\n        return x * 2\n"
+                    "assert profile(Service().method)(3) == 6\n", mode=mode)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                calls = [e for e in run["profile"]["events"]
+                         if e["name"] in ("method", "Service.method")]
+                self.assertEqual(len(calls), 1)
+                self.assertEqual((calls[0]["definition_file"], calls[0]["definition_line"]),
+                                 ("main.py", 3))
+                self.assertTrue(calls[0]["complete"])
+
+    def test_cached_decorator_preserves_hits_misses_and_source(self):
+        for mode in ("spans", "trace"):
+            with self.subTest(mode=mode):
+                result, run, _ = self.run_script(
+                    "from functools import lru_cache\n"
+                    "from baseline_profiler import profile\n"
+                    "calls = []\n"
+                    "def child(x):\n    calls.append(x)\n    return x * 2\n"
+                    "@profile\n@lru_cache(maxsize=8)\ndef cached(x):\n    return child(x)\n"
+                    "assert [cached(2), cached(2), cached(3)] == [4, 4, 6]\n"
+                    "assert calls == [2, 3]\n", mode=mode)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                events = run["profile"]["events"]
+                cached = [e for e in events if e["name"] == "cached"]
+                self.assertEqual(len(cached), 3)
+                self.assertTrue(all(e["complete"] for e in cached))
+                self.assertTrue(all((e["definition_file"], e["definition_line"]) ==
+                                    ("main.py", 7) for e in cached))
+                row = next(f for f in run["profile"]["summary"]["functions"]
+                           if f["name"] == "cached")
+                self.assertEqual(row["recorded_count"], 3)
+                if mode == "trace":
+                    children = [e for e in events if e["name"] == "child"]
+                    self.assertEqual(len(children), 2)
+                    self.assertTrue(all(e["parent"] in {c["id"] for c in cached}
+                                        for e in children))
+                self.assertIn("def cached(x)", run["profile"]["sources"]["main.py"])
+
+    def test_recursive_cached_decorator_trace(self):
+        result, run, _ = self.run_script(
+            "from functools import lru_cache\nfrom baseline_profiler import profile\n"
+            "@profile\n@lru_cache(maxsize=16)\ndef fib(n):\n"
+            "    return n if n < 2 else fib(n - 1) + fib(n - 2)\n"
+            "assert fib(5) == 5\nassert fib(5) == 5\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        events = [e for e in run["profile"]["events"] if e["name"] == "fib"]
+        self.assertEqual(len(events), 10)
+        self.assertTrue(all(e["complete"] for e in events))
+        self.assertEqual(run["profile"]["summary"]["incomplete_calls"], 0)
+
+    def test_cached_decorator_exception_keeps_trace_nesting(self):
+        result, run, _ = self.run_script(
+            "from functools import lru_cache\nfrom baseline_profiler import profile\n"
+            "@profile\n@lru_cache(maxsize=8)\ndef cached(x):\n"
+            "    if x == 0: raise ValueError('original failure')\n"
+            "    return x\n"
+            "try:\n    cached(0)\nexcept ValueError as error:\n"
+            "    assert str(error) == 'original failure'\n"
+            "assert cached(1) == 1\nassert cached(1) == 1\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        cached = [e for e in run["profile"]["events"] if e["name"] == "cached"]
+        self.assertEqual(len(cached), 3)
+        self.assertTrue(all(e["complete"] for e in cached))
+        self.assertEqual(len({e["parent"] for e in cached}), 1)
+        self.assertEqual(run["profile"]["summary"]["incomplete_calls"], 0)
+
+    def test_lazy_start_is_shared_by_concurrent_first_calls(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            script = Path(temporary) / "main.py"
+            script.write_text(
+                "import threading, time\nimport baseline_profiler as bp\n"
+                "start = bp.Recorder.start\n"
+                "def slow_start(self):\n    time.sleep(.03)\n    start(self)\n"
+                "bp.Recorder.start = slow_start\n"
+                "barrier = threading.Barrier(12)\n"
+                "@bp.profile\ndef work():\n    time.sleep(.001)\n"
+                "def target():\n    barrier.wait()\n    work()\n"
+                "threads = [threading.Thread(target=target) for _ in range(12)]\n"
+                "for thread in threads: thread.start()\n"
+                "for thread in threads: thread.join()\n"
+                "bp.finish()\n", encoding="utf-8")
+            result = subprocess.run([sys.executable, "-B", str(script)], cwd=temporary,
+                                    env=dict(os.environ, PYTHONPATH=PACKAGE),
+                                    capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stderr, "")
+            run = json.loads((Path(temporary) / "prof-run.json").read_text())
+            summary = run["profile"]["summary"]
+            self.assertEqual(summary["total_calls"], 12)
+            self.assertEqual(summary["incomplete_calls"], 0)
+            self.assertEqual(summary["functions"][0]["recorded_count"], 12)
+
+    def test_filename_cache_eviction_with_concurrent_lookups(self):
+        from baseline_profiler import Recorder
+        import threading
+
+        with tempfile.TemporaryDirectory() as temporary:
+            recorder = Recorder(root=temporary)
+            filename = str(Path(temporary) / "observed.py")
+            self.assertEqual(recorder.path(filename), "observed.py")
+            from concurrent.futures import ThreadPoolExecutor
+            barrier = threading.Barrier(5, timeout=10)
+            fill = {f"excluded-{i}": None for i in range(8191)}
+
+            def lookups():
+                for _ in range(10):
+                    barrier.wait()
+                    for _ in range(1000):
+                        self.assertEqual(recorder.path(filename), "observed.py")
+                    barrier.wait()
+
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                workers = [pool.submit(lookups) for _ in range(4)]
+                for i in range(10):
+                    # Synchronize each eviction with readers without relying on
+                    # the cost of resolving thousands of directory entries.
+                    recorder.path_cache.clear()
+                    recorder.path_cache.update(fill)
+                    self.assertEqual(recorder.path(filename), "observed.py")
+                    self.assertEqual(len(recorder.path_cache), 8192)
+                    barrier.wait()
+                    recorder.path(str(Path(temporary).parent / f"miss-{i}.py"))
+                    barrier.wait()
+                    self.assertLessEqual(len(recorder.path_cache), 8192)
+                for worker in workers:
+                    worker.result()
+
+    def test_new_module_survives_full_filename_cache(self):
+        result, run, _ = self.run_script(
+            "import baseline_profiler as bp\n"
+            "recorder = bp._active\n"
+            "for i in range(8200):\n"
+            "    exec(compile('pass', '<generated-%d>' % i, 'exec'))\n"
+            "assert len(recorder.path_cache) <= 8192\n"
+            "for i in range(8192 - len(recorder.path_cache)):\n"
+            "    recorder.path_cache['excluded-%d' % i] = None\n"
+            "assert len(recorder.path_cache) == 8192\n"
+            "from helper import child\nassert child() == 435\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        child = next(e for e in run["profile"]["events"] if e["name"] == "child")
+        self.assertEqual(child["definition_file"], "helper.py")
+        self.assertIn("helper.py", run["profile"]["sources"])
+        row = next(f for f in run["profile"]["summary"]["functions"]
+                   if f["name"] == "child")
+        self.assertEqual(row["recorded_count"], 1)
+
     def test_explicit_arguments_only(self):
         result, run, _ = self.run_script("""
 from baseline_profiler import argument

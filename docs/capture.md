@@ -46,7 +46,7 @@ overhead and is not an unbiased performance comparison. Use a separate unprofile
 run to judge speed changes. An application replacing the profile hook interrupts
 collection; existing third-party profiler integration is not provided.
 
-`--max-events` defaults to 20,000 and bounds the retained timeline, observation timestamps and points per metric series. [Long captures](#long-python-captures) continue to accumulate totals. Source lookup has an 8,192-entry cap. A source file can occupy at most 256 KiB and all source bodies together at most 2 MiB.
+`--max-events` defaults to 20,000 and bounds the retained timeline, observation timestamps and points per metric series. [Long captures](#long-python-captures) continue to accumulate totals. The source lookup cache holds at most 8,192 filenames; it evicts cached lookups when full and continues resolving new files. A source file can occupy at most 256 KiB and all source bodies together at most 2 MiB.
 
 The default [server profile limit](cli-server.md#import-sizes) is 4 MiB. Use a local viewer for larger recordings or configure a trusted server with an appropriate limit. Reducing timeline details leaves function summaries intact.
 
@@ -82,7 +82,9 @@ Repeated `finish()` calls are harmless. Async and generator functions are
 rejected by `@profile`. Nesting, recursive synchronous calls, thread IDs, and
 exceptions within measured regions are recorded. Explicit spans can coexist
 with sampling or tracing; when the active trace hook already records a decorated function, the decorator
-does not add a second interval for that call.
+does not add a second interval for that call. A `functools.lru_cache` wrapper inside
+`@profile` keeps its cache behavior and records both hits and misses as one interval
+per wrapper call, using the wrapped function's definition location.
 
 `metric` accepts a finite numeric scalar in the JSON-safe range, a stable unit,
 and a device label. A name's latest value is saved in `run.metrics` and its
