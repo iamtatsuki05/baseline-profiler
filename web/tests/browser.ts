@@ -327,10 +327,33 @@ try {
   assert.equal(await measurement.inputValue(), 'spans')
   await local.getByRole('row').filter({ hasText: 'handle' }).getByText('100', { exact: true }).waitFor()
   await measurement.selectOption('samples')
+  await local.getByText('Select a function to view its source.', { exact: true }).waitFor()
+  assert.equal(await local.locator('.pc-event-detail h2').count(), 0)
   assert.equal(await local.getByRole('button', { name: 'Hotspot handle' }).count(), 0)
   await measurement.selectOption('spans')
   await local.getByRole('button', { name: 'Hotspot handle', exact: true }).click()
   await local.locator('.pc-source-active').filter({ hasText: '@profile' }).waitFor()
+  await local.getByRole('button', { name: 'Samples', exact: true }).click()
+  await local.getByRole('button', { name: 'Jump to handle', exact: true }).last().click()
+  const selectedDetail = await local.locator('.pc-event-detail').innerText()
+  const selectedRange = await local.locator('.pc-timeline-tools .pc-dim').innerText()
+  const workspaceTabs = local.getByRole('navigation', { name: 'Workspace', exact: true })
+  await workspaceTabs.getByRole('button', { name: 'System', exact: true }).click()
+  await local.locator('.pc-system').waitFor()
+  await workspaceTabs.getByRole('button', { name: 'Profile', exact: true }).click()
+  assert.equal(await local.locator('.pc-event-detail').innerText(), selectedDetail)
+  assert.equal(await local.locator('.pc-timeline-tools .pc-dim').innerText(), selectedRange)
+  const compacted = JSON.parse(await readFile(mixed, 'utf8'))
+  compacted.name = 'compacted-spans'
+  compacted.profile.span_summary.threads = 3
+  compacted.profile.span_summary.lost_transitions = 2
+  compacted.profile.dropped = Math.max(compacted.profile.dropped, 2)
+  await local.locator('input[type=file]').setInputFiles({
+    name: 'compacted.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(compacted)),
+  })
+  await local.getByRole('button', { name: 'Profile compacted-spans', exact: true }).click()
+  assert((await local.locator('.pc-stats').innerText()).includes('3 measured-span threads'))
+  assert((await local.locator('.pc-stats').innerText()).includes('2 span transitions lost'))
   const longName = 'parser::' + 'nested_type::'.repeat(60) + 'render'
   const denseFile = join(temp, 'system.json')
   const points = Array.from({ length: 50_000 }, (_, i) => [i * 100, i === 25000 ? 99 : 1])
