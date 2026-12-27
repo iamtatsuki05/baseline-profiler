@@ -40,7 +40,10 @@ class Recorder:
         max_events=20000,
         name=None,
         clock_origin=False,
+        accelerator=None,
     ):
+        if accelerator not in (None, "mps", "tpu"):
+            raise ValueError("accelerator must be mps or tpu")
         if mode not in ("spans", "sample", "trace"):
             raise ValueError("mode must be spans, sample or trace")
         if not 1 <= interval_ms <= 60000 or not 1 <= max_events <= 1000000:
@@ -125,6 +128,13 @@ class Recorder:
         self.previous = None
         self.previous_thread = None
         self.wrapped_frames = {}
+        self.accelerator = None
+        if accelerator is not None:
+            from ._accelerators import AcceleratorSampler
+
+            self.accelerator = AcceleratorSampler(
+                accelerator, self.clock, self.origin, self.max_events
+            )
 
     def path(self, filename):
         cached = self.path_cache.get(filename, _PATH_MISS)
@@ -305,6 +315,9 @@ class Recorder:
             if self.previous is not None or self.previous_thread is not None:
                 raise RuntimeError("an existing Python profile hook is active")
             self.frames = {}
+        if self.accelerator is not None:
+            self.accelerator.start()
+        if self.mode == "trace":
             sys.setprofile(self.trace)
             threading.setprofile(self.trace)
         elif self.mode == "sample":
@@ -358,7 +371,9 @@ class Recorder:
                     if not isinstance(thread, threading._DummyThread)
                 }
                 for ident, frame in sys._current_frames().items():
-                    if ident == own_thread:
+                    if ident == own_thread or (
+                        self.accelerator is not None and ident == self.accelerator.worker.ident
+                    ):
                         continue
                     thread = self.sample_thread_id(ident, live.get(ident))
                     frames = []
@@ -418,6 +433,9 @@ class Recorder:
         self.stop.set()
         if self.worker is not None:
             self.worker.join()
+        accelerator_series = self.accelerator.close() if self.accelerator is not None else []
+        for series in accelerator_series:
+            ended = max(ended, series["points"][-1][0])
         retained = {event["id"] for event in self.events}
         for event in self.events:
             if event["parent"] not in retained:
@@ -449,7 +467,7 @@ class Recorder:
             "mode": self.mode,
             "events": self.events,
             "sources": sources,
-            "series": list(self.series.values()),
+            "series": list(self.series.values()) + accelerator_series,
             "dropped": 0,
             "source_omissions": omitted,
             "collector": "python-sys.setprofile"
@@ -678,18 +696,24 @@ def metric(name, value, *, unit="", device="application"):
         elif series["unit"] != unit or series["device"] != device:
             raise ValueError("metric unit and device cannot change during a capture")
         recorder.metrics[name] = value
-        points = series["points"]
         count = recorder.metric_counts.get(name, 0)
-        stride = series.get("sampling_stride", 1)
-        if points and (count - 1) % stride:
-            points.pop()
-        if len(points) == recorder.max_events:
-            points[:] = points[::2] if recorder.max_events > 1 else []
-            if recorder.max_events > 1:
-                series["sampling_stride"] = stride * 2
-            series["point_limit_reached"] = True
-        points.append([recorder.clock() - recorder.origin, value])
+        _append_metric_point(
+            series, count, recorder.max_events, recorder.clock() - recorder.origin, value
+        )
         recorder.metric_counts[name] = count + 1
+
+
+def _append_metric_point(series, count, limit, timestamp, value):
+    points = series["points"]
+    stride = series.get("sampling_stride", 1)
+    if points and (count - 1) % stride:
+        points.pop()
+    if len(points) == limit:
+        points[:] = points[::2] if limit > 1 else []
+        if limit > 1:
+            series["sampling_stride"] = stride * 2
+        series["point_limit_reached"] = True
+    points.append([timestamp, value])
 
 
 def finish(status="completed"):

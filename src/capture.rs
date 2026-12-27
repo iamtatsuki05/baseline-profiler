@@ -39,6 +39,9 @@ pub(crate) struct CaptureOptions {
     /// Disable OS and GPU sensor initialization.
     #[arg(long)]
     pub no_system: bool,
+    /// Sample MPS or Cloud TPU metrics in the Python process.
+    #[arg(long, value_parser = ["mps", "tpu"], conflicts_with = "no_system")]
+    pub accelerator: Option<String>,
     /// Requested stack sampling interval, in milliseconds (not a guarantee).
     #[arg(long, default_value_t = 10, value_parser = clap::value_parser!(u64).range(1..=60_000))]
     pub interval_ms: u64,
@@ -184,6 +187,19 @@ pub(crate) fn run_with_metadata(
         "interval_ms":args.options.interval_ms,"max_events":args.options.max_events,
         "name":name,
     });
+    if let Some(backend) = &args.options.accelerator {
+        fs::write(
+            package.join("_accelerators.py"),
+            include_str!("../python/baseline_profiler/_accelerators.py"),
+        )?;
+        if backend == "tpu" {
+            fs::write(
+                package.join("_tpu.py"),
+                include_str!("../python/baseline_profiler/_tpu.py"),
+            )?;
+        }
+        config["accelerator"] = json!(backend);
+    }
     if let Some(metadata) = &metadata {
         // Keep opted-in values out of the child environment and avoid platform
         // environment size limits for a large but valid configuration.
@@ -380,6 +396,7 @@ mod tests {
                     no_source: true,
                     include_dependencies: false,
                     no_system: true,
+                    accelerator: None,
                     interval_ms: 10,
                     max_events: 1000,
                 },
@@ -426,6 +443,7 @@ mod tests {
                     no_source: true,
                     include_dependencies: false,
                     no_system: true,
+                    accelerator: None,
                     interval_ms: 10,
                     max_events: 1000,
                 },
