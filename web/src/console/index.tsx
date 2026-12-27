@@ -87,8 +87,12 @@ export function Console({
   initialRun,
   initialPage,
   initialEvent,
+  onLoadDetails,
+  qaRunIds,
 }: {
   records: SavedRun[]
+  onLoadDetails?: (id: number) => Promise<SavedRun>
+  qaRunIds?: number[]
   onShare?: (rows: SavedRun[]) => void
   onImport?: () => void
   onStar?: (record: SavedRun) => void
@@ -115,13 +119,45 @@ export function Console({
       return { rows: [], filterError: error instanceof Error ? error.message : 'Invalid search.' }
     }
   }, [records, project, query])
-  const active = records.find((r) => r.id === activeId) ?? rows[0] ?? records[0]
+  const summary = records.find((r) => r.id === activeId) ?? rows[0] ?? records[0]
+  const [detail, setDetail] = useState<SavedRun>()
+  const [detailError, setDetailError] = useState('')
+  // Reuse the current request across tabs without keeping every opened profile alive.
+  const details = useRef<{ id: number; request: Promise<SavedRun> } | null>(null)
+  const active = summary && detail?.id === summary.id ? { ...summary, run: detail.run } : summary
+  const detailReady = !onLoadDetails || detail?.id === summary?.id
+  useEffect(() => {
+    if (page === 'Runs' || !summary || !onLoadDetails) return
+    let cancelled = false
+    const id = summary.id
+    setDetailError('')
+    if (details.current?.id !== id) {
+      setDetail(undefined)
+      details.current = { id, request: onLoadDetails(id) }
+    }
+    const pending = details.current
+    void pending.request
+      .then((row) => {
+        if (!cancelled) setDetail(row)
+      })
+      .catch((error: unknown) => {
+        if (details.current === pending) details.current = null
+        if (!cancelled)
+          setDetailError(error instanceof Error ? error.message : 'Could not load run details')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [summary?.id, page, onLoadDetails])
   const selectedRows = rows.filter((r) => selected.includes(r.id))
   const shareSelection = shareRows(page, rows, selected, active)
   useEffect(() => {
-    setSelected((ids) => ids.filter((id) => rows.some((row) => row.id === id)))
+    const visible = new Set(rows.map((row) => row.id))
+    setSelected((ids) => ids.filter((id) => visible.has(id)))
+  }, [rows])
+  useEffect(() => {
     setCompare(false)
-  }, [project, query, records])
+  }, [project, query])
   const metrics = [...new Set(rows.flatMap((r) => Object.keys(r.run.metrics)))]
   const rowColors = new Map(rows.map((r, i) => [r.id, colors[i % colors.length]]))
   const [axis, setAxis] = useState('')
@@ -159,7 +195,7 @@ export function Console({
         </label>
         <nav class="pc-tabs" aria-label="Workspace">
           {(
-            (active?.run.profile?.qa
+            (active?.run.profile?.qa || (active && qaRunIds?.includes(active.id))
               ? ['Runs', 'Profile', 'System', 'QA']
               : ['Runs', 'Profile', 'System']) as Page[]
           ).map((p) => (
@@ -382,7 +418,11 @@ export function Console({
             )}
           </>
         )}
-        {(page === 'Profile' || page === 'System') &&
+        {page !== 'Runs' && !detailReady && (
+          <div role={detailError ? 'alert' : 'status'}>{detailError || 'Loading run details…'}</div>
+        )}
+        {detailReady &&
+          (page === 'Profile' || page === 'System') &&
           (active ? (
             <Inspector
               key={`${active.id}-${page}`}
@@ -399,7 +439,8 @@ export function Console({
           ) : (
             <Empty>Select or import a run to inspect its profile.</Empty>
           ))}
-        {page === 'QA' &&
+        {detailReady &&
+          page === 'QA' &&
           (active?.run.profile?.qa ? (
             <QaReplay
               run={active.run}

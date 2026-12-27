@@ -135,3 +135,24 @@ Check `max_profile_bytes` in `prof capabilities --json` to see the active profil
 
 The import CLI reads at most 65 MiB. The receiving server enforces its configured
 request and profile limits, including when a CLI uses the higher local ceiling.
+
+### Summary pages
+
+`prof run list --project 1 --page-size 50 --json` requests one summary page.
+Use `--after <next_after>` with the same filters to continue. Page sizes are 1–100.
+The response data has the shape `{ "runs": [...], "total": 123, "next_after": 50 }`.
+The last page has `next_after: null`. Runs are ordered by increasing ID.
+`total` counts all authorized runs matching the project and group filters at request time.
+New runs can appear between page requests.
+
+The API equivalent is `GET /api/v2/runs?page_size=50&after=50`, with optional
+`project_id` and `group_id`. Summaries contain names, metrics, status and authorized
+arguments, plus run/project/group IDs, names, star state and a `has_qa` flag.
+They never include context, profiles or evidence. Arguments and QA availability
+require `private` scope. `GET /api/v2/runs/<id>` returns the authorized full record.
+Without `page_size`, the existing run list and export keep returning full records.
+
+The workspace loads 50 summaries at a time. **Load more runs** adds the next page.
+Search, comparison and sharing operate on loaded runs. Opening Profile, System
+or QA loads that run's authorized details on demand. The viewer reuses only the active run's details
+when switching tabs. Changing project or group starts a new list and clears those details.

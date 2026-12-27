@@ -67,6 +67,20 @@ fn dry_run_maps_all_mutations_without_credentials() {
         (vec!["run", "unstar", "3"], "PATCH", "/api/v2/runs/3"),
         (
             vec![
+                "run",
+                "list",
+                "--page-size",
+                "25",
+                "--after",
+                "3",
+                "--project",
+                "1",
+            ],
+            "GET",
+            "/api/v2/runs?project_id=1&page_size=25&after=3",
+        ),
+        (
+            vec![
                 "key",
                 "create",
                 "reader",

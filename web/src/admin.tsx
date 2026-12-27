@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from 'preact/hooks'
+import { useCallback, useEffect, useState, useRef } from 'preact/hooks'
 import { z } from 'zod'
 import type { ComponentChildren } from 'preact'
 import { Console } from './console'
@@ -13,6 +13,11 @@ const entity = z.object({ id: z.number(), name: z.string(), archived: z.boolean(
 const links = z.array(
   z.object({ id: z.number(), title: z.string(), count: z.number(), expires_at: z.number() }),
 )
+const runPage = z.object({
+  runs: saved.extend({ has_qa: z.boolean() }).array(),
+  total: z.number().int().nonnegative(),
+  next_after: z.number().int().positive().nullable(),
+})
 type Entity = z.infer<typeof entity>
 type DialogState =
   | { kind: 'project' | 'group' | 'import' | 'links' | 'renameProject' | 'renameGroup' }
@@ -76,9 +81,16 @@ export function Admin() {
   const [pid, setProject] = useState(0),
     [gid, setGroup] = useState(0)
   const [records, setRows] = useState<SavedRun[]>([])
+  const [total, setTotal] = useState(0)
+  const [nextAfter, setNextAfter] = useState<number | null>(null)
+  const [qaRunIds, setQaRunIds] = useState<number[]>([])
   const [shares, setShares] = useState<z.infer<typeof links>>([])
   const [busy, setBusy] = useState(false)
   const version = useRef(0)
+  const loadDetails = useCallback(
+    async (id: number) => saved.parse(await request(key, 'runs/' + id)),
+    [key],
+  )
   const can = (k: string) => scopes.includes(k)
   const project = projects.find((p) => p.id === pid),
     group = groups.find((g) => g.id === gid)
@@ -105,13 +117,29 @@ export function Admin() {
     const g = id ? entity.array().parse(await request(token, 'projects/' + id + '/groups')) : []
     const selected = g.some((x) => x.id === groupId) ? groupId : 0
     const query = 'runs?project_id=' + id + (selected ? '&group_id=' + selected : '')
-    const rows = id ? saved.array().parse(await request(token, query)) : []
+    const page = id
+      ? runPage.parse(await request(token, query + '&page_size=50'))
+      : { runs: [], total: 0, next_after: null }
     if (tag !== version.current) return
     setProjects(all)
     setProject(id)
     setGroups(g)
     setGroup(selected)
-    setRows(rows)
+    setRows(page.runs)
+    setTotal(page.total)
+    setNextAfter(page.next_after)
+    setQaRunIds(page.runs.filter((r) => r.has_qa).map((r) => r.id))
+  }
+  async function loadMore() {
+    if (nextAfter === null) return
+    const tag = version.current
+    const query = 'runs?project_id=' + pid + (gid ? '&group_id=' + gid : '')
+    const page = runPage.parse(await api(query + '&page_size=50&after=' + nextAfter))
+    if (tag !== version.current) return
+    setRows((rows) => [...rows, ...page.runs.filter((r) => !rows.some((old) => old.id === r.id))])
+    setTotal(page.total)
+    setNextAfter(page.next_after)
+    setQaRunIds((ids) => [...ids, ...page.runs.filter((r) => r.has_qa).map((r) => r.id)])
   }
   function open(state: DialogState) {
     report('')
@@ -225,19 +253,39 @@ export function Admin() {
           </button>
         )}
       </div>
+      {records.length > 0 && (
+        <div class="manage">
+          <span>
+            {records.length} of {total} runs loaded. Filters and comparisons use loaded runs.
+          </span>
+          {nextAfter !== null && (
+            <button disabled={busy} onClick={() => void perform(loadMore)}>
+              Load more runs
+            </button>
+          )}
+        </div>
+      )}
       {!dialog && error && <p role="alert">{error}</p>}
       {records.length ? (
         <Console
           key={pid + '-' + gid}
           records={records}
+          onLoadDetails={loadDetails}
+          qaRunIds={qaRunIds}
           onImport={can('write') ? () => open({ kind: 'import' }) : undefined}
           onShare={can('share') ? (rows) => open({ kind: 'share', rows }) : undefined}
           onStar={
             can('write')
               ? (row) =>
                   perform(async () => {
-                    await api('runs/' + row.id, 'PATCH', { starred: !row.starred })
-                    await reload()
+                    const tag = version.current
+                    await api('runs/' + row.id, 'PATCH', {
+                      starred: !row.starred,
+                    })
+                    if (tag === version.current)
+                      setRows((rows) =>
+                        rows.map((r) => (r.id === row.id ? { ...r, starred: !row.starred } : r)),
+                      )
                   })
               : undefined
           }
