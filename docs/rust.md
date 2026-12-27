@@ -59,7 +59,7 @@ Function labels and available line numbers include dependencies by default. Snap
 
 Use Rust 1.100.1 with LLVM 23 as tested here. The [additional LLVM passes](https://doc.rust-lang.org/rustc/codegen-options/index.html#passes) used for tracing depend on the compiler version. Other toolchains may reject these flags. The command checks inherited Cargo settings and rejects unsupported compiler, wrapper, runner and target overrides. It manages the host target, target directory, compiler wrapper and [Cargo runner](https://doc.rust-lang.org/cargo/reference/config.html#targettriplerunner). Use a native project without custom wrappers, runners or cross compilation.
 
-- macOS needs Xcode Command Line Tools with `atos`.
+- macOS needs Xcode Command Line Tools with `atos`. The runner starts `atos` during execution and sends the recorded addresses through one pipe after capture. See the [symbol resolution measurements](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/native/hardware/resolve).
 - Linux GNU needs binutils with `addr2line` and `readelf`.
 - Windows x64 MSVC requires `llvm-symbolizer` on PATH and a project whose selected profile already uses `panic = "abort"`. The LLVM pass does not support MSVC unwinding. The profiler does not change panic behavior.
 

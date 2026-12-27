@@ -1,4 +1,6 @@
-use super::{Result, checked};
+use super::Result;
+#[cfg(not(target_os = "macos"))]
+use super::checked;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -45,23 +47,33 @@ fn frame(symbol: &str, position: &str, pc: u64) -> Frame {
 }
 
 #[cfg(target_os = "macos")]
-fn batch(binary: &Path, addresses: &[u64]) -> Result<Vec<Frame>> {
-    let mut cmd = Command::new(TOOL);
-    cmd.args(["-offset", "-fullPath", "-o"]).arg(binary);
-    cmd.args(addresses.iter().map(|a| format!("0x{a:x}")));
-    let output = checked(cmd)?;
-    Ok(output
-        .lines()
-        .zip(addresses)
-        .map(|(row, pc)| {
-            let (name, suffix) = row.split_once(" (in ").unwrap_or((row, ""));
-            let position = suffix
-                .split_once(") (")
-                .and_then(|(_, p)| p.strip_suffix(')'))
-                .unwrap_or("");
-            frame(name, position, *pc)
-        })
-        .collect())
+fn rows(mut output: impl std::io::BufRead, addresses: &[u64]) -> std::io::Result<Vec<Frame>> {
+    use std::io::{Error, ErrorKind};
+    let unexpected = || {
+        Error::new(
+            ErrorKind::InvalidData,
+            "unexpected native symbolizer output",
+        )
+    };
+    let mut frames = Vec::with_capacity(addresses.len());
+    let mut line = String::new();
+    for &pc in addresses {
+        line.clear();
+        if output.read_line(&mut line)? == 0 {
+            return Err(unexpected());
+        }
+        let row = line.trim_end_matches(['\r', '\n']);
+        let (name, suffix) = row.split_once(" (in ").unwrap_or((row, ""));
+        let position = suffix
+            .split_once(") (")
+            .and_then(|(_, p)| p.strip_suffix(')'))
+            .unwrap_or("");
+        frames.push(frame(name, position, pc));
+    }
+    if !output.fill_buf()?.is_empty() {
+        return Err(unexpected());
+    }
+    Ok(frames)
 }
 
 #[cfg(windows)]
@@ -94,12 +106,12 @@ fn pairs(output: &str, addresses: &[u64], skip: usize) -> Result<Vec<Frame>> {
         .collect())
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(windows)]
 pub struct Resolver {
     binary: PathBuf,
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(windows)]
 impl Resolver {
     pub fn new(binary: &Path) -> Result<Self> {
         Ok(Self {
@@ -108,7 +120,7 @@ impl Resolver {
     }
     pub fn resolve(self, pcs: Vec<u64>) -> Result<BTreeMap<u64, Frame>> {
         let mut out = BTreeMap::new();
-        for group in pcs.chunks(if cfg!(windows) { 512 } else { 4096 }) {
+        for group in pcs.chunks(512) {
             let frames = batch(&self.binary, group)?;
             if frames.len() != group.len() {
                 return Err("incomplete native symbolization".into());
@@ -119,13 +131,13 @@ impl Resolver {
     }
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(windows))]
 pub struct Resolver {
     base: u64,
     child: Option<std::process::Child>,
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(windows))]
 impl Drop for Resolver {
     fn drop(&mut self) {
         // The target or reader can fail before a report needs symbols.
@@ -136,8 +148,25 @@ impl Drop for Resolver {
     }
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(windows))]
 impl Resolver {
+    #[cfg(target_os = "macos")]
+    pub fn new(binary: &Path) -> Result<Self> {
+        use std::process::Stdio;
+        let child = Command::new(TOOL)
+            .args(["-offset", "-fullPath", "-o"])
+            .arg(binary)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        Ok(Self {
+            base: 0,
+            child: Some(child),
+        })
+    }
+
+    #[cfg(not(target_os = "macos"))]
     pub fn new(binary: &Path) -> Result<Self> {
         use std::{io::Write, process::Stdio};
         let mut cmd = Command::new("readelf");
@@ -184,7 +213,7 @@ impl Resolver {
         let mut input = BufWriter::new(child.stdin.take().unwrap());
         let base = self.base;
         // Both pipes may fill for large programs. Drain output as we send addresses.
-        let output = std::thread::scope(|scope| -> Result<_> {
+        let frames = std::thread::scope(|scope| -> Result<_> {
             let addresses = &pcs;
             let writer = scope.spawn(move || -> std::io::Result<()> {
                 for pc in addresses {
@@ -192,15 +221,26 @@ impl Resolver {
                 }
                 input.flush()
             });
+            #[cfg(target_os = "macos")]
+            let reader = {
+                // A large binary can produce many megabytes of full source paths.
+                // Parse the stream while wait_with_output drains diagnostics.
+                let stdout = child.stdout.take().unwrap();
+                scope.spawn(move || rows(std::io::BufReader::new(stdout), addresses))
+            };
             let output = child.wait_with_output()?;
             let written = writer.join().unwrap();
             if !output.status.success() {
                 return Err(String::from_utf8_lossy(&output.stderr).into_owned().into());
             }
             written?;
-            Ok(String::from_utf8(output.stdout)?)
+            #[cfg(target_os = "macos")]
+            {
+                Ok(reader.join().unwrap()?)
+            }
+            #[cfg(not(target_os = "macos"))]
+            pairs(&String::from_utf8(output.stdout)?, addresses, 1)
         })?;
-        let frames = pairs(&output, &pcs, 1)?;
         Ok(pcs.into_iter().zip(frames).collect())
     }
 }
@@ -217,5 +257,73 @@ mod tests {
         assert_eq!(frames[1].location, Some((PathBuf::from("src/lib.rs"), 24)));
         assert!(pairs(lines, &[10, 20, 30], 1).is_err());
         assert!(pairs(lines, &[10], 1).is_err());
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod macos_tests {
+    use super::*;
+
+    #[test]
+    fn rows_preserve_order_locations_and_unresolved_addresses() {
+        let frames = rows(&b"alpha (in app) (/tmp/main.rs:7)\r\n0x20"[..], &[10, 32]).unwrap();
+        assert_eq!(frames[0].name, "alpha");
+        assert_eq!(frames[0].location, Some((PathBuf::from("/tmp/main.rs"), 7)));
+        assert_eq!(frames[1].name, "<unresolved +0x20>");
+        assert!(rows(&b"alpha\n"[..], &[10, 32]).is_err());
+        assert!(rows(&b"alpha\nbeta\n"[..], &[10]).is_err());
+        assert!(rows(&b"\xff\n"[..], &[10]).is_err());
+        assert!(rows(&b""[..], &[]).unwrap().is_empty());
+    }
+
+    fn resolver(script: &str) -> Resolver {
+        use std::process::Stdio;
+        Resolver {
+            base: 0,
+            child: Some(
+                Command::new("/bin/sh")
+                    .args(["-c", script])
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .unwrap(),
+            ),
+        }
+    }
+
+    #[test]
+    fn resolver_sends_only_requested_offsets_and_drains_large_output() {
+        let pcs: Vec<_> = (1..12000).collect();
+        let script = r#"while IFS= read -r pc; do
+            echo "symbol_$pc (in app) (/tmp/main.rs:7)"
+            echo 'diagnostic diagnostic diagnostic' >&2
+        done"#;
+        let frames = resolver(script).resolve(pcs.clone()).unwrap();
+        assert_eq!(frames.len(), pcs.len());
+        for pc in pcs {
+            assert_eq!(frames[&pc].name, format!("symbol_0x{pc:x}"));
+            assert_eq!(
+                frames[&pc].location,
+                Some((PathBuf::from("/tmp/main.rs"), 7))
+            );
+        }
+    }
+
+    #[test]
+    fn resolver_rejects_incomplete_and_failed_responses() {
+        assert!(
+            resolver("cat >/dev/null; printf 'alpha\n'")
+                .resolve(vec![10, 20])
+                .is_err()
+        );
+        assert!(resolver("cat >/dev/null; exit 1").resolve(vec![]).is_err());
+        assert!(resolver("exit 1").resolve((1..12000).collect()).is_err());
+        assert!(
+            resolver("cat >/dev/null")
+                .resolve(vec![])
+                .unwrap()
+                .is_empty()
+        );
     }
 }
