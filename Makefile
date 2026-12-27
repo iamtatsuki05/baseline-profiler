@@ -4,7 +4,7 @@ DOCS_PYTHON ?= .venv-docs/bin/python
 
 .PHONY: build build-web web-deps docs-install docs docs-serve
 .PHONY: check check-web check-rust check-sdk check-python
-.PHONY: lint lint-web lint-rust lint-sdk lint-python
+.PHONY: lint lint-ci lint-web lint-rust lint-sdk lint-python
 .PHONY: format format-web format-rust format-python
 
 check: check-web check-rust check-python docs
@@ -26,6 +26,10 @@ web-deps:
 
 build-web: web-deps
 	cd web && bun run build
+
+lint-ci:
+	actionlint
+	git ls-files -z '*.sh' | xargs -0 shellcheck
 
 lint-web: web-deps
 	cd web && bun run lint
