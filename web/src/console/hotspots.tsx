@@ -34,7 +34,11 @@ export function Hotspots({
   sampled = false,
   sort,
   onSort,
+  selfAvailable = true,
+  retained = false,
 }: {
+  selfAvailable?: boolean
+  retained?: boolean
   sampled?: boolean
   sort: HotspotSort
   onSort: (sort: HotspotSort) => void
@@ -71,7 +75,9 @@ export function Hotspots({
             value={sort}
             onChange={(e) => onSort(e.currentTarget.value as HotspotSort)}
           >
-            <option value="self">Self time</option>
+            <option value="self" disabled={!selfAvailable}>
+              Self time
+            </option>
             <option value="inclusive">Inclusive time</option>
             <option value="count">Completed calls</option>
           </select>
@@ -94,7 +100,7 @@ export function Hotspots({
         )}
       </div>
       <div class="pc-table-scroll pc-call-table">
-        <table aria-label="Whole-run hotspots">
+        <table aria-label={retained ? 'Retained hotspots' : 'Whole-run hotspots'}>
           <thead>
             <tr>
               <th>Function</th>
@@ -131,7 +137,7 @@ export function Hotspots({
                 <td>{f.recorded_count.toLocaleString('en-US')}</td>
                 {!sampled && (
                   <>
-                    <td>{duration(f.self_ns)}</td>
+                    <td>{selfAvailable ? duration(f.self_ns) : 'Unavailable'}</td>
                     <td>{duration(f.inclusive_ns)}</td>
                   </>
                 )}
@@ -141,9 +147,13 @@ export function Hotspots({
         </table>
       </div>
       <p class="pc-observation-note">
+        {retained && 'Retained events only; omitted events are not reconstructed. '}
+        {!sampled &&
+          !selfAvailable &&
+          'Self time unavailable because measured intervals are incomplete or events were dropped. '}
         {sampled
-          ? 'Observed stack frames across the run. These counts do not measure calls or duration.'
-          : 'Totals use recorded completed calls across the run. Self time excludes child calls. Inclusive times can overlap across calls and threads.'}
+          ? 'Observed stack frames. These counts do not measure calls or duration.'
+          : 'Totals use recorded calls excluding explicitly incomplete intervals. Self time excludes child calls. Inclusive times can overlap across calls and threads.'}
       </p>
     </>
   )

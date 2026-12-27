@@ -7,7 +7,7 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 const SUMMARY_COVERAGE: &str = "Hotspots use the collector summary of completed calls across the capture, including calls omitted from the retained timeline. Incomplete calls and lost transitions limit coverage. Calls, explain, and source resolve use retained events only; absent parents or children do not establish root or leaf calls. Dropped counts omitted timeline transitions, including intentional compaction and lost transitions, not omitted calls. Inclusive durations overlap and are not wall time or CPU utilization. Uninstrumented native/GPU work is not reconstructed.";
 const MAX_INPUT: u64 = 64 * 1024 * 1024;
-const COVERAGE: &str = "Recorded events only; missing native/GPU work and dropped events are not reconstructed. Inclusive times can overlap and must not be summed as wall time. Self time subtracts recorded direct children on the same thread, not CPU utilization.";
+const COVERAGE: &str = "Recorded events only; missing native/GPU work and dropped events are not reconstructed. Inclusive times can overlap and must not be summed as wall time. Self time subtracts recorded measured direct children on the same thread, not CPU utilization.";
 
 #[derive(Debug, Args)]
 pub struct Input {
@@ -304,7 +304,7 @@ fn validate(profile: &Profile) -> Result<()> {
         let retained = profile
             .events
             .iter()
-            .filter(|e| matches!(e.kind.as_deref(), None | Some("sample")))
+            .filter(|e| is_sample(profile, e))
             .count();
         if remaining != 0 || retained as u64 > samples.total_frames {
             return Err("sample totals do not match observations".into());
@@ -492,9 +492,33 @@ fn event(profile: &Profile, id: u64) -> Result<&Event> {
         .ok_or_else(|| format!("event {id} was not recorded").into())
 }
 
+fn is_sample(profile: &Profile, event: &Event) -> bool {
+    profile.mode == "sample" && matches!(event.kind.as_deref(), None | Some("sample"))
+}
+
+fn is_measured(profile: &Profile, event: &Event) -> bool {
+    if profile.mode == "sample" {
+        event.kind.as_deref() == Some("span")
+    } else {
+        event.kind.as_deref() != Some("sample")
+    }
+}
+
+fn retained_self_available(profile: &Profile) -> bool {
+    profile.dropped == 0
+        && !profile
+            .events
+            .iter()
+            .any(|event| is_measured(profile, event) && event.complete == Some(false))
+}
+
 fn self_times(profile: &Profile) -> BTreeMap<u64, u64> {
     let mut children: BTreeMap<u64, Vec<&Event>> = BTreeMap::new();
-    for event in &profile.events {
+    for event in profile
+        .events
+        .iter()
+        .filter(|event| is_measured(profile, event))
+    {
         if let Some(parent) = event.parent {
             children.entry(parent).or_default().push(event);
         }
@@ -502,6 +526,7 @@ fn self_times(profile: &Profile) -> BTreeMap<u64, u64> {
     profile
         .events
         .iter()
+        .filter(|event| is_measured(profile, event))
         .map(|event| {
             let end = event.start_ns + event.duration_ns;
             let mut ranges: Vec<_> = children
@@ -550,7 +575,7 @@ fn base(profile: &Profile, command: &str) -> Value {
     if let Some(samples) = &profile.sample_summary {
         out["capture_counts"] = json!({
             "total_frames":samples.total_frames,
-            "retained_timeline_events":profile.events.len()
+            "retained_timeline_events":profile.events.iter().filter(|e| is_sample(profile, e)).count()
         });
         out["coverage"] = json!(
             "Observed frames across the run. Frame counts are neither invocations nor measured durations. The timeline can be compacted."
@@ -574,10 +599,10 @@ fn hotspot_report(
         && (kind == HotspotKind::Spans
             || (kind == HotspotKind::Auto
                 && profile.span_summary.is_some()
-                && profile
-                    .sample_summary
-                    .as_ref()
-                    .is_none_or(|s| s.total_frames == 0)));
+                && profile.sample_summary.as_ref().map_or_else(
+                    || !profile.events.iter().any(|e| is_sample(profile, e)),
+                    |s| s.total_frames == 0,
+                )));
     let sampled = profile.mode == "sample" && !spans;
     let summary = if spans {
         profile.span_summary.as_ref()
@@ -586,7 +611,6 @@ fn hotspot_report(
     };
     let mut groups: BTreeMap<(&str, &str, u32), (u64, u128, u128)> = BTreeMap::new();
     let mut omitted = 0;
-    let mut incomplete = 0;
     if let Some(summary) = summary {
         for f in &summary.functions {
             groups.insert(
@@ -602,14 +626,12 @@ fn hotspot_report(
     } else {
         let own = self_times(profile);
         for event in &profile.events {
-            let event_sample =
-                profile.mode == "sample" && matches!(event.kind.as_deref(), None | Some("sample"));
-            if event_sample != sampled || (spans && event.kind.as_deref() != Some("span")) {
+            if (sampled && !is_sample(profile, event)) || (!sampled && !is_measured(profile, event))
+            {
                 omitted += 1;
                 continue;
             }
             if event.complete == Some(false) {
-                incomplete += 1;
                 omitted += 1;
                 continue;
             }
@@ -620,12 +642,13 @@ fn hotspot_report(
                 .unwrap_or((&event.file, event.line));
             let group = groups.entry((&event.name, file, line)).or_default();
             group.0 += 1;
-            group.1 += event.duration_ns as u128;
-            group.2 += own[&event.id] as u128;
+            if !sampled {
+                group.1 += event.duration_ns as u128;
+                group.2 += own[&event.id] as u128;
+            }
         }
     }
-    let self_available =
-        !sampled && (summary.is_some() || (profile.dropped == 0 && incomplete == 0));
+    let self_available = !sampled && (summary.is_some() || retained_self_available(profile));
     let sort = sort.unwrap_or(if sampled {
         HotspotSort::Count
     } else if self_available {
@@ -644,6 +667,7 @@ fn hotspot_report(
     });
     let mut out = base(profile, "hotspots");
     out["kind"] = json!(if sampled { "samples" } else { "spans" });
+    out["self_time_available"] = json!(self_available);
     out["ranking"] = json!(match sort {
         HotspotSort::Count =>
             if sampled {
@@ -669,7 +693,11 @@ fn hotspot_report(
         "Retained completed calls only; omitted invocations are unknown."
     });
     out["coverage"] = json!(if sampled {
-        "Observed stack frames across the run; timeline details may be compacted."
+        if profile.sample_summary.is_some() {
+            "Observed stack frames across the run; timeline details may be compacted."
+        } else {
+            "Retained observed frames only; omitted frames are unknown. Counts are not invocations or measured durations."
+        }
     } else if summary.is_some() {
         SUMMARY_COVERAGE
     } else {
@@ -679,7 +707,7 @@ fn hotspot_report(
         out["span_counts"] = json!({"total_calls":s.total_calls,"completed_calls":s.total_calls-s.incomplete_calls,"incomplete_calls":s.incomplete_calls,"inclusive_ns":s.functions.iter().map(|f| f.inclusive_ns as u128).sum::<u128>().to_string(),"self_ns":s.functions.iter().map(|f| f.self_ns as u128).sum::<u128>().to_string(),"retained_timeline_events":profile.events.iter().filter(|e| e.kind.as_deref() == Some("span")).count()});
     }
     if let Some(s) = &profile.sample_summary {
-        out["sample_counts"] = json!({"total_frames":s.total_frames,"retained_timeline_events":profile.events.iter().filter(|e| matches!(e.kind.as_deref(), None | Some("sample"))).count()});
+        out["sample_counts"] = json!({"total_frames":s.total_frames,"retained_timeline_events":profile.events.iter().filter(|e| is_sample(profile, e)).count()});
     }
     out["excluded_events"] = json!(omitted);
     out["total_groups"] = json!(rows.len());
@@ -709,11 +737,7 @@ fn report(command: &InspectCommand, profile: &Profile) -> Result<Value> {
             {
                 return Err("samples have no measured durations; use --sort count".into());
             }
-            if matches!(sort, Some(HotspotSort::SelfTime))
-                && out["rows"]
-                    .as_array()
-                    .is_some_and(|rows| rows.iter().any(|r| r["self_ns"].is_null()))
-            {
+            if matches!(sort, Some(HotspotSort::SelfTime)) && out["self_time_available"] == false {
                 return Err("self time is unavailable for incomplete retained timelines; use --sort inclusive or count".into());
             }
             out
@@ -745,10 +769,8 @@ fn report(command: &InspectCommand, profile: &Profile) -> Result<Value> {
             let mut out = base(profile, "explain");
             out["event"] = json!(selected);
             out["self_ns"] = json!(
-                (profile.mode != "sample"
-                    && profile.dropped == 0
-                    && !profile.events.iter().any(|e| e.complete == Some(false)))
-                .then(|| self_times(profile)[id])
+                (is_measured(profile, selected) && retained_self_available(profile))
+                    .then(|| self_times(profile)[id])
             );
             out["parent_event"] = selected
                 .parent
@@ -1202,6 +1224,58 @@ mod tests {
     }
 
     #[test]
+    fn auto_preserves_retained_samples_without_sample_summary() {
+        let mut v = mixed_fixture(0);
+        v["profile"]
+            .as_object_mut()
+            .unwrap()
+            .remove("sample_summary");
+        v["profile"]["events"].as_array_mut().unwrap().push(json!({
+            "id":2,"parent":null,"name":"sampled","file":"main.py","line":1,
+            "start_ns":5,"duration_ns":0,"thread":1,"kind":"sample","complete":true
+        }));
+        let out = hotspots(&profile(v).unwrap(), 10);
+        assert_eq!(out["kind"], "samples");
+        assert_eq!(out["aggregation_source"], "retained_events");
+        assert_eq!(out["rows"][0]["recorded_count"], 1);
+        assert!(out["rows"][0]["inclusive_ns"].is_null());
+    }
+
+    #[test]
+    fn unavailable_self_sort_is_rejected_even_without_rows() {
+        for incomplete in [false, true] {
+            let mut v = fixture();
+            if incomplete {
+                v["profile"]["dropped"] = json!(0);
+                for event in v["profile"]["events"].as_array_mut().unwrap() {
+                    event["complete"] = json!(false);
+                }
+            } else {
+                v["profile"]["events"] = json!([]);
+            }
+            let p = profile(v).unwrap();
+            let command = InspectCommand::Hotspots {
+                input: input(),
+                limit: 10,
+                kind: HotspotKind::Auto,
+                sort: Some(HotspotSort::SelfTime),
+            };
+            assert!(report(&command, &p).is_err());
+            assert_eq!(hotspots(&p, 10)["ranking"], "inclusive_ns");
+        }
+    }
+
+    #[test]
+    fn sample_capture_counts_only_retained_frames() {
+        let p = profile(mixed_fixture(5)).unwrap();
+        let out = hotspots(&p, 10);
+        assert_eq!(
+            out["capture_counts"]["retained_timeline_events"],
+            out["sample_counts"]["retained_timeline_events"]
+        );
+    }
+
+    #[test]
     fn mixed_summary_rejects_bad_collectors_counts_and_timestamps() {
         for (key, value) in [
             ("collector", json!("python-explicit-spans")),
@@ -1276,7 +1350,7 @@ mod tests {
         p.insert("events".into(), json!([
             {"id":1,"parent":null,"name":"outer","file":"main.py","line":1,"start_ns":0,"duration_ns":90,"thread":1,"kind":"span","complete":true},
             {"id":2,"parent":1,"name":"inner","file":"main.py","line":2,"start_ns":10,"duration_ns":40,"thread":1,"kind":"span","complete":true},
-            {"id":3,"parent":null,"name":"sampled","file":"main.py","line":3,"start_ns":20,"duration_ns":0,"thread":1,"kind":"sample","complete":true}
+            {"id":3,"parent":1,"name":"sampled","file":"main.py","line":3,"start_ns":50,"duration_ns":20,"thread":1,"kind":"sample","complete":true}
         ]));
         let p = profile(v.clone()).unwrap();
         let spans = hotspot_report(&p, 10, HotspotKind::Spans, None);
@@ -1285,6 +1359,24 @@ mod tests {
         assert_eq!(spans["rows"][0]["name"], "outer");
         assert_eq!(spans["rows"][0]["self_ns"], "50");
         assert_eq!(spans["rows"][1]["self_ns"], "40");
+        let explained = report(
+            &InspectCommand::Explain {
+                input: input(),
+                event: 1,
+            },
+            &p,
+        )
+        .unwrap();
+        assert_eq!(explained["self_ns"], 50);
+        let explained = report(
+            &InspectCommand::Explain {
+                input: input(),
+                event: 3,
+            },
+            &p,
+        )
+        .unwrap();
+        assert!(explained["self_ns"].is_null());
         let samples = hotspot_report(&p, 10, HotspotKind::Samples, None);
         assert_eq!(samples["excluded_events"], 2);
         assert_eq!(samples["rows"][0]["recorded_count"], 1);
@@ -1300,6 +1392,37 @@ mod tests {
             let out = hotspot_report(&profile(broken).unwrap(), 10, HotspotKind::Spans, None);
             assert_eq!(out["ranking"], "inclusive_ns");
             assert!(out["rows"][0]["self_ns"].is_null());
+        }
+    }
+
+    #[test]
+    fn explicitly_sampled_events_never_become_measured_calls() {
+        for mode in ["trace", "spans"] {
+            let mut v = fixture();
+            v["profile"]["mode"] = json!(mode);
+            v["profile"]["dropped"] = json!(0);
+            v["profile"]["events"][1]["kind"] = json!("sample");
+            let p = profile(v).unwrap();
+            let out = hotspots(&p, 10);
+            let row = |name: &str| {
+                out["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|r| r["name"] == name)
+                    .unwrap()
+            };
+            assert_eq!(row("inner")["recorded_count"], 1);
+            assert_eq!(row("outer")["self_ns"], "60");
+            let frame = report(
+                &InspectCommand::Explain {
+                    input: input(),
+                    event: 2,
+                },
+                &p,
+            )
+            .unwrap();
+            assert!(frame["self_ns"].is_null());
         }
     }
 
