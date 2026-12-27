@@ -1,5 +1,5 @@
 import { build } from 'vite'
-import { resolve } from 'node:path'
+import { basename, resolve } from 'node:path'
 import { cp, copyFile } from 'node:fs/promises'
 import { onwarn } from './rollup'
 const dest = resolve('../pages')
@@ -17,7 +17,10 @@ await build({
     },
   },
 })
-await cp('../site', dest + '/docs', { recursive: true })
+await cp('../site', dest + '/docs', {
+  recursive: true,
+  filter: (source) => basename(source) !== '.vite',
+})
 // GitHub Pages serves 404s at arbitrary depths. MkDocs assumes the domain root.
 await copyFile(dest + '/404.html', dest + '/docs/404.html')
 for (const [source, file] of [

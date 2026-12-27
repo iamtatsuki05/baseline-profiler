@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { lstat, readFile } from 'node:fs/promises'
 import { chromium } from 'playwright'
 import { preview } from 'vite'
 import { parseFile } from '../src/data'
@@ -22,6 +22,13 @@ assert.deepEqual(rust.profile?.sources, {
   ),
 })
 const remote = process.env.PROF_SITE_URL
+if (!remote) {
+  await assert.rejects(
+    lstat('../pages/docs/.vite'),
+    { code: 'ENOENT' },
+    'The documentation bundle must exclude the Vite development cache.',
+  )
+}
 const server = remote
   ? null
   : await preview({
