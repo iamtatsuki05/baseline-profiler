@@ -389,6 +389,27 @@ try {
     return button.clientWidth < button.scrollWidth && pane.scrollWidth <= pane.clientWidth
   })
   assert(fitsTable)
+  const projects = ['invoices', 'orders'].map((project, i) => ({
+    id: 7 + i * 2, project, group: 'workers', starred: true,
+    run: {
+      name: project, metrics: { ms: 1 }, args: {},
+      profile: {
+        schema: 1, mode: 'trace', duration_ns: 5, dropped: 0,
+        events: [{ id: 1, parent: null, name: project, file: 'api.py', line: 1, start_ns: 0, duration_ns: 5, thread: 1 }],
+        sources: { 'api.py': project + ' source' }, series: [],
+      },
+    },
+  }))
+  await local.locator('input[type=file]').setInputFiles({
+    name: 'projects.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(projects)),
+  })
+  await local.getByRole('button', { name: 'Profile orders', exact: true }).click()
+  const activeRun = local.getByLabel('Active run', { exact: true })
+  assert.equal(await activeRun.inputValue(), '9')
+  await local.getByLabel('Project', { exact: true }).selectOption('invoices')
+  await local.locator('.pc-source-active').filter({ hasText: 'invoices source' }).waitFor()
+  assert.equal(await activeRun.inputValue(), '7')
+  assert.equal(await activeRun.locator('option').count(), 1)
   await checkRetained(local)
   await offline.close()
   assert.deepEqual(errors, [])
