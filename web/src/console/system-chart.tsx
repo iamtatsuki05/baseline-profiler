@@ -27,7 +27,8 @@ export function SystemChart({
   const dense = points.length > Math.min(200, width)
   const axisFont = Math.min(20, (10 * 650) / width)
   const x = (time: number) => 30 + (time / (durationNs || 1)) * 650
-  const y = (value: number) => 110 - ((value - plot.min) / (plot.max - plot.min || 1)) * 90
+  const y = (value: number) =>
+    plot.min === plot.max ? 65 : 110 - ((value - plot.min) / (plot.max - plot.min)) * 90
   const path = useMemo(
     () =>
       (dense ? plot.indices : points.map((_, i) => i))
@@ -60,7 +61,7 @@ export function SystemChart({
       points,
       plot,
       ((px - 30) / 650) * durationNs,
-      plot.min + ((110 - py) / 90) * (plot.max - plot.min || 1),
+      plot.min + ((110 - py) / 90) * (plot.max - plot.min),
       durationNs,
     )
   }
@@ -73,6 +74,13 @@ export function SystemChart({
           {points.length ? format(points[points.length - 1]![1]) : '—'} {series.unit}
         </span>
       </div>
+      {points.length > 0 && (
+        <p class="pc-dim" aria-label="Value range">
+          {plot.min === plot.max
+            ? `${format(plot.min)} ${series.unit}`
+            : `${format(plot.min)} – ${format(plot.max)} ${series.unit}`}
+        </p>
+      )}
       {(series.point_limit_reached || (series.sampling_stride ?? 1) > 1) && (
         <span class="pc-badge">
           Compacted capture
