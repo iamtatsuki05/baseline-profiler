@@ -55,13 +55,12 @@ pub fn handoff(command: HandoffCommand) -> Result<()> {
                 .map(|r| json!({"id":r.id,"project":r.project,"digest":digest(&r.run),"run":r.run}))
                 .collect();
             let policy = policy.as_deref().map(read_json).transpose()?;
+            let mut selection = json!({"metric":metric,"policy":policy});
+            selection["runs"] = Value::Array(snapshots);
             if let Some(p) = &policy {
                 validate_policy(p)?;
-                if selected.len() != 2 {
-                    return Err("confirmation policy requires exactly two selected runs".into());
-                }
+                validate_confirmation_selection(&selection)?;
             }
-            let selection = json!({"runs":snapshots,"metric":metric,"policy":policy});
             let missing = if policy.is_some() {
                 vec!["output_check", "confirmation_pairs"]
             } else {
@@ -72,7 +71,8 @@ pub fn handoff(command: HandoffCommand) -> Result<()> {
                     "frozen_policy",
                 ]
             };
-            let v = json!({"schema":1,"kind":"handoff","handoff_id":format!("H{}",digest(&selection)),"revision":1,"selection":selection,"verdict":"unverified","missing":missing,"budget":{"reserved":0,"used":0},"side_effects":"local_artifact_only"});
+            let mut v = json!({"schema":1,"kind":"handoff","handoff_id":format!("H{}",digest(&selection)),"revision":1,"verdict":"unverified","missing":missing,"budget":{"reserved":0,"used":0},"side_effects":"local_artifact_only"});
+            v["selection"] = selection;
             save_new(&output, &v)?;
             emit(&v)
         }
@@ -81,6 +81,10 @@ pub fn handoff(command: HandoffCommand) -> Result<()> {
 pub fn next(path: &Path, max_runs: usize) -> Result<Value> {
     let h = artifact(path, "handoff")?;
     let policy = &h["selection"]["policy"];
+    if !policy.is_null() {
+        validate_policy(policy)?;
+        validate_confirmation_selection(&h["selection"])?;
+    }
     let planned = policy["pairs"].as_u64().map(|n| n as usize * 2);
     let action = if planned.is_some_and(|n| max_runs >= n) {
         "collect_fixed_confirmation_pairs"
@@ -115,6 +119,9 @@ pub fn verify(handoff_path: &Path, comparison_path: &Path) -> Result<Value> {
     let prepared = !policy.is_null();
     if prepared {
         validate_policy(policy)?;
+        if let Err(error) = validate_confirmation_selection(&h["selection"]) {
+            mismatches.push(error.to_string());
+        }
     } else {
         missing.push("pre_measurement_policy".to_owned());
     }
@@ -202,11 +209,19 @@ pub fn verify(handoff_path: &Path, comparison_path: &Path) -> Result<Value> {
         }
         if let (Some(base), Some(candidate)) = (numbers[0], numbers[1]) {
             if let Some(d) = direction {
-                let gain = if d == "lower" {
-                    1.0 - candidate / base
+                let mut gain = if d == "lower" {
+                    (base - candidate) / base
                 } else {
-                    candidate / base - 1.0
+                    (candidate - base) / base
                 };
+                if let Some(threshold) = policy["minimum_improvement"].as_f64() {
+                    let signed_threshold = if d == "lower" { -threshold } else { threshold };
+                    let boundary = base.mul_add(signed_threshold, base);
+                    // Treat the single representable threshold boundary as equality, not rounding noise.
+                    if gain.is_finite() && candidate != base && candidate == boundary {
+                        gain = threshold;
+                    }
+                }
                 if gain.is_finite() {
                     gains.push(gain);
                 } else {
@@ -254,6 +269,55 @@ pub fn verify(handoff_path: &Path, comparison_path: &Path) -> Result<Value> {
     Ok(output)
 }
 
+fn validate_confirmation_selection(selection: &Value) -> Result<()> {
+    // Selected recordings can carry megabytes of profiles and source. Reuse
+    // the run-field checks without cloning unrelated payloads on every read.
+    let rows = selection["runs"]
+        .as_array()
+        .ok_or("invalid_handoff_selection")?;
+    let selected = records(Value::Array(rows.iter().map(|row| {
+        let run = &row["run"];
+        json!({"id":row["id"],"project":row["project"],"run":{
+            "name":run["name"],"args":run["args"],"metrics":run["metrics"],"context":run["context"]
+        }})
+    }).collect()))?;
+    if selected.len() != 2 {
+        return Err("confirmation policy requires exactly two selected runs".into());
+    }
+    let metric = selection["metric"]
+        .as_str()
+        .and_then(|metric| metric.strip_prefix("metrics."))
+        .ok_or("confirmation requires a metrics namespace field")?;
+    for (side, row) in ["base", "candidate"].into_iter().zip(&selected) {
+        if row.project.as_deref().is_none_or(|p| p.trim().is_empty()) {
+            return Err(format!("confirmation {side} requires a nonempty project; correct the selected record before creating a new handoff").into());
+        }
+        for key in CONTEXT {
+            if row.run["context"][key]
+                .as_str()
+                .is_none_or(|s| s.trim().is_empty())
+            {
+                return Err(format!("confirmation {side} requires context.{key}; correct the selected record before creating a new handoff").into());
+            }
+        }
+        if row.run["metrics"][metric]
+            .as_f64()
+            .is_none_or(|v| !v.is_finite() || v <= 0.0)
+        {
+            return Err(format!("confirmation {side} requires a positive finite metrics.{metric}; select a measured run before creating a new handoff").into());
+        }
+    }
+    if selected[0].project != selected[1].project {
+        return Err("confirmation projects differ; select runs from the same project before creating a new handoff".into());
+    }
+    for key in ["target", "input_id", "environment_id", "measurement_id"] {
+        if selected[0].run["context"][key] != selected[1].run["context"][key] {
+            return Err(format!("confirmation context.{key} differs; select runs with matching conditions before creating a new handoff").into());
+        }
+    }
+    Ok(())
+}
+
 fn validate_policy(p: &Value) -> Result<()> {
     if p["schema"] != 1 {
         return Err("policy schema must be 1".into());
@@ -272,6 +336,15 @@ fn validate_policy(p: &Value) -> Result<()> {
         .is_none_or(|n| !n.is_finite() || !(0.5..1.0).contains(&n))
     {
         return Err("policy confidence must be in [0.5, 1)".into());
+    }
+    let pairs = p["pairs"].as_u64().unwrap();
+    let confidence = p["confidence"].as_f64().unwrap();
+    let maximum_coverage = |n: u64| 1.0 - 2.0f64.powi(1 - n as i32);
+    if maximum_coverage(pairs) < confidence {
+        let required = (2..=512)
+            .find(|&n| maximum_coverage(n) >= confidence)
+            .unwrap();
+        return Err(format!("policy pairs={pairs} cannot provide a finite interval at confidence={confidence}; set pairs to at least {required} before collecting confirmation measurements").into());
     }
     for key in ["unit", "population", "aggregation", "window", "direction"] {
         if p["metric_definition"][key]
@@ -305,7 +378,7 @@ fn median_interval(values: &[f64], confidence: f64) -> Option<(f64, f64, f64)> {
     for k in 1..=(n / 2) {
         tail += probability;
         let coverage = 1.0 - 2.0 * tail;
-        if coverage + 1e-14 >= confidence {
+        if coverage >= confidence {
             result = Some((ordered[k - 1], ordered[n - k], coverage));
         } else {
             break;
@@ -442,6 +515,200 @@ mod confirmation_tests {
         assert_eq!((lo, hi), (6., 15.));
         assert!(c >= 0.95);
     }
+    #[test]
+    fn exact_threshold_and_adjacent_measurements_keep_interval_and_verdict_consistent() {
+        for (direction, base, boundary) in [
+            ("lower", 100.0, 95.0f64),
+            ("higher", 100.0, 105.0f64),
+            ("lower", 1.0, 0.95f64),
+            ("higher", 1.0, 1.05f64),
+            ("lower", 0.1, 0.095f64),
+            ("higher", 0.1, 0.1f64.mul_add(0.05, 0.1)),
+        ] {
+            for (value, expected) in [
+                (boundary, "no_gain"),
+                (
+                    boundary.next_down(),
+                    if direction == "lower" {
+                        "candidate"
+                    } else {
+                        "no_gain"
+                    },
+                ),
+                (
+                    boundary.next_up(),
+                    if direction == "higher" {
+                        "candidate"
+                    } else {
+                        "no_gain"
+                    },
+                ),
+            ] {
+                let temp = tempfile::tempdir().unwrap();
+                let (hp, cp, mut comparison) = fixtures(temp.path(), direction, value);
+                for pair in comparison["pairs"].as_array_mut().unwrap() {
+                    pair["base"]["run"]["metrics"]["time"] = json!(base);
+                }
+                fs::write(&cp, serde_json::to_vec(&comparison).unwrap()).unwrap();
+                let result = verify(&hp, &cp).unwrap();
+                assert_eq!(result["verdict"], expected, "{direction}: {value}");
+                let lower = result["median_interval"]["lower"].as_f64().unwrap();
+                let upper = result["median_interval"]["upper"].as_f64().unwrap();
+                assert_eq!(lower, upper);
+                assert_eq!(lower, result["observed_relative_improvements"][0]);
+                assert_eq!(lower > 0.05, expected == "candidate");
+                if value == boundary {
+                    assert_eq!(lower, 0.05);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn overflowing_confirmation_rate_stays_unverified() {
+        let temp = tempfile::tempdir().unwrap();
+        let (hp, cp, mut comparison) = fixtures(temp.path(), "higher", f64::MAX);
+        for pair in comparison["pairs"].as_array_mut().unwrap() {
+            pair["base"]["run"]["metrics"]["time"] = json!(f64::MIN_POSITIVE);
+        }
+        fs::write(&cp, serde_json::to_vec(&comparison).unwrap()).unwrap();
+        let result = verify(&hp, &cp).unwrap();
+        assert_eq!(result["verdict"], "unverified");
+        assert!(result["median_interval"].is_null());
+        assert_eq!(result["observed_relative_improvements"], json!([]));
+        assert!(result["missing"].as_array().unwrap().iter().all(|v| {
+            v.as_str()
+                .unwrap()
+                .contains("relative improvement overflows")
+        }));
+    }
+
+    #[test]
+    fn confirmation_preflight_rejects_impossible_policies_and_conditions() {
+        let temp = tempfile::tempdir().unwrap();
+        let (hp, _, _) = fixtures(temp.path(), "lower", 80.);
+        let handoff = read_json(&hp).unwrap();
+        let selection = &handoff["selection"];
+        for pairs in 2..=5 {
+            let mut policy = selection["policy"].clone();
+            policy["pairs"] = json!(pairs);
+            assert!(
+                validate_policy(&policy)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("at least 6")
+            );
+        }
+        assert!(validate_policy(&selection["policy"]).is_ok());
+        let mut low_confidence = selection["policy"].clone();
+        low_confidence["pairs"] = json!(2);
+        low_confidence["confidence"] = json!(0.5);
+        assert!(validate_policy(&low_confidence).is_ok());
+        low_confidence["confidence"] = json!(0.5f64.next_up());
+        assert!(validate_policy(&low_confidence).is_err());
+        assert!(median_interval(&[0., 1.], 0.5f64.next_up()).is_none());
+        for side in 0..2 {
+            for key in CONTEXT {
+                let mut broken = selection.clone();
+                broken["runs"][side]["run"]["context"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove(key);
+                assert!(
+                    validate_confirmation_selection(&broken)
+                        .unwrap_err()
+                        .to_string()
+                        .contains(&format!("context.{key}"))
+                );
+            }
+            for project in [Value::Null, json!(" ")] {
+                let mut broken = selection.clone();
+                broken["runs"][side]["project"] = project;
+                assert!(
+                    validate_confirmation_selection(&broken)
+                        .unwrap_err()
+                        .to_string()
+                        .contains("project")
+                );
+            }
+            for metric in [Value::Null, json!(0), json!(-1)] {
+                let mut broken = selection.clone();
+                if metric.is_null() {
+                    broken["runs"][side]["run"]["metrics"]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("time");
+                } else {
+                    broken["runs"][side]["run"]["metrics"]["time"] = metric;
+                }
+                assert!(
+                    validate_confirmation_selection(&broken)
+                        .unwrap_err()
+                        .to_string()
+                        .contains("metrics.time")
+                );
+            }
+        }
+        let mut different = selection.clone();
+        different["runs"][1]["project"] = json!("other");
+        assert!(
+            validate_confirmation_selection(&different)
+                .unwrap_err()
+                .to_string()
+                .contains("projects differ")
+        );
+        for key in ["target", "input_id", "environment_id", "measurement_id"] {
+            let mut different = selection.clone();
+            different["runs"][1]["run"]["context"][key] = json!("other");
+            assert!(
+                validate_confirmation_selection(&different)
+                    .unwrap_err()
+                    .to_string()
+                    .contains(&format!("context.{key} differs"))
+            );
+        }
+        let mut allowed = selection.clone();
+        allowed["runs"][1]["run"]["context"]["source_id"] = json!("v2");
+        allowed["runs"][1]["run"]["args"]["workers"] = json!(8);
+        assert!(validate_confirmation_selection(&allowed).is_ok());
+    }
+
+    #[test]
+    fn older_ineligible_handoff_cannot_recommend_collection_or_verify() {
+        let temp = tempfile::tempdir().unwrap();
+        let (hp, cp, mut comparison) = fixtures(temp.path(), "lower", 80.);
+        let mut handoff = read_json(&hp).unwrap();
+        let row = &mut handoff["selection"]["runs"][1];
+        row["run"]["context"]["input_id"] = json!("other");
+        row["digest"] = json!(digest(&row["run"]));
+        handoff["handoff_id"] = json!(format!("H{}", digest(&handoff["selection"])));
+        fs::write(&hp, serde_json::to_vec(&handoff).unwrap()).unwrap();
+        assert!(
+            next(&hp, 12)
+                .unwrap_err()
+                .to_string()
+                .contains("context.input_id differs")
+        );
+        comparison["handoff_id"] = handoff["handoff_id"].clone();
+        comparison["plan_id"] = handoff["handoff_id"].clone();
+        for pair in comparison["pairs"].as_array_mut().unwrap() {
+            for side in ["base", "candidate"] {
+                pair[side]["plan_id"] = handoff["handoff_id"].clone();
+            }
+            pair["candidate"]["run"]["context"]["input_id"] = json!("other");
+        }
+        fs::write(&cp, serde_json::to_vec(&comparison).unwrap()).unwrap();
+        let verified = verify(&hp, &cp).unwrap();
+        assert_eq!(verified["verdict"], "incomparable");
+        assert!(
+            verified["mismatches"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v.as_str().unwrap().contains("context.input_id differs"))
+        );
+    }
+
     #[test]
     fn collector_completed_status_is_eligible_for_confirmation() {
         let temp = tempfile::tempdir().unwrap();

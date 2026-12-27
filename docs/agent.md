@@ -53,6 +53,10 @@ Create the handoff before measuring confirmation pairs. Without `--policy`, hand
 
 These values are explicit example choices, not universal defaults. The selected base and candidate args and contexts, metric definition, pair count, direction, threshold and interval method become part of the handoff content ID. Both source and argument changes are visible in the two fixed sides; no causal attribution to one change is implied.
 
+Before saving a confirmation handoff, the selected records must have nonempty projects and all five context fields, and positive finite values for the selected metric. Projects, target, input, environment and measurement conditions must match between sides. Arguments and `source_id` may differ. Invalid selections fail with the affected field and must be corrected before collecting measurements. `next` checks these conditions again for previously saved handoffs. Exploratory handoffs without a policy do not require these confirmation prerequisites.
+
+The frozen pair count must permit a finite interval at the requested confidence. For example, 95% confidence requires at least six pairs. Policies with two to five pairs are rejected before collection. The exact maximum coverage for `n` pairs is `1 - 2^(1-n)`.
+
 Next reports the full required run count (two per fixed pair), budget sufficiency and shortfall. It never reserves or consumes budget, changes pair counts, or starts jobs.
 
 Verify accepts this evidence shape:
@@ -79,9 +83,11 @@ Verify accepts this evidence shape:
 
 Replace each empty `run` with its full measurement Run and each row's `metric_definition` with the frozen definition. Supply exactly the planned number of pairs in recorded order. Each row must reference the handoff ID as `plan_id`, match the corresponding fixed args and context, have a distinct confirmation ID (not an exploratory ID), and report successful completion. Both sides need matching output digests, the same project, target, input, environment and measurement conditions. Failed or missing measurements keep verification incomplete rather than being dropped from the denominator.
 
-Verify reports missing evidence, mismatches, observed relative improvement per pair and a confidence interval for the population median improvement. For a lower-is-better metric improvement is `1 - candidate/base`; for higher-is-better it is `candidate/base - 1`. Nonpositive, missing or overflowing metrics do not produce a usable rate.
+Verify reports missing evidence, mismatches, each pair's relative improvement and a confidence interval for the population median. For metrics where lower is better, the rate is `(base - candidate)/base`. For metrics where higher is better, it is `(candidate - base)/base`.
 
-The interval uses exact binomial order statistics: select the narrowest symmetric ordered-sample bounds whose coverage is at least the frozen confidence. It assumes independent confirmation pairs from the same population; it does not assume normally distributed rates. If too few pairs permit finite bounds, the verdict is `inconclusive`. This is a median interval, not a confidence interval for the mean, p95 population estimate, or ratio of aggregate metrics.
+At the decision boundary the comparison uses `base ± base * minimum_improvement` rounded once to binary64. If the candidate value changed and exactly matches this boundary, the reported improvement equals the threshold. For example, both 100 to 95 and 1 to 0.95 count as exactly 5% for a 5% threshold. No tolerance applies to neighboring values. Unchanged measurements give zero improvement. Missing, nonpositive or overflowing measurements have no usable rate.
+
+The interval uses the narrowest symmetric bounds from exact binomial order statistics that meet the frozen confidence. It assumes independent confirmation pairs from the same population. It covers the population median improvement and makes no assumption of normally distributed rates. The preflight check rejects pair counts that cannot provide finite bounds at the requested confidence.
 
 When every required check passes, a lower interval bound strictly above the threshold yields `candidate`; an upper bound at or below it yields `no_gain`; a crossing interval yields `inconclusive`. Missing evidence is `unverified`, and incompatible conditions or output mismatch are `incomparable`. `adopted` remains false: this command supplies an evidence-based review recommendation and never changes code or deployment.
 
