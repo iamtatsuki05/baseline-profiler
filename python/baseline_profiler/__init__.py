@@ -15,6 +15,8 @@ import tokenize
 
 __all__ = ["configure", "profile", "span", "argument", "metric", "finish"]
 _active = None
+_active_lock = threading.RLock()
+_PATH_MISS = object()
 _INTERNAL = str(Path(__file__).resolve().parent)
 
 
@@ -66,38 +68,40 @@ class Recorder:
         self.worker = None
         self.previous = None
         self.previous_thread = None
+        self.wrapped_frames = {}
 
     def path(self, filename):
-        if filename in self.path_cache:
-            return self.path_cache[filename]
-        # Code objects and dynamic filenames can be generated without bound.
-        if len(self.path_cache) >= 8192:
+        cached = self.path_cache.get(filename, _PATH_MISS)
+        if cached is not _PATH_MISS:
+            return cached
+        if filename.startswith("<"):
             return None
         result = None
-        if not filename.startswith("<"):
-            path = Path(filename).resolve()
-            if not str(path).startswith(_INTERNAL + os.sep):
-                try:
-                    result = path.relative_to(self.root).as_posix()
-                except ValueError:
-                    if self.include_dependencies:
-                        # Dependency labels contain no machine-specific prefixes.
-                        for entry in sys.path:
-                            if not entry:
-                                continue
-                            try:
-                                relative = path.relative_to(Path(entry).resolve())
-                                result = "@deps/" + relative.as_posix()
-                                break
-                            except ValueError:
-                                continue
-                if result is not None:
-                    existing = self.paths.get(result)
-                    if existing is not None and existing != path:
-                        result = None
-                    else:
-                        self.paths[result] = path
-        self.path_cache[filename] = result
+        path = Path(filename).resolve()
+        if not str(path).startswith(_INTERNAL + os.sep):
+            try:
+                result = path.relative_to(self.root).as_posix()
+            except ValueError:
+                if self.include_dependencies:
+                    # Dependency labels contain no machine-specific prefixes.
+                    for entry in sys.path:
+                        if not entry:
+                            continue
+                        try:
+                            relative = path.relative_to(Path(entry).resolve())
+                            result = "@deps/" + relative.as_posix()
+                            break
+                        except ValueError:
+                            continue
+        # A wrapped call can look up a path outside the trace callback's lock.
+        with self.lock:
+            if result is not None:
+                existing = self.paths.setdefault(result, path)
+                if existing != path:
+                    result = None
+            if len(self.path_cache) >= 8192:
+                self.path_cache.clear()
+            self.path_cache[filename] = result
         return result
 
     def location(self, frame):
@@ -194,6 +198,11 @@ class Recorder:
             if self.closed:
                 return
             if event == "call" and self.path(frame.f_code.co_filename) is not None:
+                if self.wrapped_frames:
+                    pending = self.wrapped_frames.get(threading.get_ident())
+                    if pending and pending[-1] is frame.f_code:
+                        pending[-1] = None
+                        return
                 event_id = self.begin(frame.f_code.co_name, frame.f_back, frame.f_code)
                 if event_id is not None:
                     self.open_events[event_id][0]["kind"] = "trace"
@@ -321,20 +330,25 @@ class Recorder:
 def configure(**options):
     """Start one recorder; output must not already exist. No implicit replacement."""
     global _active
-    if _active is not None and not _active.closed:
-        raise RuntimeError("a capture is already active")
-    recorder = Recorder(**options)
-    if Path(recorder.output).exists():
-        raise FileExistsError(recorder.output)
-    recorder.start()
-    _active = recorder
-    return recorder
+    with _active_lock:
+        if _active is not None and not _active.closed:
+            raise RuntimeError("a capture is already active")
+        recorder = Recorder(**options)
+        if Path(recorder.output).exists():
+            raise FileExistsError(recorder.output)
+        recorder.start()
+        _active = recorder
+        return recorder
 
 
 def _recorder():
-    if _active is None or _active.closed:
-        return configure()
-    return _active
+    recorder = _active
+    if recorder is None or recorder.closed:
+        with _active_lock:
+            if _active is None or _active.closed:
+                return configure()
+            return _active
+    return recorder
 
 
 class span(contextlib.ContextDecorator):
@@ -356,22 +370,39 @@ class span(contextlib.ContextDecorator):
 
 def profile(function):
     """Measure a synchronous function. Coroutine and generator functions are rejected."""
-    if inspect.iscoroutinefunction(function) or inspect.isgeneratorfunction(function) or inspect.isasyncgenfunction(function):
+    native_wrapper = not hasattr(function, "__code__")
+    definition = inspect.unwrap(function) if native_wrapper else function
+    if not hasattr(definition, "__code__"):
+        raise TypeError("@profile requires a Python function or a wrapped Python function")
+    if inspect.iscoroutinefunction(definition) or inspect.isgeneratorfunction(definition) or inspect.isasyncgenfunction(definition):
         raise TypeError("@profile supports synchronous non-generator functions only")
+    code = definition.__code__
 
     @functools.wraps(function)
     def wrapped(*args, **kwargs):
         recorder = _recorder()
-        # The active trace hook already records this call, including the definition.
-        if (recorder.mode == "trace" and sys.getprofile() == recorder.trace
-                and recorder.path(function.__code__.co_filename) is not None):
+        tracing = (recorder.mode == "trace" and sys.getprofile() == recorder.trace
+                   and recorder.path(code.co_filename) is not None)
+        if tracing and not native_wrapper:
             return function(*args, **kwargs)
         frame = inspect.currentframe().f_back
-        event_id = recorder.begin(function.__qualname__, frame, function.__code__)
+        event_id = recorder.begin(function.__qualname__, frame, code)
         del frame
+        if tracing:
+            # A native cache wrapper needs an interval even on a cache hit.
+            # Its first Python body call belongs to that same interval.
+            thread = threading.get_ident()
+            with recorder.lock:
+                pending = recorder.wrapped_frames.setdefault(thread, [])
+                pending.append(code)
         try:
             return function(*args, **kwargs)
         finally:
+            if tracing:
+                with recorder.lock:
+                    pending.pop()
+                    if not pending:
+                        del recorder.wrapped_frames[thread]
             recorder.end(event_id)
     return wrapped
 
