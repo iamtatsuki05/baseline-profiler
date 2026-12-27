@@ -23,6 +23,192 @@ class CaptureTest(unittest.TestCase):
         result = subprocess.run([sys.executable, "-c", "from baseline_profiler._runner import main; main()", "main.py", "--flag", "a b"], cwd=root, env=env, capture_output=True, text=True)
         return result, json.loads(output.read_text()), root
 
+    def test_explicit_finish_does_not_start_a_second_recording(self):
+        result, first, root = self.run_script(
+            "from baseline_profiler import profile, span, metric, argument, finish, configure\n"
+            "@profile\ndef run():\n"
+            "    with span('job'):\n        return 3\n"
+            "assert run() == 3\n"
+            "finish()\n"
+            "assert run() == 3\n"
+            "metric('after', 1)\n"
+            "argument('after', 2)\n"
+            "assert finish() is None\n"
+            "configure(output='second.json')\n"
+            "assert run() == 3\n"
+            "assert finish()['profile']['summary']['total_calls'] == 2\n", mode="spans")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(first["profile"]["summary"]["total_calls"], 2)
+        self.assertFalse((root / "prof-run.json").exists())
+
+    def test_trace_finish_on_another_thread_allows_restart(self):
+        result, run, _ = self.run_script(
+            "import sys, threading\nimport baseline_profiler as bp\n"
+            "results = []\n"
+            "t = threading.Thread(target=lambda: results.append(bp.finish()))\n"
+            "t.start()\nt.join()\n"
+            "assert results[0] is not None\n"
+            "assert sys.getprofile() is None\n"
+            "assert bp.finish() is None\n"
+            "bp.configure(mode='trace', output='second.json', no_source=True)\n"
+            "assert bp.finish() is not None\n"
+            "assert sys.getprofile() is None\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(run["status"], "completed")
+
+    def test_trace_worker_detaches_after_capture_ends(self):
+        result, _, _ = self.run_script(
+            "import sys, threading\nimport baseline_profiler as bp\n"
+            "ready, resume = threading.Event(), threading.Event()\n"
+            "hooks = []\n"
+            "def worker():\n"
+            "    ready.set()\n    resume.wait()\n    hooks.append(sys.getprofile())\n"
+            "t = threading.Thread(target=worker)\nt.start()\nready.wait()\n"
+            "bp.finish()\n"
+            "second = bp.configure(mode='trace', output='second.json', no_source=True)\n"
+            "resume.set()\nt.join()\n"
+            "assert hooks == [None], hooks\n"
+            "assert sys.getprofile() == second.trace\n"
+            "bp.finish()\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_trace_finish_preserves_replacement_hooks(self):
+        result, _, _ = self.run_script(
+            "import sys, threading\nimport baseline_profiler as bp\n"
+            "def foreign(frame, event, arg):\n    pass\n"
+            "sys.setprofile(foreign)\nthreading.setprofile(foreign)\n"
+            "bp.finish()\n"
+            "assert sys.getprofile() is foreign\n"
+            "hooks = []\n"
+            "t = threading.Thread(target=lambda: hooks.append(sys.getprofile()))\n"
+            "t.start()\nt.join()\nassert hooks == [foreign]\n"
+            "sys.setprofile(None)\nthreading.setprofile(None)\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_trace_rejects_existing_future_thread_hook(self):
+        result, _, _ = self.run_script(
+            "import sys, threading\nimport baseline_profiler as bp\n"
+            "bp.finish()\n"
+            "def foreign(frame, event, arg):\n    pass\n"
+            "threading.setprofile(foreign)\n"
+            "try:\n"
+            "    bp.configure(mode='trace', output='second.json', no_source=True)\n"
+            "except RuntimeError as error:\n"
+            "    assert str(error) == 'an existing Python profile hook is active'\n"
+            "else:\n    raise AssertionError('accepted a foreign hook')\n"
+            "assert sys.getprofile() is None\n"
+            "hooks = []\n"
+            "t = threading.Thread(target=lambda: hooks.append(sys.getprofile()))\n"
+            "t.start()\nt.join()\nassert hooks == [foreign]\n"
+            "threading.setprofile(None)\n", mode="spans")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_short_lived_threads_do_not_share_unfinished_parents(self):
+        result, run, _ = self.run_script(
+            "import threading\nfrom baseline_profiler import span\n"
+            "def worker():\n    span('unfinished').__enter__()\n"
+            "    with span('child'): pass\n"
+            "for _ in range(32):\n"
+            "    thread = threading.Thread(target=worker)\n"
+            "    thread.start()\n    thread.join()\n", mode="spans")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        events = run["profile"]["events"]
+        parents = [event for event in events if event["name"] == "unfinished"]
+        self.assertEqual(len(parents), 32)
+        self.assertEqual(len({event["thread"] for event in parents}), 32)
+        self.assertTrue(all(event["parent"] is None for event in parents))
+        self.assertEqual(run["profile"]["summary"]["threads"], 32)
+        for parent, child in zip(events[::2], events[1::2]):
+            self.assertEqual(child["parent"], parent["id"])
+            self.assertEqual(child["thread"], parent["thread"])
+
+    def test_sample_lanes_match_spans_before_and_after_first_entry(self):
+        result, run, _ = self.run_script(
+            "import threading, time\nimport baseline_profiler as bp\n"
+            "def worker(index):\n"
+            "    time.sleep(.015)\n"
+            "    with bp.span('worker-' + str(index)): time.sleep(.015)\n"
+            "for index in range(12):\n"
+            "    thread = threading.Thread(target=worker, args=(index,))\n"
+            "    thread.start()\n    thread.join()\n",
+            mode="sample", interval_ms=1)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        events = run["profile"]["events"]
+        spans = [event for event in events if event["kind"] == "span"]
+        self.assertEqual(len({event["thread"] for event in spans}), 12)
+        for span in spans:
+            samples = [event for event in events if event["kind"] == "sample"
+                       and event["name"] == "worker" and event["thread"] == span["thread"]]
+            self.assertTrue(any(event["start_ns"] < span["start_ns"] for event in samples))
+            self.assertTrue(any(event["start_ns"] >= span["start_ns"] for event in samples))
+        self.assertEqual({event["thread"] for event in events if event["name"] == "worker"},
+                         {event["thread"] for event in spans})
+
+    def test_trace_and_explicit_spans_share_each_thread_lifetime(self):
+        result, run, _ = self.run_script(
+            "import threading\nfrom baseline_profiler import span\n"
+            "def worker():\n    with span('inner'): pass\n"
+            "for _ in range(16):\n"
+            "    thread = threading.Thread(target=worker)\n"
+            "    thread.start()\n    thread.join()\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        events = run["profile"]["events"]
+        workers = [event for event in events if event["name"] == "worker"]
+        self.assertEqual(len({event["thread"] for event in workers}), 16)
+        children = {event["parent"]: event for event in events if event["name"] == "inner"}
+        for worker in workers:
+            self.assertIsNone(worker["parent"])
+            self.assertEqual(children[worker["id"]]["thread"], worker["thread"])
+
+    def test_native_threads_do_not_reuse_dummy_thread_lanes(self):
+        result, run, _ = self.run_script(
+            "import _thread, threading, time\nfrom baseline_profiler import span\n"
+            "def worker(done):\n"
+            "    threading.current_thread()\n"
+            "    span('unfinished').__enter__()\n"
+            "    with span('child'): time.sleep(.005)\n"
+            "    done.set()\n"
+            "for _ in range(16):\n"
+            "    done = threading.Event()\n"
+            "    _thread.start_new_thread(worker, (done,))\n"
+            "    assert done.wait(5)\n    time.sleep(.002)\n",
+            mode="sample", interval_ms=1)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        events = run["profile"]["events"]
+        parents = [event for event in events if event["name"] == "unfinished"]
+        self.assertEqual(len({event["thread"] for event in parents}), 16)
+        self.assertTrue(all(event["parent"] is None for event in parents))
+        lanes = {event["thread"] for event in parents}
+        samples = [event for event in events if event["name"] == "worker"]
+        self.assertTrue(samples)
+        self.assertTrue(all(event["thread"] in lanes for event in samples))
+
+    def test_sample_tracking_does_not_retain_finished_threads(self):
+        result, _, _ = self.run_script(
+            "import gc, threading, time, weakref\nfrom baseline_profiler import span\n"
+            "def worker():\n    with span('work'): time.sleep(.01)\n"
+            "references = []\n"
+            "for _ in range(8):\n"
+            "    thread = threading.Thread(target=worker)\n"
+            "    references.append(weakref.ref(thread))\n"
+            "    thread.start()\n    thread.join()\n"
+            "del thread\ngc.collect()\n"
+            "assert all(reference() is None for reference in references)\n",
+            mode="sample", interval_ms=1)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_unregistered_native_samples_do_not_claim_a_shared_lifetime(self):
+        result, run, _ = self.run_script(
+            "import _thread, threading, time\n"
+            "done = threading.Event()\n"
+            "def worker():\n    time.sleep(.04)\n    done.set()\n"
+            "_thread.start_new_thread(worker, ())\nassert done.wait(5)\n",
+            mode="sample", interval_ms=1)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        samples = [event for event in run["profile"]["events"] if event["name"] == "worker"]
+        self.assertGreater(len(samples), 1)
+        self.assertEqual(len({event["thread"] for event in samples}), len(samples))
+
     def test_sample_with_explicit_spans_has_unique_ids_and_nonnegative_omissions(self):
         result, run, _ = self.run_script(
             "import time\nfrom baseline_profiler import profile, metric\n"
