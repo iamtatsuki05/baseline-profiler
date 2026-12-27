@@ -93,6 +93,8 @@ prof explain --input run.json --event 3 --json
 
 [調査の手順（英語）](docs/inspect.md)に沿って、呼び出し元、インポート先の定義、システム指標を確認します。[実行の比較（英語）](docs/agent.md)では、調査の引き継ぎ、必要な実行回数の確認、変更前後の測定結果の検証を扱います。
 
+[W&B への出力手順（英語）](docs/integrations.md#export-selected-metrics)では、`prof export wandb --dry-run` で指標と時系列を確認してから、オフラインの Run を作成できます。
+
 ## 非公開のワークスペースを使う
 
 ```sh

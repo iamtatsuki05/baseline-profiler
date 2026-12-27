@@ -151,6 +151,10 @@ pub fn run(args: CaptureArgs, trace: bool) -> Result<i32, Box<dyn Error>> {
         package.join("_runner.py"),
         include_str!("../python/baseline_profiler/_runner.py"),
     )?;
+    fs::write(
+        package.join("export.py"),
+        include_str!("../python/baseline_profiler/export.py"),
+    )?;
     let raw_output = temporary.0.join("capture.json");
     let mut name = script
         .file_name()
