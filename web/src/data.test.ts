@@ -61,6 +61,31 @@ const record = {
 it('preserves sampled observations, source omissions and incomplete spans on re-export', () => {
   expect(parseFile(JSON.stringify(record))).toEqual([record])
 })
+it('checks measurement ranges on both decoded runs and JSON files', () => {
+  const withMeasurements = (n: number) => ({
+    ...record,
+    metrics: { n },
+    profile: {
+      ...record.profile,
+      series: [{ ...record.profile.series[0], points: [[1, n]] }],
+    },
+  })
+  for (const n of [Number.MAX_SAFE_INTEGER, -Number.MAX_SAFE_INTEGER, 0.125]) {
+    const run = withMeasurements(n)
+    expect(parseEntries(run)).toEqual([run])
+    expect(parseFile(JSON.stringify(run))).toEqual([run])
+  }
+  for (const n of [Number.MAX_SAFE_INTEGER + 1, Number.MIN_SAFE_INTEGER - 1]) {
+    const { profile, metrics } = withMeasurements(n)
+    for (const run of [{ ...record, profile }, { ...record, metrics }]) {
+      const row = { id: 1, project: 'p', group: 'g', run }
+      expect(() => parseEntries(run)).toThrow()
+      expect(() => parseEntries([row])).toThrow()
+      expect(() => parseFile(JSON.stringify(run))).toThrow()
+    }
+  }
+})
+
 it('rejects a cyclic call tree', () => {
   const broken = JSON.stringify(record).replace('"parent":null', '"parent":0')
   expect(() => parseFile(broken)).toThrow()

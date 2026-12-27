@@ -4,11 +4,8 @@ import type { Run, SavedRun } from './types'
 z.config({ jitless: true })
 const id = z.number().int().nonnegative()
 const rec = <T extends z.ZodType>(item: T) => z.record(z.string(), item)
-const scalar = z.union([
-  z.string(),
-  z.boolean(),
-  z.number().min(-Number.MAX_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER),
-])
+const measurement = z.number().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER)
+const scalar = z.union([z.string(), z.boolean(), measurement])
 const event = z.looseObject({
   id,
   parent: id.nullable(),
@@ -77,7 +74,7 @@ const series = z.looseObject({
   sampling_interval_ns: id.optional(),
   point_limit_reached: z.boolean().optional(),
   sampling_stride: z.number().int().positive().optional(),
-  points: z.array(z.tuple([id, z.number()])),
+  points: z.array(z.tuple([id, measurement])),
 })
 const example = z
   .looseObject({
@@ -86,7 +83,7 @@ const example = z
     context: z.string(),
     gold: z.array(z.tuple([id, id])),
     windows: z
-      .array(z.looseObject({ start: id, end: id, answer_start: id, answer_end: id, score: z.number() }))
+      .array(z.looseObject({ start: id, end: id, answer_start: id, answer_end: id, score: measurement }))
       .nonempty(),
   })
   .refine((ex) => {
@@ -265,7 +262,7 @@ const profile = z
 export const run = z.strictObject({
   name: z.string().min(1),
   args: rec(scalar),
-  metrics: rec(z.number()).refine((x) => Object.keys(x).length > 0),
+  metrics: rec(measurement).refine((x) => Object.keys(x).length > 0),
   status: z.string().optional(),
   context: rec(z.string()).optional(),
   profile: profile.optional(),
