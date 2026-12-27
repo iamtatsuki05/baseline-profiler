@@ -705,6 +705,28 @@ for name, value in [('workers', 5), ('x', []), ('x', float('nan')), ('x', 2**53)
         self.assertEqual(result.returncode, 1)
         self.assertNotIn("loss", run["metrics"])
 
+    def test_existing_metric_accepts_more_points_at_the_name_limit(self):
+        from unittest.mock import patch
+
+        import baseline_profiler as bp
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(bp, "_active", None):
+            bp.configure(output=Path(directory) / "run.json")
+            for index in range(63):
+                bp.metric(f"worker/{index}", index, unit="ms", device="cpu")
+            with self.assertRaises(ValueError):
+                bp.metric("worker/63", 63)
+            for unit, device in (("s", "cpu"), ("ms", "gpu")):
+                with self.assertRaises(ValueError):
+                    bp.metric("worker/0", 100, unit=unit, device=device)
+            bp.metric("worker/0", 25, unit="ms", device="cpu")
+            run = bp.finish()
+
+        self.assertEqual(len(run["profile"]["series"]), 63)
+        self.assertEqual(run["metrics"]["worker/0"], 25)
+        self.assertNotIn("worker/63", run["metrics"])
+        self.assertEqual([v for _, v in run["profile"]["series"][0]["points"]], [0, 25])
+
     def test_metric_compaction_keeps_uniform_history_and_latest_per_series(self):
         from unittest.mock import patch
 

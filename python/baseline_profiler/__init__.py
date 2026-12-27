@@ -615,10 +615,13 @@ def profile(function):
     return wrapped
 
 
+_VALID_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_.\-/]{0,95}")
+
+
 def _check_name(name):
     if (
         not isinstance(name, str)
-        or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.\-/]{0,95}", name)
+        or not _VALID_NAME.fullmatch(name)
         or name in ("constructor", "prototype", "toString", "valueOf", "hasOwnProperty")
     ):
         raise ValueError("name must be a non-reserved ASCII identifier")
@@ -666,12 +669,13 @@ def metric(name, value, *, unit="", device="application"):
     with recorder.lock:
         if recorder.closed:
             return
-        if name not in recorder.metrics and len(recorder.metrics) >= 63:
-            raise ValueError("at most 63 explicit metrics are supported")
-        series = recorder.series.setdefault(
-            name, {"name": name, "unit": unit, "device": device, "points": []}
-        )
-        if series["unit"] != unit or series["device"] != device:
+        series = recorder.series.get(name)
+        if series is None:
+            if len(recorder.series) >= 63:
+                raise ValueError("at most 63 explicit metrics are supported")
+            series = {"name": name, "unit": unit, "device": device, "points": []}
+            recorder.series[name] = series
+        elif series["unit"] != unit or series["device"] != device:
             raise ValueError("metric unit and device cannot change during a capture")
         recorder.metrics[name] = value
         points = series["points"]
