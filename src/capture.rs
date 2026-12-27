@@ -14,10 +14,19 @@ use std::{
 #[command(trailing_var_arg = true)]
 pub struct CaptureArgs {
     #[command(flatten)]
-    pub(crate) metadata: crate::metadata::Options,
+    pub(crate) options: CaptureOptions,
     /// Save a private Run JSON file. An existing file is never overwritten.
     #[arg(long, default_value = "prof-run.json")]
     pub output: PathBuf,
+    #[arg(required = true, num_args = 1.., trailing_var_arg = true, allow_hyphen_values = true, value_name = "SCRIPT_AND_ARGS")]
+    pub command: Vec<OsString>,
+}
+
+#[derive(Args, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct CaptureOptions {
+    #[command(flatten)]
+    #[serde(skip)]
+    pub(crate) metadata: crate::metadata::Options,
     /// Python interpreter from the target environment.
     #[arg(long, default_value = if cfg!(windows) { "python" } else { "python3" })]
     pub python: OsString,
@@ -36,8 +45,6 @@ pub struct CaptureArgs {
     /// Timeline detail budget. Whole-run aggregates continue when the timeline is full.
     #[arg(long, default_value_t = 20_000, value_parser = clap::value_parser!(u64).range(1..=1_000_000))]
     pub max_events: u64,
-    #[arg(required = true, num_args = 1.., trailing_var_arg = true, allow_hyphen_values = true, value_name = "SCRIPT_AND_ARGS")]
-    pub command: Vec<OsString>,
 }
 
 pub(crate) struct Scratch(pub(crate) PathBuf);
@@ -131,10 +138,19 @@ pub(crate) fn private_write(
 }
 
 pub fn run(args: CaptureArgs, trace: bool) -> Result<i32, Box<dyn Error>> {
+    let metadata = args.options.metadata.load()?;
+    run_with_metadata(args, trace, metadata, None)
+}
+
+pub(crate) fn run_with_metadata(
+    args: CaptureArgs,
+    trace: bool,
+    metadata: Option<Value>,
+    worker_label: Option<&str>,
+) -> Result<i32, Box<dyn Error>> {
     if args.output.exists() {
         return Err(format!("output already exists: {}", args.output.display()).into());
     }
-    let metadata = args.metadata.load()?;
     let script = PathBuf::from(args.command.first().ok_or("a Python script is required")?);
     if !script.is_file() {
         return Err(format!("Python script not found: {}", script.display()).into());
@@ -157,13 +173,15 @@ pub fn run(args: CaptureArgs, trace: bool) -> Result<i32, Box<dyn Error>> {
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned();
-    while name.len() > 128 {
+    let suffix = worker_label.unwrap_or_default();
+    while name.len() + suffix.len() > 128 {
         name.pop();
     }
+    name.push_str(suffix);
     let mut config = json!({
         "output":raw_output,"clock_origin":true,"mode":if trace {"trace"} else {"sample"},"root":root,
-        "no_source":args.no_source,"include_dependencies":args.include_dependencies,
-        "interval_ms":args.interval_ms,"max_events":args.max_events,
+        "no_source":args.options.no_source,"include_dependencies":args.options.include_dependencies,
+        "interval_ms":args.options.interval_ms,"max_events":args.options.max_events,
         "name":name,
     });
     if let Some(metadata) = &metadata {
@@ -183,7 +201,7 @@ pub fn run(args: CaptureArgs, trace: bool) -> Result<i32, Box<dyn Error>> {
         if trace { "trace" } else { "sample" },
         args.output.display()
     );
-    let clock_origin = if args.no_system {
+    let clock_origin = if args.options.no_system {
         None
     } else {
         match monotonic_ns() {
@@ -197,7 +215,8 @@ pub fn run(args: CaptureArgs, trace: bool) -> Result<i32, Box<dyn Error>> {
         }
     };
     #[cfg(unix)]
-    let signal_streams = if tokio::runtime::Handle::try_current().is_ok() {
+    let signal_streams = if worker_label.is_none() && tokio::runtime::Handle::try_current().is_ok()
+    {
         Some((
             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?,
             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?,
@@ -205,7 +224,11 @@ pub fn run(args: CaptureArgs, trace: bool) -> Result<i32, Box<dyn Error>> {
     } else {
         None
     };
-    let mut child = Command::new(&args.python)
+    let mut command = Command::new(&args.options.python);
+    if worker_label.is_some() {
+        command.arg("-u");
+    }
+    let mut child = command
         .arg("-c")
         .arg(bootstrap)
         .arg(&script)
@@ -214,10 +237,9 @@ pub fn run(args: CaptureArgs, trace: bool) -> Result<i32, Box<dyn Error>> {
         .spawn()?;
     let monitor = clock_origin.map(|origin| crate::monitor::start(child.id(), origin));
     #[cfg(unix)]
-    let signals = if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+    let signals = signal_streams.map(|(mut interrupt, mut terminate)| {
         let pid = child.id() as libc::pid_t;
-        let (mut interrupt, mut terminate) = signal_streams.unwrap();
-        Some(runtime.spawn(async move {
+        tokio::spawn(async move {
             loop {
                 let signal = tokio::select! {
                     _ = interrupt.recv() => libc::SIGINT,
@@ -228,10 +250,8 @@ pub fn run(args: CaptureArgs, trace: bool) -> Result<i32, Box<dyn Error>> {
                     libc::kill(pid, signal);
                 }
             }
-        }))
-    } else {
-        None
-    };
+        })
+    });
     let waited = child.wait();
     #[cfg(unix)]
     if let Some(signals) = signals {
@@ -353,14 +373,16 @@ mod tests {
         .unwrap();
         let code = run(
             CaptureArgs {
-                metadata: Default::default(),
                 output: output.clone(),
-                python: if cfg!(windows) { "python" } else { "python3" }.into(),
-                no_source: true,
-                include_dependencies: false,
-                no_system: true,
-                interval_ms: 10,
-                max_events: 1000,
+                options: CaptureOptions {
+                    metadata: Default::default(),
+                    python: if cfg!(windows) { "python" } else { "python3" }.into(),
+                    no_source: true,
+                    include_dependencies: false,
+                    no_system: true,
+                    interval_ms: 10,
+                    max_events: 1000,
+                },
                 command: vec![script.into_os_string()],
             },
             true,
@@ -397,14 +419,16 @@ mod tests {
         fs::write(&output, b"retain me").unwrap();
         let result = run(
             CaptureArgs {
-                metadata: Default::default(),
                 output: output.clone(),
-                python: "must-not-run".into(),
-                no_source: true,
-                include_dependencies: false,
-                no_system: true,
-                interval_ms: 10,
-                max_events: 1000,
+                options: CaptureOptions {
+                    metadata: Default::default(),
+                    python: "must-not-run".into(),
+                    no_source: true,
+                    include_dependencies: false,
+                    no_system: true,
+                    interval_ms: 10,
+                    max_events: 1000,
+                },
                 command: vec!["absent.py".into()],
             },
             true,

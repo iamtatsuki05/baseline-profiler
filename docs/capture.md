@@ -50,6 +50,42 @@ application with a failed save makes `prof` exit 1.
 
 Capture saves data locally. Import the JSON into the dashboard or open it with `prof view`.
 
+## Capture torchrun workers
+
+Use the Python environment that contains PyTorch. Place capture options before
+`--` and [torchrun options](https://docs.pytorch.org/docs/stable/elastic/run.html)
+after it. The training script needs no changes.
+
+```sh
+prof --trace torchrun --python .venv/bin/python --output-dir rank-runs -- \
+  --standalone --nproc-per-node=2 train.py --batch-size 8
+prof hotspots --input rank-runs/attempt-0-rank-0.json --json
+```
+
+Omit `--trace` for sampling. The launcher uses PyTorch's own argument parser,
+rendezvous and restart handling. Workers honor `PYTHON_EXEC` and use unbuffered
+output. Supply a Python script path. Module, non-Python and in-process launch
+modes (`-m`, `--no-python`, `--run-path`) are unsupported.
+
+Each worker saves `attempt-N-rank-R.json`. The global rank identifies a worker
+within one attempt. It can change after a restart. Use a new directory for each
+job. The recorder refuses to replace a file or an active worker reservation.
+
+Open the files together in the [viewer](web.md) and compare
+`args.torchrun_rank` with `metrics.wall_time_s`. Each worker has its own time
+origin. Host and GPU counters can repeat across workers on a node. Avoid adding
+those readings together. Use `--no-system` to omit them on all workers.
+
+The four arguments `torchrun_rank`, `torchrun_local_rank`, `torchrun_world_size`
+and `torchrun_restart` leave room for 60 additional arguments across metadata
+and SDK calls. The recorder does not copy the command line or environment into
+the recording.
+
+The CLI returns the launcher's exit status. Python saves failed attempts when
+it can flush. On Unix, TorchElastic signals each worker process group during
+shutdown. A forced kill can leave an incomplete set of recordings and a lock
+file. Use a fresh directory for the next job.
+
 ## Sampling and tracing
 
 | Mode | Enable with | Use the result for |
