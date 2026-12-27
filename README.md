@@ -22,6 +22,7 @@ Record Python and Rust calls, find time-consuming work, and inspect its source. 
 
 - To try the viewer, open the [batch demo](https://iamtatsuki05.github.io/baseline-profiler/demo/) and select `make_csv`.
 - To record Python, follow the commands in [Start locally](#start-locally).
+- For distributed or accelerator runs, [record torchrun workers](docs/capture.md#capture-torchrun-workers) or [monitor Apple MPS and Cloud TPU](docs/monitor.md#python-accelerator-metrics).
 - For Rust, build the CLI and run `prof cargo run --release` in your project. See the [Rust guide](docs/rust.md) for toolchain requirements and the SDK.
 
 ## Try a recording

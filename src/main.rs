@@ -13,6 +13,7 @@ mod qa;
 mod store;
 #[cfg(test)]
 mod tests;
+mod torchrun;
 mod v2;
 
 use clap::{Parser, Subcommand};
@@ -25,7 +26,7 @@ use std::{error::Error, net::Ipv4Addr, path::PathBuf};
     about = "Capture, compare and replay performance evidence"
 )]
 struct Cli {
-    /// Capture Python calls instead of sampling. Only valid before python.
+    /// Capture Python calls instead of sampling. Only valid before python or torchrun.
     #[arg(long)]
     trace: bool,
     #[command(subcommand)]
@@ -57,6 +58,10 @@ enum Command {
     },
     /// Capture a Python script. Put profiler options before the script path.
     Python(capture::CaptureArgs),
+    /// Capture each torchrun worker without changing the training script.
+    Torchrun(torchrun::Args),
+    #[command(hide = true)]
+    TorchrunWorker(torchrun::WorkerArgs),
     /// Trace a Cargo program and the Rust dependencies compiled with it.
     Cargo(native::Args),
     /// Inspect recorded QA candidates.
@@ -80,10 +85,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
         std::process::exit(code);
     }
     let cli = Cli::parse();
-    if cli.trace && !matches!(cli.command, Command::Python(_)) {
-        return Err("--trace requires python".into());
+    if cli.trace
+        && !matches!(
+            cli.command,
+            Command::Python(_) | Command::Torchrun(_) | Command::TorchrunWorker(_)
+        )
+    {
+        return Err("--trace requires python or torchrun".into());
     }
     match cli.command {
+        Command::Torchrun(args) => std::process::exit(torchrun::run(args, cli.trace)?),
+        Command::TorchrunWorker(args) => std::process::exit(torchrun::worker(args, cli.trace)?),
         Command::Cargo(args) => std::process::exit(native::run(args)?),
         Command::Python(args) => {
             let code = capture::run(args, cli.trace)?;

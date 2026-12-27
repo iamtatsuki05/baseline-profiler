@@ -22,6 +22,8 @@ prof cargo --no-system run --release
 | Linux, macOS, Windows | Host CPU and memory, captured process CPU, memory, and disk counters. |
 | Linux | Aggregate network counters and supported CPU frequency and thermal sensors. |
 | Linux with `nvidia-smi` | Device-wide NVIDIA utilization, memory, power, temperature, and clocks. |
+| PyTorch on Apple silicon | Tensor, driver and recommended working-set memory with `--accelerator mps`. |
+| Cloud TPU with LibTPU | Per-chip duty cycle, TensorCore utilization and HBM counters with `--accelerator tpu`. |
 
 Host measurements include other applications and the profiler. Process metrics
 cover only the captured PID. Sensor availability and permissions determine which
@@ -29,7 +31,7 @@ series appear. Missing series never imply zero activity.
 
 ### Read sample timing
 
-The monitor targets a 250 ms cycle, including collection time. Slow sensors and
+The host monitor targets a 250 ms cycle, including collection time. Slow sensors and
 scheduling can extend the cycle. CPU utilization requires two refreshes, so a
 short run can have memory samples without CPU samples.
 
@@ -44,7 +46,7 @@ attribute resources to a traced function.
 
 ### Long recordings
 
-At 100,000 points per series, the monitor progressively thins points while
+At 100,000 points per series, the host monitor progressively thins points while
 retaining the first point and latest observation. `point_limit_reached` indicates
 compaction, and `sampling_stride` reports the thinning factor.
 
@@ -69,8 +71,81 @@ APIs may return zero for counters unavailable to this user. A recorded zero does
 not prove that a process performed no application-level I/O. No command lines,
 environment variables, network identifiers, or file contents are collected.
 
-`device` is `host`, `process:<pid>`, or `gpu:<index>`. A PID that has exited is
+The host monitor uses `host`, `process:<pid>` and `gpu:<index>` device labels. A PID that has exited is
 removed from subsequent process samples.
+
+## Python accelerator metrics
+
+Choose the device API used by the application. The flag only enables observation.
+The application still selects its device. Open **System** in the viewer or run
+`prof system` to inspect the series.
+
+```sh
+prof python --accelerator mps --output metal.json app.py
+prof --trace python --accelerator tpu --output tpu.json train.py
+prof system --input tpu.json --json
+```
+
+The same options work before `--` in [torchrun captures](capture.md#capture-torchrun-workers).
+With the standalone Python SDK, use `configure(accelerator="mps")` or
+`configure(accelerator="tpu")`. Omit the option to leave these collectors
+disabled. It conflicts with `--no-system`.
+
+### Apple MPS
+
+In a PyTorch process, `mps:0` has up to three byte counters. The collector
+uses [torch.mps](https://docs.pytorch.org/docs/stable/mps.html) once PyTorch
+loads and reports that Metal Performance Shaders (MPS) is available.
+
+| Series | Scope |
+| --- | --- |
+| MPS tensor memory | Live tensor allocations on the device. |
+| MPS driver memory | Metal driver allocations for the process, including cached memory. |
+| MPS recommended memory | Recommended maximum working set. This value is a guideline. |
+
+Polling targets 250 ms. It does not synchronize the device or clear its cache.
+Python call duration includes dispatch and any waits in the application.
+These counters do not measure individual kernel durations, GPU load or power.
+
+### Cloud TPU
+
+The [TPU Monitoring Library](https://docs.cloud.google.com/tpu/docs/tpu-monitoring-library)
+reports the following measurements for local chip indices such as `tpu:0`
+and `tpu:1`.
+
+| Series | LibTPU metric |
+| --- | --- |
+| TPU duty cycle (%) | `duty_cycle_pct` |
+| TPU TensorCore utilization (%) | `tensorcore_util` |
+| TPU HBM used (bytes) | `hbm_capacity_usage` |
+| TPU HBM total (bytes) | `hbm_capacity_total` |
+
+Use the `libtpu` package from the workload's own Python environment. The
+collector waits for the application to load `libtpu` or set `TPU_LIBRARY_PATH`.
+To avoid querying cloud metadata on CPU-only hosts, it checks for a local
+`/dev/accelN` or `/dev/vfio/N` device before importing the monitoring API.
+
+The collector polls once per second. Device counters have their own sampling
+windows. Duty cycle and high-bandwidth memory (HBM) usage can repeat across
+polls within the default five-second window. Empty results before runtime
+initialization are missing observations. A reported zero remains zero.
+Indices are local to this host. Device-wide values can appear in several runs.
+
+### Timing and limits
+
+Both collectors use a background thread. At shutdown the profiler keeps a
+reading already in progress or requests a final reading if the thread is idle.
+It allows 200 ms for the thread to finish. This limit cannot interrupt a native
+call holding the Python interpreter lock. Capture duration includes the last
+completed reading.
+
+A failed counter does not discard other measurements. Missing values stay
+absent. The collector reports at most one warning per recording, including
+when no readings arrive.
+
+Each recording retains at most 64 accelerator series. `--max-events` limits
+points per series independently of the application metrics and call timeline.
+No per-kernel trace or cross-host clock alignment is inferred.
 
 ## Additional Linux host sensors
 

@@ -22,6 +22,7 @@ Python と Rust の呼び出しを記録し、時間のかかった処理とソ�
 
 - 画面を試すには、[バッチ処理のデモ](https://iamtatsuki05.github.io/baseline-profiler/demo/)で `make_csv` を選びます。
 - Python を計測するには、[手元で使う](#手元で使う)のコマンドを実行します。
+- 分散実行では [torchrun のワーカーごとに記録](docs/capture.md#capture-torchrun-workers)できます。[Apple MPS と Cloud TPU の指標](docs/monitor.md#python-accelerator-metrics)も取得できます（リンク先は英語）。
 - Rust を計測するには、CLI のビルド後に対象プロジェクトで `prof cargo run --release` を実行します。[Rust の手順（英語）](docs/rust.md)で必要なツールチェーンと SDK を確認してください。
 
 ## 実測データを開く
