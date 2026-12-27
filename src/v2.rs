@@ -201,6 +201,7 @@ fn principal(db: &Connection, admin: bool, token: &str) -> Result<Principal, Err
         scopes: serde_json::from_str(&scopes)?,
     })
 }
+
 pub async fn handle(
     State(store): State<Store>,
     axum::Extension(limit): axum::Extension<crate::api::ProfileLimit>,
@@ -211,32 +212,80 @@ pub async fn handle(
     body: Bytes,
 ) -> Response {
     let result = async {
-        let token = headers.get("authorization").and_then(|v|v.to_str().ok()).and_then(|v|v.strip_prefix("Bearer ")).filter(|v|v.len()==64).ok_or(Error::Unauthorized)?.to_owned();
+        let token = headers
+            .get("authorization")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.strip_prefix("Bearer "))
+            .filter(|value| value.len() == 64)
+            .ok_or(Error::Unauthorized)?
+            .to_owned();
         let admin = store.authorized(&token);
-        let key = headers.get("idempotency-key").map(|v|v.to_str().map(str::to_owned).map_err(|_|Error::Invalid)).transpose()?;
-        if key.as_ref().is_some_and(|v|v.is_empty() || v.len()>128 || !v.bytes().all(|b| (33..=126).contains(&b))) { return Err(Error::Invalid); }
+        let key = headers
+            .get("idempotency-key")
+            .map(|value| value.to_str().map(str::to_owned).map_err(|_| Error::Invalid))
+            .transpose()?;
+        if key.as_ref().is_some_and(|key| {
+            !(1..=128).contains(&key.len()) || !key.bytes().all(|byte| byte.is_ascii_graphic())
+        }) {
+            return Err(Error::Invalid);
+        }
         let method = method.to_string();
         let query = uri.query().unwrap_or("").to_owned();
-        let value: Value = if body.is_empty() { Value::Null } else { serde_json::from_slice(&body).map_err(|_|Error::Invalid)? };
-        store.query(move |conn,at| {
-            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-            let who = principal(&tx,admin,&token)?;
-            let hash = key.as_ref().map(|_| digest(&value.to_string()));
-            if let Some(k) = &key {
-                let prev: Option<(Vec<u8>,u16,String,bool)> = tx.query_row("SELECT body_hash,status,response,secret FROM requests WHERE principal=?1 AND request_key=?2 AND method=?3 AND path=?4",params![who.id,k,method,path],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?;
-                if let Some((h,status,response,secret)) = prev {
-                    if Some(h.as_slice()) != hash.as_ref().map(|d|d.as_slice()) { return Err(Error::Conflict); }
-                    if secret { return Err(Error::SecretIssued); }
-                    return Ok((status,serde_json::from_str(&response)?));
+        let value = if body.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&body).map_err(|_| Error::Invalid)?
+        };
+
+        store
+            .query(move |conn, at| {
+                let behavior = if method == "GET" {
+                    rusqlite::TransactionBehavior::Deferred
+                } else {
+                    rusqlite::TransactionBehavior::Immediate
+                };
+                let tx = conn.transaction_with_behavior(behavior)?;
+                let who = principal(&tx, admin, &token)?;
+                let hash = key.as_ref().map(|_| digest(&value.to_string()));
+                if let Some(key) = &key {
+                    let previous = tx
+                        .query_row(
+                            "SELECT body_hash, status, response, secret FROM requests
+                             WHERE principal=?1 AND request_key=?2 AND method=?3 AND path=?4",
+                            params![who.id, key, method, path],
+                            |row| Ok((
+                                row.get::<_, Vec<u8>>(0)?,
+                                row.get::<_, u16>(1)?,
+                                row.get::<_, String>(2)?,
+                                row.get::<_, bool>(3)?,
+                            )),
+                        )
+                        .optional()?;
+                    if let Some((previous_hash, status, response, secret)) = previous {
+                        if Some(previous_hash.as_slice()) != hash.as_ref().map(|h| h.as_slice()) {
+                            return Err(Error::Conflict);
+                        }
+                        if secret {
+                            return Err(Error::SecretIssued);
+                        }
+                        return Ok((status, serde_json::from_str(&response)?));
+                    }
                 }
-            }
-            let (status,output,secret) = dispatch(&tx,at,&who,&method,&path,&query,(value,limit.0))?;
-            if let Some(k) = key.filter(|_| method != "GET") {
-                tx.execute("INSERT INTO requests(principal,request_key,method,path,body_hash,status,response,secret) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)", params![who.id,k,method,path,hash,status,if secret { "null".into() } else { output.to_string() },secret])?;
-            }
-            tx.commit()?;
-            Ok((status,output))
-        }).await
+
+                let (status, output, secret) =
+                    dispatch(&tx, at, &who, &method, &path, &query, (value, limit.0))?;
+                if let Some(key) = key.filter(|_| method != "GET") {
+                    let response = if secret { "null".into() } else { output.to_string() };
+                    tx.execute(
+                        "INSERT INTO requests(principal,request_key,method,path,body_hash,status,response,secret)
+                         VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+                        params![who.id, key, method, path, hash, status, response, secret],
+                    )?;
+                }
+                tx.commit()?;
+                Ok((status, output))
+            })
+            .await
     }.await;
     match result {
         Ok((204, _)) => StatusCode::NO_CONTENT.into_response(),
@@ -580,8 +629,14 @@ fn dispatch(
         ("PATCH", ["runs", raw]) => {
             who.require("write")?;
             let rid = id(raw)?;
-            let current = run_json(db, who, rid)?;
-            let pid = current["project_id"].as_i64().ok_or(Error::Internal)?;
+            let pid: i64 = db
+                .query_row(
+                    "SELECT project_id FROM run_meta WHERE run_id=?1",
+                    [rid],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .ok_or(Error::Missing)?;
             who.project(db, pid, true)?;
             let p: RunPatch = parse(input)?;
             if p.name.is_none() && p.group_id.is_none() && p.starred.is_none() {
