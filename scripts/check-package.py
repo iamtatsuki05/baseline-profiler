@@ -40,6 +40,8 @@ def check_archives(directory):
         if (
             "baseline_profiler/__init__.py" not in paths
             or "baseline_profiler/_runner.py" not in paths
+            or "baseline_profiler/_accelerators.py" not in paths
+            or "baseline_profiler/_tpu.py" not in paths
         ):
             raise ValueError("wheel is missing the Python SDK")
         (binary_path,) = (p for p in paths if p.endswith(".data/scripts/prof"))
@@ -84,6 +86,8 @@ def check_archives(directory):
             "src/schema.sql",
             "python/baseline_profiler/__init__.py",
             "python/baseline_profiler/_runner.py",
+            "python/baseline_profiler/_accelerators.py",
+            "python/baseline_profiler/_tpu.py",
             "web/dist/index.html",
             "packaging/README.md",
             "packaging/THIRD-PARTY-NOTICES.txt",
