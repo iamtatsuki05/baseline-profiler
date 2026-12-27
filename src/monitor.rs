@@ -17,7 +17,7 @@ struct Samples {
     compacted: bool,
     latest: Option<(u64, f64)>,
 }
-type Series = BTreeMap<(String, String, String), Samples>;
+type Series = BTreeMap<(&'static str, &'static str), BTreeMap<String, Samples>>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -279,13 +279,22 @@ impl Drop for MonitorHandle {
     }
 }
 
-fn push(series: &mut Series, name: &str, unit: &str, device: &str, time: u64, value: f64) {
+fn push(
+    series: &mut Series,
+    name: &'static str,
+    unit: &'static str,
+    device: &str,
+    time: u64,
+    value: f64,
+) {
     if !value.is_finite() || value < 0.0 {
         return;
     }
-    let samples = series
-        .entry((name.into(), unit.into(), device.into()))
-        .or_default();
+    let devices = series.entry((name, unit)).or_default();
+    let samples = match devices.get_mut(device) {
+        Some(samples) => samples,
+        None => devices.entry(device.to_owned()).or_default(),
+    };
     let stride = samples.stride.max(1);
     samples.latest = Some((time, value));
     if samples.observations.is_multiple_of(stride) {
@@ -418,6 +427,11 @@ fn collect(pid: u32, origin: u64, stop: Receiver<()>) -> std::io::Result<Monitor
     }
     let series = series
         .into_iter()
+        .flat_map(|((name, unit), devices)| {
+            devices
+                .into_iter()
+                .map(move |(device, samples)| ((name, unit, device), samples))
+        })
         .map(|((name, unit, device), mut samples)| {
             if let Some(last) = samples.latest
                 && samples.points.last() != Some(&last)
@@ -632,6 +646,10 @@ fn query_output(mut command: std::process::Command) -> Result<String, GpuFailure
         let deadline = Instant::now() + Duration::from_millis(200);
         let mut output = Vec::new();
         let result = loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break Err(GpuFailure::Timeout);
+            }
             let mut buffer = [0u8; 4096];
             match stdout.read(&mut buffer) {
                 Ok(0) => match child.try_wait() {
@@ -646,8 +664,24 @@ fn query_output(mut command: std::process::Command) -> Result<String, GpuFailure
                         break Err(GpuFailure::InvalidOutput);
                     }
                     output.extend_from_slice(&buffer[..n]);
+                    continue;
                 }
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => (),
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    let mut descriptor = libc::pollfd {
+                        fd,
+                        events: libc::POLLIN,
+                        revents: 0,
+                    };
+                    // stdout owns this descriptor throughout the bounded poll.
+                    if unsafe {
+                        libc::poll(&mut descriptor, 1, remaining.as_millis().max(1) as i32)
+                    } == -1
+                        && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
+                    {
+                        break Err(GpuFailure::QueryFailed);
+                    }
+                    continue;
+                }
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(_) => break Err(GpuFailure::QueryFailed),
             }
@@ -688,7 +722,12 @@ mod tests {
         assert!(gpu.due(Duration::from_secs(2)));
         gpu.observe(&mut series, Duration::from_secs(2), Ok("malformed".into()));
         assert_eq!(gpu.next, Duration::from_secs(4));
-        assert!(series.values().all(|s| s.points.len() == 1));
+        assert!(
+            series
+                .values()
+                .flat_map(|devices| devices.values())
+                .all(|s| s.points.len() == 1)
+        );
         gpu.observe(
             &mut series,
             Duration::from_secs(4),
@@ -699,7 +738,7 @@ mod tests {
         assert_eq!(gpu.observation.error_count, 2);
         assert_eq!(gpu.observation.last_success_ns, Some(4_000_000_000));
         assert_eq!(
-            series[&("GPU utilization".into(), "%".into(), "gpu:0".into())].points,
+            series[&("GPU utilization", "%")]["gpu:0"].points,
             vec![(0, 54.0), (4_000_000_000, 0.0)]
         );
         gpu.record(Duration::from_secs(5), Err(GpuFailure::QueryFailed));
@@ -822,12 +861,33 @@ mod tests {
     }
 
     #[test]
+    fn series_keeps_metrics_units_and_devices_distinct() {
+        let mut series = Series::new();
+        for (name, unit, device, value) in [
+            ("load", "%", "gpu:1", 10.0),
+            ("load", "%", "gpu:0", 20.0),
+            ("load", "bytes", "gpu:0", 30.0),
+            ("memory", "bytes", "host", 40.0),
+        ] {
+            push(&mut series, name, unit, device, 1, value);
+        }
+        push(&mut series, "load", "%", "gpu:1", 2, 50.0);
+        assert_eq!(series[&("load", "%")]["gpu:0"].points, vec![(1, 20.0)]);
+        assert_eq!(
+            series[&("load", "%")]["gpu:1"].points,
+            vec![(1, 10.0), (2, 50.0)]
+        );
+        assert_eq!(series[&("load", "bytes")]["gpu:0"].points, vec![(1, 30.0)]);
+        assert_eq!(series[&("memory", "bytes")]["host"].points, vec![(1, 40.0)]);
+    }
+
+    #[test]
     fn long_series_retains_beginning_and_shutdown_with_bounded_storage() {
         let mut series = Series::new();
         for i in 0..MAX_POINTS * 5 {
             push(&mut series, "load", "%", "host", i as u64, i as f64);
         }
-        let samples = series.values().next().unwrap();
+        let samples = &series[&("load", "%")]["host"];
         assert!(samples.compacted);
         assert!(samples.points.len() < MAX_POINTS);
         assert_eq!(samples.points.first(), Some(&(0, 0.0)));
@@ -923,6 +983,26 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
+    fn query_bounds_output_and_waits_for_exit_after_eof() {
+        for (script, expected) in [
+            ("dd if=/dev/zero bs=65536 count=1 2>/dev/null", Ok(65536)),
+            (
+                "dd if=/dev/zero bs=65537 count=1 2>/dev/null",
+                Err(GpuFailure::InvalidOutput),
+            ),
+            ("printf '\\377'", Err(GpuFailure::InvalidOutput)),
+            ("exec 1>&-; exec sleep 10", Err(GpuFailure::Timeout)),
+        ] {
+            let mut command = std::process::Command::new("/bin/sh");
+            command.args(["-c", script]);
+            let began = Instant::now();
+            assert_eq!(query_output(command).map(|output| output.len()), expected);
+            assert!(began.elapsed() < Duration::from_secs(2));
+        }
+    }
+
+    #[test]
     fn real_host_collects_aligned_memory_cpu_and_io() {
         let origin = crate::capture::monotonic_ns().unwrap();
         thread::sleep(Duration::from_millis(20));
@@ -931,6 +1011,17 @@ mod tests {
         thread::sleep(Duration::from_millis(650));
         let series = monitor.finish().series;
         let end = crate::capture::elapsed_ns(origin).unwrap();
+        let keys: Vec<_> = series
+            .iter()
+            .map(|metric| {
+                (
+                    metric["name"].as_str().unwrap(),
+                    metric["unit"].as_str().unwrap(),
+                    metric["device"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert!(keys.windows(2).all(|pair| pair[0] < pair[1]));
         for metric in &series {
             let points = metric["points"].as_array().unwrap();
             assert!(!points.is_empty());
