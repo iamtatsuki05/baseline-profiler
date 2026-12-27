@@ -115,8 +115,22 @@ class PairedMeasurements(unittest.TestCase):
             report = Path(path) / "run.json"
             report.write_text(json.dumps(data))
             self.assertEqual(
-                verify(report, "example", {"leaf": 7}, False), [7, 1, 0, 0, 0, 2]
+                verify(report, "example", {"leaf": 7}, False),
+                [7, 1, 0, 0, 0, 2, 0, "", ""],
             )
+            profile["series"] = [{"points": [[6, 10], [12, 11]]}, {"points": [[3, 9]]}]
+            report.write_text(json.dumps(data))
+            self.assertEqual(
+                verify(report, "example", {"leaf": 7}, True)[-3:], [2, 3, 6]
+            )
+            with self.assertRaises(ValueError):
+                verify(report, "example", {"leaf": 7}, False)
+            for bad in ([], [[-1, 0]], [[21, 0]]):
+                profile["series"][1]["points"] = bad
+                report.write_text(json.dumps(data))
+                with self.assertRaises(ValueError):
+                    verify(report, "example", {"leaf": 7}, True)
+            profile["series"] = []
             for extra in (
                 {"thread": 2},
                 {"parent": 9},
@@ -134,18 +148,26 @@ class PublishedMeasurements(unittest.TestCase):
     data = Path(__file__).resolve().parent / "data"
 
     def test_complete_rotations(self):
-        for name in ("linux", "apple"):
+        for name in ("linux", "apple", "apple-release"):
             with self.subTest(name=name), (self.data / f"{name}.csv").open() as f:
                 summaries = summarize(csv.DictReader(f))
                 self.assertTrue(summaries)
                 for result in summaries:
                     if result["pass"] in {"release", "release-monitor"}:
                         self.assertEqual(result["rounds"], 24)
+                    if name == "apple-release":
+                        self.assertEqual(result["rounds"], 30)
 
     def test_search_output_and_call_counts(self):
         digests = {}
-        for directory in (self.data, self.data.parent / "resolve"):
-            with (directory / "search.csv").open() as f:
+        for source in (
+            self.data / "search.csv",
+            self.data.parent / "resolve/search.csv",
+            self.data.parent / "launch/search.csv",
+            self.data.parent / "launch/applications.csv",
+            self.data.parent / "launch/wide-search.csv",
+        ):
+            with source.open() as f:
                 for row in csv.DictReader(f):
                     tree = "deps" if row["case"] == "deps4" else "tokio"
                     self.assertEqual(len(row["digest"]), 64)
@@ -181,6 +203,41 @@ class PublishedMeasurements(unittest.TestCase):
             if row["mode"] != "plain":
                 self.assertEqual(int(row["verified_sites"]), 10_000)
                 self.assertGreaterEqual(int(row["calls"]), 10_000)
+
+    def test_launch_trials_preserve_monitoring(self):
+        directory = self.data.parent / "launch"
+        monitored_trials = []
+        for name in ("probe", "apple-probe", "commands", "blocks", "launcher", "wide"):
+            with self.subTest(name=name), (directory / f"{name}.csv").open() as f:
+                rows = list(csv.DictReader(f))
+                self.assertTrue(summarize(rows))
+                if name in ("commands", "blocks", "launcher", "wide"):
+                    monitored_trials.extend(rows)
+                for row in rows:
+                    if row["case"] == "loop" and row["mode"] != "plain":
+                        self.assertEqual(int(row["calls"]), 1_000_006)
+        with (directory / "placement.csv").open() as f:
+            trials = list(csv.DictReader(f))
+        positions = ["12ms", "40ms", "80ms", "115ms", "150ms"]
+        self.assertEqual(len(trials), 400)
+        for row in trials:
+            diagnostic = row["phase"] == "diagnostic" and row["mode"] != "plain"
+            for field in positions:
+                self.assertEqual(bool(row[field]), diagnostic)
+            if row["mode"] != "plain":
+                self.assertEqual(int(row["calls"]), 1_000_006)
+                self.assertEqual((row["lost"], row["incomplete"]), ("0", "0"))
+        for row in monitored_trials + trials:
+            if row["mode"] == "plain":
+                continue
+            if row["mode"] == "no_system" or row.get("system") == "0":
+                self.assertEqual(
+                    (row["series"], row["first_ns"], row["last_first_ns"]),
+                    ("0", "", ""),
+                )
+            else:
+                self.assertEqual(row["series"], "108")
+                self.assertTrue(0 <= int(row["first_ns"]) <= int(row["last_first_ns"]))
 
     def test_control_rounds_and_alignment(self):
         modes = {"plain", "entry", "identity", "stamp", "both"}

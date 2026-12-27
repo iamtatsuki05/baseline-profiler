@@ -300,37 +300,42 @@ fn cargo_capture_preserves_program_behavior_and_records_dependency_calls() {
     assert!(fixture.root.path().join("ran.marker").exists());
     // A trace interval must contain the timer inside the callee and be
     // contained by the caller's timer. No fixed scheduling tolerance is needed.
-    let clock = fixture.prof(&[
-        "cargo",
-        "--no-system",
-        "--output",
-        "clock.json",
-        "run",
-        "--release",
-        "--",
-        "argument with spaces",
-        "clock",
-    ]);
-    success(&clock);
-    let clock_run = fixture.record("clock.json");
-    let profile = &clock_run["profile"];
-    assert_eq!(profile["summary"]["lost_transitions"], 0);
-    assert_eq!(profile["summary"]["incomplete_calls"], 0);
-    let calls = named(profile["events"].as_array().unwrap(), "timed_leaf");
-    let stdout = String::from_utf8(clock.stdout).unwrap();
-    assert_eq!(stdout.lines().count(), 12);
-    assert_eq!(calls.len(), 12);
-    for (call, times) in calls.iter().zip(stdout.lines()) {
-        let (inner, outer) = times.split_once(' ').unwrap();
-        let elapsed = call["duration_ns"].as_u64().unwrap();
-        assert!(
-            inner.parse::<u64>().unwrap() <= elapsed,
-            "{times} {elapsed}"
-        );
-        assert!(
-            elapsed <= outer.parse::<u64>().unwrap(),
-            "{times} {elapsed}"
-        );
+    for (file, with_monitor) in [("clock.json", false), ("monitored.json", true)] {
+        let mut args = vec!["cargo"];
+        if !with_monitor {
+            args.push("--no-system");
+        }
+        args.extend([
+            "--output",
+            file,
+            "run",
+            "--release",
+            "--",
+            "argument with spaces",
+            "clock",
+        ]);
+        let clock = fixture.prof(&args);
+        success(&clock);
+        let clock_run = fixture.record(file);
+        let profile = &clock_run["profile"];
+        assert_eq!(profile["summary"]["lost_transitions"], 0);
+        assert_eq!(profile["summary"]["incomplete_calls"], 0);
+        let calls = named(profile["events"].as_array().unwrap(), "timed_leaf");
+        let stdout = String::from_utf8(clock.stdout).unwrap();
+        assert_eq!(stdout.lines().count(), 12);
+        assert_eq!(calls.len(), 12);
+        for (call, times) in calls.iter().zip(stdout.lines()) {
+            let (inner, outer) = times.split_once(' ').unwrap();
+            let elapsed = call["duration_ns"].as_u64().unwrap();
+            assert!(
+                inner.parse::<u64>().unwrap() <= elapsed,
+                "{times} {elapsed}"
+            );
+            assert!(
+                elapsed <= outer.parse::<u64>().unwrap(),
+                "{times} {elapsed}"
+            );
+        }
     }
 
     let short = fixture.prof(&[

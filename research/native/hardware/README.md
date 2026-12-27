@@ -1,8 +1,21 @@
 # What does an exact function boundary cost?
 
-The original million-call loop still exceeds **10% overhead**. On an Apple M1 Max, dedicating one of the existing queues to the initial thread reduced overhead with system monitoring from **19.12% to 15.82%**. On the Linux Xeon Gold 6226R the recorder still added about **46%** with monitoring off. Reading the Linux clock at both boundaries already exceeded the budget in a separate control.
+The original million-call loop still exceeds **10% overhead**. We adopted a dedicated queue for the initial thread on Apple silicon and streamed macOS symbol lookup. The second change helped workloads with many distinct functions. The loop did not get consistently faster. On Linux the same two clock reads alone exceeded the budget in a separate control. We kept the existing recorder after testing the candidates on two CPU allocations.
 
-[Hardware tracing](pt/README.md) · [Mac symbol resolution](resolve/README.md) · [How to reproduce](methods.md) · [Linux runs](data/linux.csv) · [Mac runs](data/apple.csv) · [Search runs](data/search.csv) · [Clock controls](data/hooks.csv)
+[Hardware tracing](pt/README.md) · [Mac symbol resolution](resolve/README.md) · [Linux worker scheduling](launch/README.md) · [How to reproduce](methods.md) · [Linux runs](data/linux.csv) · [Mac runs](data/apple.csv) · [Search runs](data/search.csv) · [Clock controls](data/hooks.csv)
+
+## What shipped
+
+The [end-to-end Mac check](data/apple-release.csv) compares [4960758](https://github.com/iamtatsuki05/baseline-profiler/commit/4960758) directly with [1b844c5](https://github.com/iamtatsuki05/baseline-profiler/commit/1b844c5) after both changes. These are warm medians in milliseconds for 30 rounds per setting on a shared M1 Max. The rebuild matched the binary used for the line-by-line symbol tests byte for byte.
+
+| Host monitoring | Plain body | Before | After | Final overhead | Plain command | Before | After | Final overhead |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| On | 188.614 | 225.733 | 227.424 | +20.58% | 307.604 | 513.069 | 495.977 | +61.24% |
+| Off | 203.007 | 242.424 | 255.595 | +25.90% | 333.926 | 546.694 | 547.706 | +64.02% |
+
+With monitoring on, the command median fell 3.33% while the body median rose 0.75%. With monitoring off they rose 0.19% and 5.43%. Load varied enough for the plain monitored comparison to span 142.485–281.895 ms inside the loop. The new command won 20/30 and 19/30 paired rounds, respectively. A ratio of medians can move in the opposite direction to the majority of pairs. The lower overheads below come from isolated changes in earlier passes. They cannot be added together.
+
+Across the original trials, the [symbol experiments](resolve/README.md), the [scheduling study](launch/README.md) and this direct check, 12,847 measured commands produced 9,480 profiles. All passed the applicable output, count and recording checks. This total includes rejected variants and placement diagnostics. Clock-only controls and offline Intel PT tests are separate.
 
 ## Same workload, two timers
 
@@ -55,7 +68,7 @@ The Linux owners build also increased the 64-worker body by **17.20%** (103.474 
 
 ## Coverage and uncertainty
 
-The 6,535 measured Cargo invocations in these three data files included 4,888 profiles. They passed output and function-count checks with zero reported losses and zero incomplete calls. Every loop profile counted 1,000,000 calls to work, one to halfway and one to finalize. The summary totals cover every instrumented transition pair. The timeline retains a bounded selection. Optimized-away, inlined and precompiled functions without hooks have no independent observation.
+The 6,535 measured Cargo invocations in the original Linux, Mac and search files included 4,888 profiles. They passed output and function-count checks with zero reported losses and zero incomplete calls. Every loop profile counted 1,000,000 calls to work, one to halfway and one to finalize. The summary totals cover every instrumented transition pair. The timeline retains a bounded selection. Optimized-away, inlined and precompiled functions without hooks have no independent observation.
 
 These measurements do not establish that instrumentation leaves individual durations unchanged. Waiting inside a child can still change its parent's time. Active worker waits can overlap. On the Mac an experimental thread-register build once measured +7.02%, then +18.18% and +13.49% on repeats. Its private ABI dependency and variable results ruled it out.
 
