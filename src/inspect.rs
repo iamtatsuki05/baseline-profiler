@@ -196,19 +196,17 @@ struct Series {
 
 fn parse(bytes: &[u8], index: usize) -> Result<Profile> {
     let value: Value = serde_json::from_slice(bytes)?;
-    let collection = value
-        .as_array()
-        .or_else(|| value.get("runs").and_then(Value::as_array));
-    let row = match collection {
-        Some(rows) => rows.get(index).ok_or("run index is out of range")?,
-        None if index == 0 => &value,
-        None => return Err("--run-index requires an array or runs wrapper".into()),
+    let mut rows = crate::model::run_entries(value)?;
+    let row = rows.get_mut(index).ok_or("run index is out of range")?;
+    let run = if row.get("run").is_some() {
+        &mut row["run"]
+    } else {
+        row
     };
-    let run = row.get("run").unwrap_or(row);
     let profile: Profile = serde_json::from_value(
-        run.get("profile")
+        run.get_mut("profile")
             .ok_or("selected run has no profile")?
-            .clone(),
+            .take(),
     )?;
     validate(&profile)?;
     Ok(profile)

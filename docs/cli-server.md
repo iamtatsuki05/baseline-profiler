@@ -65,6 +65,19 @@ printf '%s\n' '{"name":"trial","args":{"batch":2},"metrics":{"ms":10}}' |
 
 `-` selects standard input explicitly. Omitted input also selects standard input. The client rejects interactive terminal input rather than prompting. Imports accept 1 to 100 runs. See [import sizes](#import-sizes) for the client and server limits.
 
+### Reuse an export
+
+Both `prof export` and `prof export --json` produce input for `compare`, `diff`, `hotspots`, `qa replay`, the local viewer and `import`. The regular export keeps the project and server-issued IDs for comparison. With `--runs-only` the CLI writes a portable array without workspace IDs, projects, groups or stars. Add `--json` for the versioned response envelope. Only authorized fields are exported. A private export can contain captured source and evidence.
+
+```sh
+prof export --project 1 --json > workspace.json
+prof hotspots --input workspace.json --run-index 0 --json
+prof export --project 1 --runs-only > recordings.json
+prof import recordings.json --project 2 --group 3 --json
+```
+
+Import creates fresh IDs in the specified destination and leaves stars unset. Run names must be unique across that destination project. A name conflict rejects the batch. A failed CLI response or paginated summary is not a complete export. Existing import count and byte limits apply.
+
 ## Scoped keys
 
 Only administrators can list, create, and revoke scoped keys. Key lists contain metadata, not tokens. Scope names are `read`, `write`, `share`, and `private`. Without `private`, run reads omit arguments, context, profile, and evidence. A revoked token cannot read or mutate its project.

@@ -25,6 +25,36 @@ pub struct Run {
     pub evidence: Option<serde_json::Value>,
 }
 
+/// Keep server rows intact until the caller has read the project and run IDs.
+pub(crate) fn run_entries(
+    value: serde_json::Value,
+) -> Result<Vec<serde_json::Value>, &'static str> {
+    use serde_json::Value;
+    match value {
+        Value::Array(rows) => Ok(rows),
+        Value::Object(mut object) if object.contains_key("ok") => {
+            if object.len() == 3
+                && object.get("schema").and_then(Value::as_u64) == Some(1)
+                && object.get("ok") == Some(&Value::Bool(true))
+                && let Some(Value::Array(rows)) = object.remove("data")
+            {
+                return Ok(rows);
+            }
+            Err("expected a successful schema 1 run export with an array in data")
+        }
+        Value::Object(mut object) if object.contains_key("runs") => {
+            if object.contains_key("next_after") || object.contains_key("name") {
+                return Err("expected a complete run export, not a summary page or ambiguous run");
+            }
+            match object.remove("runs") {
+                Some(Value::Array(rows)) => Ok(rows),
+                _ => Err("runs must be an array"),
+            }
+        }
+        row => Ok(vec![row]),
+    }
+}
+
 pub(crate) fn text(s: &str, limit: usize) -> bool {
     !s.trim().is_empty() && s.len() <= limit && !s.chars().any(char::is_control)
 }

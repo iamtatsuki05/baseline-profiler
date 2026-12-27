@@ -336,7 +336,7 @@ fn real_server_complete_lifecycle() {
     let group = invoke(&["group", "create", "initial", "--project", &project])["id"].to_string();
     let group2 = invoke(&["group", "create", "moved", "--project", &project])["id"].to_string();
     let file = dir.path().join("run.json");
-    let run = json!({"name":"example","args":{"batch":2},"metrics":{"ms":10},"profile":{"schema":1,"events":[]},"evidence":{"check":"ok"}});
+    let run = json!({"name":"example","args":{"batch":2},"metrics":{"ms":10},"profile":{"schema":1,"mode":"spans","events":[],"duration_ns":10,"dropped":0,"series":[],"sources":{}},"evidence":{"check":"ok"}});
     std::fs::write(&file, run.to_string()).unwrap();
     let id = invoke(&[
         "import",
@@ -411,4 +411,97 @@ fn real_server_complete_lifecycle() {
             .len(),
         1
     );
+    let saved = invoke(&["export", "--project", &project]);
+    let plain = invoke(&["export", "--project", &project, "--runs-only"]);
+    assert_eq!(plain, json!([run]));
+    for (i, data) in [
+        saved.clone(),
+        json!({"runs":saved}),
+        json!({"schema":1,"ok":true,"data":saved}),
+        plain,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        // Run names are unique per project, including across groups.
+        let target = invoke(&["project", "create", &format!("target-{i}")])["id"].to_string();
+        let dst = invoke(&["group", "create", "copy", "--project", &target])["id"].to_string();
+        std::fs::write(&file, data.to_string()).unwrap();
+        let arg = file.to_str().unwrap();
+        let compare = output(&[
+            "compare",
+            "--input",
+            arg,
+            "--x",
+            "args.batch",
+            "--y",
+            "metrics.ms",
+            "--json",
+        ]);
+        assert_eq!(compare["points"].as_array().unwrap().len(), 1);
+        if i < 3 {
+            assert_eq!(compare["points"][0]["id"], id);
+        } else {
+            assert!(
+                compare["points"][0]["id"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with('R')
+            );
+        }
+        assert_eq!(
+            output(&["hotspots", "--input", arg, "--json"])["mode"],
+            "spans"
+        );
+        let copied =
+            invoke(&["import", arg, "--project", &target, "--group", &dst])["ids"][0].to_string();
+        let loaded = invoke(&["run", "show", &copied]);
+        assert_eq!(loaded["run"], run);
+        assert_eq!(loaded["group"], "copy");
+        assert_eq!(loaded["starred"], false);
+        assert_ne!(copied, id);
+    }
+}
+
+#[test]
+fn refuse_error_or_partial_exports() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("input.json");
+    let data = json!([{"name":"demo","args":{"n":1},"metrics":{"value":10}}]);
+    for bad in [
+        json!({"schema":1,"ok":false,"data":data}),
+        json!({"schema":2,"ok":true,"data":data}),
+        json!({"schema":1,"ok":true,"data":data,"error":{}}),
+        json!({"schema":1,"ok":true,"data":{"runs":data,"next_after":1}}),
+        json!({"runs":data,"next_after":1}),
+    ] {
+        std::fs::write(&path, bad.to_string()).unwrap();
+        let arg = path.to_str().unwrap();
+        for args in [
+            vec![
+                "import",
+                arg,
+                "--dry-run",
+                "--server",
+                "http://127.0.0.1:1",
+                "--project",
+                "1",
+                "--group",
+                "1",
+                "--json",
+            ],
+            vec![
+                "compare",
+                "--input",
+                arg,
+                "--x",
+                "args.n",
+                "--y",
+                "metrics.value",
+            ],
+        ] {
+            let result = cli(&args).output().unwrap();
+            assert!(!result.status.success());
+        }
+    }
 }

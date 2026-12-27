@@ -88,9 +88,7 @@ pub fn run(action: QaCommand) -> Result<(), Box<dyn Error>> {
         text,
     } = action;
     let data: Value = serde_json::from_slice(&fs::read(input)?)?;
-    let items = data
-        .as_array()
-        .map_or(std::slice::from_ref(&data), Vec::as_slice);
+    let items = crate::model::run_entries(data)?;
     let mut matches = items
         .iter()
         .map(|v| v.get("run").unwrap_or(v))
