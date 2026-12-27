@@ -97,3 +97,89 @@ fn workspace_and_local_destinations_cannot_be_mixed() {
         );
     }
 }
+
+#[test]
+fn hyphenated_paths_and_device_labels_survive_the_adapter_boundary() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = json!({"metrics":{},"profile":{"series":[
+        {"name":"loss","device":"-worker","unit":"ms","points":[[0,3.25]]}
+    ]}});
+    fs::write(dir.path().join("-input.json"), input.to_string()).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_prof"))
+        .current_dir(dir.path())
+        .args([
+            "export",
+            "wandb",
+            "--input=-input.json",
+            "--output-dir=-output",
+            "--project",
+            "tests",
+            "--name",
+            "candidate",
+            "--series",
+            "loss",
+            "-worker",
+            "--dry-run",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(response["data"]["series"][0]["device"], "-worker");
+    assert!(!dir.path().join("-output").exists());
+}
+
+#[test]
+fn capture_includes_the_wandb_helper_without_installing_an_sdk() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("test.py"),
+        "from baseline_profiler.export import log_wandb\nassert callable(log_wandb)\n",
+    )
+    .unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_prof"))
+        .current_dir(dir.path())
+        .args(["python", "--no-system", "--no-source", "test.py"])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+#[test]
+fn a_missing_device_cannot_consume_the_preview_flag() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_prof"))
+        .current_dir(dir.path())
+        .args([
+            "export",
+            "wandb",
+            "--python",
+            "must-not-run",
+            "--input",
+            "missing.json",
+            "--output-dir",
+            "absent",
+            "--name",
+            "test",
+            "--project",
+            "demo",
+            "--series",
+            "loss",
+            "--dry-run",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("--series"));
+    assert!(!dir.path().join("absent").exists());
+}

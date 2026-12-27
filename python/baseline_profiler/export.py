@@ -202,6 +202,7 @@ def _log_wandb(run, metrics, series, *, prefix):
 
 
 def export_metrics(provider, metrics, output_dir, name, project, series=()):
+    """Write a CLI export in a standalone process. Use log_wandb within an application."""
     if provider not in ("wandb", "mlflow"):
         raise ValueError("provider must be wandb or mlflow")
     if provider == "mlflow" and series:
@@ -210,7 +211,7 @@ def export_metrics(provider, metrics, output_dir, name, project, series=()):
         _validate_wandb_keys(metrics, series)
     output = Path(output_dir).resolve()
     if provider == "wandb":
-        with contextlib.redirect_stdout(sys.stderr):
+        with _offline_context(), contextlib.redirect_stdout(sys.stderr):
             wandb = importlib.import_module("wandb")
             if wandb.run is not None:
                 raise ValueError("finish the active W&B run before exporting")
@@ -275,17 +276,20 @@ def export_metrics(provider, metrics, output_dir, name, project, series=()):
 @contextlib.contextmanager
 def _offline_context():
     # The SDK reads sweep IDs, service handles and config-defaults.yaml even
-    # with mode="offline". Isolate the CLI only, never the caller's Run.
+    # with mode="offline". Do not change the context for log_wandb.
     original = {k: v for k, v in os.environ.items() if k.upper().startswith("WANDB_")}
     cwd = Path.cwd()
+    argv = sys.argv
     with tempfile.TemporaryDirectory(prefix="prof-wandb-") as scratch:
         try:
             for key in original:
                 del os.environ[key]
             os.environ.update(WANDB_MODE="offline", WANDB_CONFIG_DIR=scratch)
+            sys.argv = argv[:1]
             os.chdir(scratch)
             yield
         finally:
+            sys.argv = argv
             os.chdir(cwd)
             for key in list(os.environ):
                 if key.upper().startswith("WANDB_"):
@@ -318,7 +322,10 @@ def main(argv=None):
         action="store_true",
         help="Print selected values and series counts/timing without importing optional packages",
     )
-    args = parser.parse_args(argv)
+    _emit(parser.parse_args(argv))
+
+
+def _emit(args):
     try:
         if args.provider == "mlflow" and args.series:
             raise ValueError("--series is only supported for wandb")
@@ -337,23 +344,18 @@ def main(argv=None):
             if series:
                 result["series"] = series_preview(series)
         else:
-            output = args.output_dir.resolve()
-            guard = _offline_context() if args.provider == "wandb" else contextlib.nullcontext()
-            with guard:
+            try:
                 result = export_metrics(
-                    args.provider, metrics, output, args.name, args.project, series
+                    args.provider, metrics, args.output_dir, args.name, args.project, series
                 )
+            except ImportError:
+                raise
+            except Exception as error:
+                # SDK exceptions can contain connection details and secrets.
+                raise ValueError(
+                    f"{args.provider} export failed ({type(error).__name__})"
+                ) from None
     except (ValueError, KeyError, OSError, ImportError) as error:
-        parser.exit(2, f"export failed: {error}\n")
+        print(f"export failed: {error}", file=sys.stderr)
+        raise SystemExit(2) from None
     print(json.dumps(result, allow_nan=False))
-
-
-def cli():
-    # The SDK collects command arguments even when source uploads are disabled.
-    arguments = sys.argv[1:]
-    del sys.argv[1:]
-    main(arguments)
-
-
-if __name__ == "__main__":
-    cli()

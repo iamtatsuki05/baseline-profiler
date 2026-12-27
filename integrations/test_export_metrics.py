@@ -365,6 +365,42 @@ class SeriesExportTests(unittest.TestCase):
             self.assertEqual(os.environ["WANDB_MODE"], "online")
             self.assertEqual(os.environ["WANDB_RUN_ID"], "ambient")
 
+    def test_offline_writer_isolates_settings_for_direct_invocations(self):
+        original = Path.cwd()
+        run = Mock(id="local", dir="test")
+        sdk = Mock(run=None)
+
+        def init(**kwargs):
+            self.assertNotIn("WANDB_RUN_ID", os.environ)
+            self.assertEqual(os.environ.get("WANDB_MODE"), "offline")
+            self.assertNotEqual(Path.cwd(), original)
+            return run
+
+        sdk.init.side_effect = init
+        with (
+            patch.dict(os.environ, WANDB_RUN_ID="ambient", WANDB_MODE="online"),
+            patch.object(adapter.importlib, "import_module", return_value=sdk),
+        ):
+            adapter.export_metrics("wandb", {"x": 1}, self.temp.name, "demo", "demo")
+            self.assertEqual(Path.cwd(), original)
+            self.assertEqual(os.environ["WANDB_RUN_ID"], "ambient")
+            self.assertEqual(os.environ["WANDB_MODE"], "online")
+
+    def test_sdk_error_omits_credentials_and_tracebacks(self):
+        sdk = Mock(run=None)
+        sdk.init.side_effect = RuntimeError("private credential")
+        stderr = io.StringIO()
+        with (
+            patch.object(adapter.importlib, "import_module", return_value=sdk),
+            contextlib.redirect_stderr(stderr),
+            self.assertRaises(SystemExit) as error,
+        ):
+            adapter.main(self.cli("--metric", "accuracy"))
+        self.assertEqual(error.exception.code, 2)
+        self.assertIn("RuntimeError", stderr.getvalue())
+        self.assertNotIn("private credential", stderr.getvalue())
+        self.assertNotIn("Traceback", stderr.getvalue())
+
     def test_sdk_stdout_does_not_corrupt_json(self):
         run = Mock(id="local-id", dir="local-dir")
         sdk = Mock(run=None)
