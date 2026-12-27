@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { Console } from './console'
-import { asRows, parseRuns, parseFile } from './data'
+import { asRows, parseEntries, parseLocalFile } from './data'
 import type { SavedRun } from './types'
 import { Header } from './header'
 export function Local({
@@ -31,11 +31,11 @@ export function Local({
         if (!response.ok) throw Error('View not available')
         if (current !== generation.current) return
         const data = await response.json()
-        if (current === generation.current) setRows(asRows(parseRuns(data)))
+        if (current === generation.current) setRows(asRows(parseEntries(data)))
       } else if (demo) {
         const data = await import('../../research/qa/demo.json')
         if (current === generation.current)
-          setRows(asRows(parseRuns(data.default), 'Extractive QA', 'Synthetic passages'))
+          setRows(asRows(parseEntries(data.default), 'Extractive QA', 'Synthetic passages'))
       }
     }
     load().catch(() => {
@@ -53,12 +53,12 @@ export function Local({
       const all = await Promise.all(
         Array.from(files, async (f) => {
           const text = await f.text()
-          return current === generation.current ? parseFile(text) : []
+          return current === generation.current ? parseLocalFile(text) : []
         }),
       )
       if (current !== generation.current) return
       setRows(asRows(all.flat()))
-      // Local IDs start at one in each file set. Never reuse the previous selection.
+      // A new file set must not inherit the previous selection.
       setImportId((id) => id + 1)
       setMessage('')
     } catch {

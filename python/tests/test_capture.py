@@ -292,6 +292,27 @@ class CaptureTest(unittest.TestCase):
         self.assertIn("helper.py", run["profile"]["sources"])
         self.assertTrue(all(e["complete"] for e in events))
 
+    def test_invalid_capture_names_are_rejected_before_start(self):
+        import baseline_profiler as bp
+        from unittest.mock import patch
+        invalid = ["", "   ", "\u3000", "a\nb", "b\x7f", "b\x85", "実" * 43, "a" * 129, 123]
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "invalid.json"
+            for name in invalid:
+                with self.subTest(name=repr(name)), patch.object(bp, "_active", None), patch.object(bp.Recorder, "start") as start:
+                    with self.assertRaises(ValueError):
+                        bp.configure(output=output, name=name)
+                    start.assert_not_called()
+                    self.assertFalse(output.exists())
+
+    def test_valid_capture_names_are_preserved(self):
+        import baseline_profiler as bp
+        with tempfile.TemporaryDirectory() as directory:
+            for i, name in enumerate([None, "a" * 128, "実" * 42 + "ab", "  valid name  "]):
+                recorder = bp.Recorder(output=Path(directory) / (str(i) + ".json"), name=name)
+                self.assertEqual(recorder.close("completed")["name"],
+                                 "Python capture" if name is None else name)
+
     def test_args_cwd_exception_exit(self):
         result, run, root = self.run_script("import sys, os\nprint(repr(sys.argv))\nprint(os.path.basename(os.getcwd()))\nsys.exit(7)\n")
         self.assertEqual(result.returncode, 7)

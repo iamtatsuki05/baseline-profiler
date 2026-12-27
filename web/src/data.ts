@@ -9,7 +9,7 @@ const scalar = z.union([
   z.boolean(),
   z.number().min(-Number.MAX_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER),
 ])
-const event = z.object({
+const event = z.looseObject({
   id,
   parent: id.nullable(),
   task_id: id.optional(),
@@ -17,14 +17,14 @@ const event = z.object({
   complete: z.boolean().optional(),
   name: z.string(),
   file: z.string(),
-  line: id,
+  line: z.number().int().positive(),
   start_ns: id,
   duration_ns: id,
   thread: id,
-  definition_line: id.optional(),
+  definition_line: z.number().int().positive().optional(),
   definition_file: z.string().optional(),
 })
-const task = z.object({
+const task = z.looseObject({
   id,
   parent: id.nullable(),
   name: z.string(),
@@ -54,13 +54,13 @@ function validParents<T extends { id: number; parent: number | null }>(rows: T[]
   }
   return true
 }
-const summary = z.object({
+const summary = z.looseObject({
   total_calls: id,
   incomplete_calls: id,
   threads: id,
   lost_transitions: id,
   functions: z.array(
-    z.object({
+    z.looseObject({
       name: z.string(),
       file: z.string(),
       line: z.number().int().positive(),
@@ -70,7 +70,7 @@ const summary = z.object({
     }),
   ),
 })
-const series = z.object({
+const series = z.looseObject({
   name: z.string(),
   unit: z.string(),
   device: z.string(),
@@ -80,13 +80,13 @@ const series = z.object({
   points: z.array(z.tuple([id, z.number()])),
 })
 const example = z
-  .object({
+  .looseObject({
     id: z.string(),
     question: z.string(),
     context: z.string(),
     gold: z.array(z.tuple([id, id])),
     windows: z
-      .array(z.object({ start: id, end: id, answer_start: id, answer_end: id, score: z.number() }))
+      .array(z.looseObject({ start: id, end: id, answer_start: id, answer_end: id, score: z.number() }))
       .nonempty(),
   })
   .refine((ex) => {
@@ -103,22 +103,22 @@ const example = z
     )
   }, 'Invalid QA span')
 const profile = z
-  .object({
+  .looseObject({
     schema: z.literal(1),
     mode: z.enum(['trace', 'sample', 'spans']),
     duration_ns: id,
     events: z.array(event),
     tasks: z.array(task).optional(),
     task_summary: z
-      .object({ total_tasks: id, completed: id, cancelled: id, panicked: id })
+      .looseObject({ total_tasks: id, completed: id, cancelled: id, panicked: id })
       .optional(),
     summary: summary.optional(),
     span_summary: summary.optional(),
     sample_summary: z
-      .object({
+      .looseObject({
         total_frames: id,
         functions: z.array(
-          z.object({
+          z.looseObject({
             name: z.string(),
             file: z.string(),
             line: z.number().int().positive(),
@@ -128,7 +128,7 @@ const profile = z
       })
       .optional(),
     gpu_observation: z
-      .object({
+      .looseObject({
         status: z.enum(['available', 'retrying', 'unavailable']),
         last_success_ns: id.optional(),
         error_count: id,
@@ -144,7 +144,7 @@ const profile = z
     collector: z.string().optional(),
     capture_finished_unix_ms: id.optional(),
     sampling: z
-      .object({
+      .looseObject({
         interval_ns: id,
         observations: id,
         timestamps_ns: z.array(id),
@@ -152,7 +152,7 @@ const profile = z
         semantics: z.string(),
       })
       .optional(),
-    qa: z.object({ examples: z.array(example).nonempty() }).optional(),
+    qa: z.looseObject({ examples: z.array(example).nonempty() }).optional(),
   })
   .refine((p) => {
     if (
@@ -262,7 +262,7 @@ const profile = z
     }
     return true
   }, 'Invalid call tree')
-export const run = z.object({
+export const run = z.strictObject({
   name: z.string().min(1),
   args: rec(scalar),
   metrics: rec(z.number()).refine((x) => Object.keys(x).length > 0),
@@ -280,7 +280,7 @@ export const saved = z.object({
   starred: z.boolean().optional(),
   run,
 })
-export function parseRuns(data: unknown): Run[] {
+export function parseEntries(data: unknown): (Run | SavedRun)[] {
   if (data && typeof data === 'object') {
     if ('ok' in data) {
       if (
@@ -301,7 +301,7 @@ export function parseRuns(data: unknown): Run[] {
   }
   const array = Array.isArray(data) ? data : [data]
   const result = z
-    .array(z.union([run, saved.transform((x) => x.run)]))
+    .array(z.union([run, saved]))
     .nonempty()
     .safeParse(array)
   if (!result.success)
@@ -310,15 +310,38 @@ export function parseRuns(data: unknown): Run[] {
     )
   return result.data
 }
-export function asRows(runs: Run[], project = 'Local', group = 'Files'): SavedRun[] {
-  return runs.map((run, i) => ({ id: i + 1, project, group, run }))
+export function parseRuns(data: unknown): Run[] {
+  return parseEntries(data).map((entry) => ('run' in entry ? entry.run : entry))
 }
-export function parseFile(text: string) {
-  return parseRuns(
-    JSON.parse(text, (_, v: unknown) => {
-      if (typeof v === 'number' && !(Math.abs(v) <= Number.MAX_SAFE_INTEGER))
-        throw Error('Numeric field exceeds the safe range.')
-      return v
-    }),
-  )
+export function asRows(
+  entries: (Run | SavedRun)[],
+  project = 'Local',
+  group = 'Files',
+): SavedRun[] {
+  const reserved = new Set(entries.flatMap((entry) => ('run' in entry ? [entry.id] : [])))
+  const used = new Set<number>()
+  let next = 1
+  return entries.map((entry) => {
+    if ('run' in entry && !used.has(entry.id)) {
+      used.add(entry.id)
+      return entry
+    }
+    while (reserved.has(next) || used.has(next)) next++
+    const id = next++
+    used.add(id)
+    return 'run' in entry ? { ...entry, id } : { id, project, group, run: entry }
+  })
+}
+function readJson(text: string): unknown {
+  return JSON.parse(text, (_, v: unknown) => {
+    if (typeof v === 'number' && !(Math.abs(v) <= Number.MAX_SAFE_INTEGER))
+      throw Error('Numeric field exceeds the safe range.')
+    return v
+  })
+}
+export function parseFile(text: string): Run[] {
+  return parseRuns(readJson(text))
+}
+export function parseLocalFile(text: string): (Run | SavedRun)[] {
+  return parseEntries(readJson(text))
 }

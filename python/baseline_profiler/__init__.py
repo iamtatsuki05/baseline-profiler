@@ -34,6 +34,10 @@ class Recorder:
             raise ValueError("mode must be spans, sample or trace")
         if not 1 <= interval_ms <= 60000 or not 1 <= max_events <= 1000000:
             raise ValueError("interval_ms must be 1..60000; max_events must be 1..1000000")
+        if name is not None and (not isinstance(name, str) or not name.strip()
+                                 or len(name.encode("utf-8")) > 128
+                                 or re.search(r"[\x00-\x1f\x7f-\x9f]", name)):
+            raise ValueError("capture name must be nonblank, at most 128 UTF-8 bytes, and contain no control characters")
         self.output = output
         self.clock_origin = clock_origin
         self.mode = mode
@@ -42,7 +46,7 @@ class Recorder:
         self.include_dependencies = include_dependencies
         self.interval = interval_ms / 1000
         self.max_events = max_events
-        self.name = name or "Python capture"
+        self.name = "Python capture" if name is None else name
         # macOS Python 3.9 reports process-relative monotonic time. Only the
         # origin shared with the parent needs a system-wide clock.
         self.host_origin = (time.clock_gettime_ns(time.CLOCK_UPTIME_RAW)
@@ -400,7 +404,7 @@ class Recorder:
                                         "semantics": "stack observations, not call counts or measured durations"}
         metrics = dict(self.metrics)
         metrics["wall_time_s"] = ended / 1e9
-        result = {"name": self.name[:128], "args": self.args, "metrics": metrics,
+        result = {"name": self.name, "args": self.args, "metrics": metrics,
                   "status": status, "profile": profile_data}
         if self.clock_origin:
             result["_capture_origin_ns"] = self.origin if self.host_origin is None else self.host_origin

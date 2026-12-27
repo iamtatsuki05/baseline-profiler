@@ -138,3 +138,24 @@ fn python_sdk_and_metadata_share_the_argument_budget() {
     assert_eq!(run["status"], "failed");
     assert_eq!(run["args"].as_object().unwrap().len(), 64);
 }
+
+#[test]
+fn python_script_name_is_clipped_at_a_utf8_boundary() {
+    let dir = tempfile::tempdir().unwrap();
+    let filename = format!("{}.py", "実".repeat(53));
+    fs::write(
+        dir.path().join(&filename),
+        "from baseline_profiler import span\nwith span('work'): pass\n",
+    )
+    .unwrap();
+    let output = prof(dir.path(), &["python", "--no-system", &filename]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let run: Value =
+        serde_json::from_slice(&fs::read(dir.path().join("prof-run.json")).unwrap()).unwrap();
+    assert_eq!(run["name"], "実".repeat(42));
+    assert!(run["profile"]["sources"].get(&filename).is_some());
+}
