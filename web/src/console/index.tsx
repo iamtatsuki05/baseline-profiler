@@ -21,11 +21,15 @@ type Page = 'Runs' | 'Profile' | 'System' | 'QA'
 type View = 'Timeline' | 'Hotspots' | 'Calls' | 'Tasks' | 'System' | 'Agent JSON'
 const colors = ['#c2f87a', '#71cafa', '#b29aff', '#ffa36f', '#f1cc71']
 export function shareRows(page: Page, visible: SavedRun[], selected: number[], active?: SavedRun) {
-  return page === 'Runs'
-    ? visible.filter((row) => selected.includes(row.id))
-    : active
-      ? [active]
-      : []
+  if (page !== 'Runs') return active ? [active] : []
+  if (!selected.length) return []
+  const byId = new Map(visible.map((row) => [row.id, row]))
+  const ordered: SavedRun[] = []
+  for (const id of selected) {
+    const row = byId.get(id)
+    if (row) ordered.push(row)
+  }
+  return ordered
 }
 export function isSample(profile: Profile, event: TraceEvent) {
   return event.kind === 'sample' || (event.kind === undefined && profile.mode === 'sample')
@@ -149,8 +153,9 @@ export function Console({
       cancelled = true
     }
   }, [summary?.id, page, onLoadDetails])
-  const selectedRows = rows.filter((r) => selected.includes(r.id))
-  const shareSelection = shareRows(page, rows, selected, active)
+  const selectedIds = useMemo(() => new Set(selected), [selected])
+  const selectedRows = useMemo(() => shareRows('Runs', rows, selected), [rows, selected])
+  const shareSelection = page === 'Runs' ? selectedRows : shareRows(page, rows, selected, active)
   useEffect(() => {
     const visible = new Set(rows.map((row) => row.id))
     setSelected((ids) => ids.filter((id) => visible.has(id)))
@@ -268,7 +273,7 @@ export function Console({
         {page === 'Runs' && (
           <>
             {rows.length > 0 && (
-              <Parallel rows={rows} metrics={metrics} selected={selected} onSelect={toggle} />
+              <Parallel rows={rows} metrics={metrics} selected={selectedIds} onSelect={toggle} />
             )}
             <div class="pc-row pc-actions">
               <input
@@ -310,12 +315,12 @@ export function Console({
                       <input
                         type="checkbox"
                         aria-label="Select all visible runs"
-                        checked={rows.length > 0 && rows.every((r) => selected.includes(r.id))}
+                        checked={rows.length > 0 && selectedRows.length === rows.length}
                         onChange={(e) =>
                           setSelected(
                             e.currentTarget.checked
                               ? [...new Set([...selected, ...rows.map((r) => r.id)])]
-                              : selected.filter((id) => !rows.some((r) => r.id === id)),
+                              : [],
                           )
                         }
                       />
@@ -329,12 +334,12 @@ export function Console({
                 </thead>
                 <tbody>
                   {sorted.map((r) => (
-                    <tr key={r.id} class={selected.includes(r.id) ? 'pc-selected' : ''}>
+                    <tr key={r.id} class={selectedIds.has(r.id) ? 'pc-selected' : ''}>
                       <td>
                         <input
                           type="checkbox"
                           aria-label={`Select ${r.run.name}`}
-                          checked={selected.includes(r.id)}
+                          checked={selectedIds.has(r.id)}
                           onChange={() => toggle(r.id)}
                         />
                       </td>
@@ -465,6 +470,16 @@ export function Console({
   )
 }
 
+function boundsOf(values: number[]): [number, number] {
+  let low = Infinity
+  let high = -Infinity
+  for (const value of values) {
+    low = Math.min(low, value)
+    high = Math.max(high, value)
+  }
+  return [low, high]
+}
+
 function Parallel({
   rows,
   metrics,
@@ -473,7 +488,7 @@ function Parallel({
 }: {
   rows: SavedRun[]
   metrics: string[]
-  selected: number[]
+  selected: ReadonlySet<number>
   onSelect: (id: number) => void
 }) {
   const axes = metrics.slice(0, 5)
@@ -492,7 +507,7 @@ function Parallel({
   const x = (i: number) => 60 + i * (780 / Math.max(1, axes.length - 1))
   const bounds = axes.map((m) => {
     const vals = rows.map((r) => r.run.metrics[m]).filter((v): v is number => typeof v === 'number')
-    return [Math.min(...vals), Math.max(...vals)]
+    return boundsOf(vals)
   })
   const y = (v: number, i: number) => {
     const [lo = 0, hi = 1] = bounds[i] ?? []
@@ -592,7 +607,7 @@ function Parallel({
                 }}
                 style={{
                   color: colors[i % colors.length],
-                  opacity: selected.length && !selected.includes(r.id) ? 0.25 : 1,
+                  opacity: selected.size && !selected.has(r.id) ? 0.25 : 1,
                 }}
               >
                 <title>{r.run.name}</title>
@@ -601,7 +616,7 @@ function Parallel({
                     points={points.join(' ')}
                     fill="none"
                     stroke="currentColor"
-                    stroke-width={selected.includes(r.id) ? 3 : 1.8}
+                    stroke-width={selected.has(r.id) ? 3 : 1.8}
                   />
                 )}{' '}
                 {axes.map(
@@ -643,10 +658,9 @@ function Parallel({
   )
 }
 export function scatterScale(values: Scalar[]) {
-  const categories = [...new Set(values)]
   const numeric = values.every((v) => typeof v === 'number')
-  const lo = numeric ? Math.min(...values) : 0
-  const hi = numeric ? Math.max(...values) : categories.length - 1
+  const categories = numeric ? [] : [...new Set(values)]
+  const [lo, hi] = numeric ? boundsOf(values) : [0, categories.length - 1]
   const index = new Map(categories.map((v, i) => [v, i]))
   const position = (v: Scalar) =>
     lo === hi ? 470 : 130 + (680 * ((numeric ? Number(v) : index.get(v)!) - lo)) / (hi - lo)
@@ -669,7 +683,7 @@ function Scatter({
   hidden: number[]
   xMetric: string
   yMetric: string
-  selected: number[]
+  selected: ReadonlySet<number>
   onSelect: (id: number) => void
 }) {
   const palette = new Map(rows.map((r, i) => [r.id, colors[i % colors.length]]))
@@ -682,8 +696,7 @@ function Scatter({
   if (!valid.length) return <Empty>No runs have both selected values.</Empty>
   const x = scatterScale(valid.map(xs))
   const ys = valid.map((r) => r.run.metrics[yMetric])
-  const ymin = Math.min(...ys),
-    ymax = Math.max(...ys)
+  const [ymin, ymax] = boundsOf(ys)
   return (
     <svg viewBox="0 0 900 190" role="img" aria-label={`${xMetric} versus ${yMetric}`}>
       <line class="pc-axis" x1="85" x2="875" y1="155" y2="155" />
@@ -707,9 +720,9 @@ function Scatter({
           key={r.id}
           cx={x.position(xs(r))}
           cy={ymax === ymin ? 88 : 145 - ((r.run.metrics[yMetric] - ymin) / (ymax - ymin)) * 115}
-          r={selected.includes(r.id) ? 8 : 6}
+          r={selected.has(r.id) ? 8 : 6}
           fill={palette.get(r.id)}
-          stroke={selected.includes(r.id) ? 'white' : 'none'}
+          stroke={selected.has(r.id) ? 'white' : 'none'}
           role="button"
           tabindex={0}
           aria-label={`Select ${r.run.name} in scatter`}
