@@ -52,7 +52,7 @@ fn valid_args(args: &Value) -> bool {
     })
 }
 
-fn validate(mut value: Value) -> Result<Value> {
+pub(crate) fn validate(mut value: Value) -> Result<Value> {
     let object = value.as_object_mut().ok_or("metadata must be an object")?;
     if object.is_empty()
         || object
