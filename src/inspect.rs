@@ -555,8 +555,15 @@ fn self_times(profile: &Profile) -> BTreeMap<u64, u64> {
 }
 
 fn base(profile: &Profile, command: &str) -> Value {
-    let mut out = json!({"command":command,"schema":1,"mode":profile.mode,"duration_ns":profile.duration_ns,
-        "recorded_events":profile.events.len(),"dropped_events":profile.dropped,"coverage":COVERAGE});
+    let mut out = json!({
+        "command": command,
+        "schema": 1,
+        "mode": profile.mode,
+        "duration_ns": profile.duration_ns,
+        "recorded_events": profile.events.len(),
+        "dropped_events": profile.dropped,
+        "coverage": COVERAGE
+    });
     if let Some(summary) = &profile.summary {
         out["coverage"] = json!(SUMMARY_COVERAGE);
         out["capture_counts"] = json!({
@@ -586,7 +593,14 @@ fn base(profile: &Profile, command: &str) -> Value {
 
 #[cfg(test)]
 fn hotspots(profile: &Profile, limit: usize) -> Value {
-    hotspot_report(profile, limit, HotspotKind::Auto, None)
+    hotspot_report(profile, limit, HotspotKind::Auto, None).unwrap()
+}
+
+#[derive(Default)]
+struct HotspotTotals {
+    count: u64,
+    inclusive_ns: u128,
+    self_ns: u128,
 }
 
 fn hotspot_report(
@@ -594,7 +608,10 @@ fn hotspot_report(
     limit: usize,
     kind: HotspotKind,
     sort: Option<HotspotSort>,
-) -> Value {
+) -> Result<Value> {
+    if kind == HotspotKind::Samples && profile.mode != "sample" {
+        return Err("sample hotspots require a sample capture".into());
+    }
     let spans = profile.mode == "sample"
         && (kind == HotspotKind::Spans
             || (kind == HotspotKind::Auto
@@ -609,22 +626,46 @@ fn hotspot_report(
     } else {
         profile.summary.as_ref()
     };
-    let mut groups: BTreeMap<(&str, &str, u32), (u64, u128, u128)> = BTreeMap::new();
+    let self_available = !sampled && (summary.is_some() || retained_self_available(profile));
+    if sampled && matches!(sort, Some(HotspotSort::SelfTime | HotspotSort::Inclusive)) {
+        return Err("samples have no measured durations; use --sort count".into());
+    }
+    if matches!(sort, Some(HotspotSort::SelfTime)) && !self_available {
+        return Err("self time is unavailable for incomplete retained timelines; use --sort inclusive or count".into());
+    }
+    let sort = sort.unwrap_or(if sampled {
+        HotspotSort::Count
+    } else if self_available {
+        HotspotSort::SelfTime
+    } else {
+        HotspotSort::Inclusive
+    });
+    let mut groups: BTreeMap<(&str, &str, u32), HotspotTotals> = BTreeMap::new();
     let mut omitted = 0;
     if let Some(summary) = summary {
         for f in &summary.functions {
             groups.insert(
                 (&f.name, &f.file, f.line),
-                (f.recorded_count, f.inclusive_ns as u128, f.self_ns as u128),
+                HotspotTotals {
+                    count: f.recorded_count,
+                    inclusive_ns: f.inclusive_ns.into(),
+                    self_ns: f.self_ns.into(),
+                },
             );
         }
         omitted = summary.incomplete_calls as usize;
     } else if let Some(samples) = profile.sample_summary.as_ref().filter(|_| sampled) {
         for f in &samples.functions {
-            groups.insert((&f.name, &f.file, f.line), (f.recorded_count, 0, 0));
+            groups.insert(
+                (&f.name, &f.file, f.line),
+                HotspotTotals {
+                    count: f.recorded_count,
+                    ..HotspotTotals::default()
+                },
+            );
         }
     } else {
-        let own = self_times(profile);
+        let own = self_available.then(|| self_times(profile));
         for event in &profile.events {
             if (sampled && !is_sample(profile, event)) || (!sampled && !is_measured(profile, event))
             {
@@ -641,29 +682,23 @@ fn hotspot_report(
                 .zip(event.definition_line)
                 .unwrap_or((&event.file, event.line));
             let group = groups.entry((&event.name, file, line)).or_default();
-            group.0 += 1;
+            group.count += 1;
             if !sampled {
-                group.1 += event.duration_ns as u128;
-                group.2 += own[&event.id] as u128;
+                group.inclusive_ns += u128::from(event.duration_ns);
+            }
+            if let Some(own) = &own {
+                group.self_ns += u128::from(own[&event.id]);
             }
         }
     }
-    let self_available = !sampled && (summary.is_some() || retained_self_available(profile));
-    let sort = sort.unwrap_or(if sampled {
-        HotspotSort::Count
-    } else if self_available {
-        HotspotSort::SelfTime
-    } else {
-        HotspotSort::Inclusive
-    });
     let mut rows: Vec<_> = groups.into_iter().collect();
-    rows.sort_by(|a, b| {
+    rows.sort_by(|(left_key, left), (right_key, right)| {
         let primary = match sort {
-            HotspotSort::Count => b.1.0.cmp(&a.1.0),
-            HotspotSort::SelfTime => b.1.2.cmp(&a.1.2),
-            HotspotSort::Inclusive => b.1.1.cmp(&a.1.1),
+            HotspotSort::Count => right.count.cmp(&left.count),
+            HotspotSort::SelfTime => right.self_ns.cmp(&left.self_ns),
+            HotspotSort::Inclusive => right.inclusive_ns.cmp(&left.inclusive_ns),
         };
-        primary.then(a.0.cmp(&b.0))
+        primary.then_with(|| left_key.cmp(right_key))
     });
     let mut out = base(profile, "hotspots");
     out["kind"] = json!(if sampled { "samples" } else { "spans" });
@@ -704,44 +739,63 @@ fn hotspot_report(
         COVERAGE
     });
     if let Some(s) = &profile.span_summary {
-        out["span_counts"] = json!({"total_calls":s.total_calls,"completed_calls":s.total_calls-s.incomplete_calls,"incomplete_calls":s.incomplete_calls,"inclusive_ns":s.functions.iter().map(|f| f.inclusive_ns as u128).sum::<u128>().to_string(),"self_ns":s.functions.iter().map(|f| f.self_ns as u128).sum::<u128>().to_string(),"retained_timeline_events":profile.events.iter().filter(|e| e.kind.as_deref() == Some("span")).count()});
+        out["span_counts"] = json!({
+            "total_calls": s.total_calls,
+            "completed_calls": s.total_calls - s.incomplete_calls,
+            "incomplete_calls": s.incomplete_calls,
+            "inclusive_ns": s.functions.iter().map(|f| f.inclusive_ns as u128).sum::<u128>().to_string(),
+            "self_ns": s.functions.iter().map(|f| f.self_ns as u128).sum::<u128>().to_string(),
+            "retained_timeline_events": profile.events.iter().filter(|e| e.kind.as_deref() == Some("span")).count()
+        });
     }
     if let Some(s) = &profile.sample_summary {
-        out["sample_counts"] = json!({"total_frames":s.total_frames,"retained_timeline_events":profile.events.iter().filter(|e| is_sample(profile, e)).count()});
+        out["sample_counts"] = json!({
+            "total_frames": s.total_frames,
+            "retained_timeline_events": profile.events.iter().filter(|e| is_sample(profile, e)).count()
+        });
     }
     out["excluded_events"] = json!(omitted);
     out["total_groups"] = json!(rows.len());
     out["truncated"] = json!(rows.len() > limit);
-    out["rows"] = Value::Array(rows.into_iter().take(limit).map(|((name,file,line),(count,inclusive,own))| {
-        json!({"name":name,"file":file,"line":line,"recorded_count":count,"inclusive_ns":(!sampled).then(||inclusive.to_string()),"self_ns":self_available.then(||own.to_string())})
-    }).collect());
-    out
+    out["rows"] = Value::Array(
+        rows.into_iter()
+            .take(limit)
+            .map(|((name, file, line), totals)| {
+                json!({
+                    "name": name,
+                    "file": file,
+                    "line": line,
+                    "recorded_count": totals.count,
+                    "inclusive_ns": (!sampled).then(|| totals.inclusive_ns.to_string()),
+                    "self_ns": self_available.then(|| totals.self_ns.to_string())
+                })
+            })
+            .collect(),
+    );
+    Ok(out)
 }
 
 fn resolve(profile: &Profile, event: &Event) -> Value {
-    json!({"event":event.id,"callsite":{"file":event.file,"line":event.line,"captured":profile.sources.contains_key(&event.file)},
-        "definition":event.definition_file.as_ref().map(|file| json!({"file":file,"line":event.definition_line,"captured":profile.sources.contains_key(file)}))})
+    json!({
+        "event": event.id,
+        "callsite": {
+            "file": event.file,
+            "line": event.line,
+            "captured": profile.sources.contains_key(&event.file)
+        },
+        "definition": event.definition_file.as_ref().map(|file| json!({
+            "file": file,
+            "line": event.definition_line,
+            "captured": profile.sources.contains_key(file)
+        }))
+    })
 }
 
 fn report(command: &InspectCommand, profile: &Profile) -> Result<Value> {
     Ok(match command {
         InspectCommand::Hotspots {
             limit, kind, sort, ..
-        } => {
-            if *kind == HotspotKind::Samples && profile.mode != "sample" {
-                return Err("sample hotspots require a sample capture".into());
-            }
-            let out = hotspot_report(profile, *limit as usize, *kind, *sort);
-            if out["kind"] == "samples"
-                && matches!(sort, Some(HotspotSort::SelfTime | HotspotSort::Inclusive))
-            {
-                return Err("samples have no measured durations; use --sort count".into());
-            }
-            if matches!(sort, Some(HotspotSort::SelfTime)) && out["self_time_available"] == false {
-                return Err("self time is unavailable for incomplete retained timelines; use --sort inclusive or count".into());
-            }
-            out
-        }
+        } => hotspot_report(profile, *limit as usize, *kind, *sort)?,
         InspectCommand::Calls { parent, limit, .. } => {
             if let Some(id) = parent {
                 event(profile, *id)?;
@@ -806,8 +860,19 @@ fn report(command: &InspectCommand, profile: &Profile) -> Result<Value> {
             let mut out = base(profile, "source show");
             out["file"] = json!(file);
             out["total_lines"] = json!(total);
-            out["lines"] = json!(source.lines().enumerate().skip(*line as usize - 1).take(*lines as usize)
-                .map(|(i,text)| json!({"line":i+1,"text":text.chars().take(4096).collect::<String>(),"truncated":text.chars().count()>4096})).collect::<Vec<_>>());
+            out["lines"] = json!(
+                source
+                    .lines()
+                    .enumerate()
+                    .skip(*line as usize - 1)
+                    .take(*lines as usize)
+                    .map(|(i, text)| json!({
+                        "line": i + 1,
+                        "text": text.chars().take(4096).collect::<String>(),
+                        "truncated": text.chars().count() > 4096
+                    }))
+                    .collect::<Vec<_>>()
+            );
             out
         }
         InspectCommand::Tasks { task, limit, .. } => {
@@ -1192,7 +1257,7 @@ mod tests {
         v["profile"]["events"].as_array_mut().unwrap().push(json!({"id":2,"parent":null,"name":"sampled","file":"main.py","line":1,"start_ns":5,"duration_ns":0,"thread":2,"kind":"sample","complete":true}));
         let p = profile(v).unwrap();
         assert_eq!(hotspots(&p, 10)["aggregation_source"], "sample_summary");
-        let out = hotspot_report(&p, 10, HotspotKind::Spans, None);
+        let out = hotspot_report(&p, 10, HotspotKind::Spans, None).unwrap();
         assert_eq!(out["aggregation_source"], "span_summary");
         assert_eq!(out["ranking"], "self_ns");
         assert_eq!(out["rows"][0]["recorded_count"], 100);
@@ -1216,7 +1281,8 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("span_summary");
-        let legacy = hotspot_report(&profile(legacy).unwrap(), 10, HotspotKind::Spans, None);
+        let legacy =
+            hotspot_report(&profile(legacy).unwrap(), 10, HotspotKind::Spans, None).unwrap();
         assert_eq!(legacy["aggregation_source"], "retained_events");
         assert_eq!(legacy["rows"][0]["recorded_count"], 1);
         assert_eq!(legacy["rows"][0]["inclusive_ns"], "10");
@@ -1318,15 +1384,16 @@ mod tests {
         let p = profile(v).unwrap();
         assert_eq!(hotspots(&p, 10)["rows"][0]["name"], "not_retained");
         assert_eq!(
-            hotspot_report(&p, 10, HotspotKind::Auto, Some(HotspotSort::Inclusive))["rows"][0]["name"],
+            hotspot_report(&p, 10, HotspotKind::Auto, Some(HotspotSort::Inclusive)).unwrap()["rows"]
+                [0]["name"],
             "outer"
         );
         assert_eq!(
-            hotspot_report(&p, 10, HotspotKind::Auto, Some(HotspotSort::Count))["ranking"],
+            hotspot_report(&p, 10, HotspotKind::Auto, Some(HotspotSort::Count)).unwrap()["ranking"],
             "recorded_count"
         );
         assert_eq!(
-            hotspot_report(&p, 10, HotspotKind::Spans, None)["rows"],
+            hotspot_report(&p, 10, HotspotKind::Spans, None).unwrap()["rows"],
             hotspots(&p, 10)["rows"]
         );
         let p = profile(fixture()).unwrap();
@@ -1353,7 +1420,7 @@ mod tests {
             {"id":3,"parent":1,"name":"sampled","file":"main.py","line":3,"start_ns":50,"duration_ns":20,"thread":1,"kind":"sample","complete":true}
         ]));
         let p = profile(v.clone()).unwrap();
-        let spans = hotspot_report(&p, 10, HotspotKind::Spans, None);
+        let spans = hotspot_report(&p, 10, HotspotKind::Spans, None).unwrap();
         assert_eq!(spans["ranking"], "self_ns");
         assert_eq!(spans["excluded_events"], 1);
         assert_eq!(spans["rows"][0]["name"], "outer");
@@ -1377,7 +1444,7 @@ mod tests {
         )
         .unwrap();
         assert!(explained["self_ns"].is_null());
-        let samples = hotspot_report(&p, 10, HotspotKind::Samples, None);
+        let samples = hotspot_report(&p, 10, HotspotKind::Samples, None).unwrap();
         assert_eq!(samples["excluded_events"], 2);
         assert_eq!(samples["rows"][0]["recorded_count"], 1);
         assert!(samples["rows"][0]["self_ns"].is_null());
@@ -1389,7 +1456,8 @@ mod tests {
             } else {
                 broken["profile"]["events"][1]["complete"] = json!(false);
             }
-            let out = hotspot_report(&profile(broken).unwrap(), 10, HotspotKind::Spans, None);
+            let out =
+                hotspot_report(&profile(broken).unwrap(), 10, HotspotKind::Spans, None).unwrap();
             assert_eq!(out["ranking"], "inclusive_ns");
             assert!(out["rows"][0]["self_ns"].is_null());
         }

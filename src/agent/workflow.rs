@@ -71,7 +71,16 @@ pub fn handoff(command: HandoffCommand) -> Result<()> {
                     "frozen_policy",
                 ]
             };
-            let mut v = json!({"schema":1,"kind":"handoff","handoff_id":format!("H{}",digest(&selection)),"revision":1,"verdict":"unverified","missing":missing,"budget":{"reserved":0,"used":0},"side_effects":"local_artifact_only"});
+            let mut v = json!({
+                "schema": 1,
+                "kind": "handoff",
+                "handoff_id": format!("H{}", digest(&selection)),
+                "revision": 1,
+                "verdict": "unverified",
+                "missing": missing,
+                "budget": {"reserved": 0, "used": 0},
+                "side_effects": "local_artifact_only"
+            });
             v["selection"] = selection;
             save_new(&output, &v)?;
             emit(&v)
@@ -93,9 +102,23 @@ pub fn next(path: &Path, max_runs: usize) -> Result<Value> {
     } else {
         "inspect_existing_evidence"
     };
-    Ok(
-        json!({"schema":1,"handoff_id":h["handoff_id"],"revision":h["revision"],"verdict":"unverified","next":{"action":action,"effect":"proposal_only","reason":"Use the complete frozen pair count; do not stop when results look favorable. Resolve input/output checks before interpreting performance.","required_additional_runs":planned.unwrap_or(0),"completion":"Provide a comparison evidence artifact and run prof verify.","stop_if":"output_mismatch"},"budget":{"max_runs":max_runs,"reserved":0,"used":0},"budget_sufficient":planned.map(|n|max_runs>=n),"budget_shortfall":planned.map(|n|n.saturating_sub(max_runs))}),
-    )
+    Ok(json!({
+        "schema": 1,
+        "handoff_id": h["handoff_id"],
+        "revision": h["revision"],
+        "verdict": "unverified",
+        "next": {
+            "action": action,
+            "effect": "proposal_only",
+            "reason": "Use the complete frozen pair count; do not stop when results look favorable. Resolve input/output checks before interpreting performance.",
+            "required_additional_runs": planned.unwrap_or(0),
+            "completion": "Provide a comparison evidence artifact and run prof verify.",
+            "stop_if": "output_mismatch"
+        },
+        "budget": {"max_runs": max_runs, "reserved": 0, "used": 0},
+        "budget_sufficient": planned.map(|n| max_runs >= n),
+        "budget_shortfall": planned.map(|n| n.saturating_sub(max_runs))
+    }))
 }
 
 /// Checks a supplied evidence record; never converts exploratory summaries into adoption.
@@ -312,7 +335,26 @@ pub fn verify(handoff_path: &Path, comparison_path: &Path) -> Result<Value> {
     } else {
         "inconclusive"
     };
-    let output = json!({"schema":1,"kind":"verification","comparison_id":format!("C{}",digest(&c)),"handoff_id":h["handoff_id"],"verdict":verdict,"missing":missing,"mismatches":mismatches,"pair_count":pairs.len(),"observed_relative_improvements":gains,"median_interval":interval.map(|(lo,hi,coverage)|json!({"lower":lo,"upper":hi,"coverage_at_least":coverage,"method":"exact_binomial_order_statistics"})),"minimum_improvement":threshold,"adopted":false,"reason":"Verdict is conditional on authentic independent confirmation records collected under the saved policy. Candidate is evidence for review, not automatic adoption."});
+    let output = json!({
+        "schema": 1,
+        "kind": "verification",
+        "comparison_id": format!("C{}", digest(&c)),
+        "handoff_id": h["handoff_id"],
+        "verdict": verdict,
+        "missing": missing,
+        "mismatches": mismatches,
+        "pair_count": pairs.len(),
+        "observed_relative_improvements": gains,
+        "median_interval": interval.map(|(lo, hi, coverage)| json!({
+            "lower": lo,
+            "upper": hi,
+            "coverage_at_least": coverage,
+            "method": "exact_binomial_order_statistics"
+        })),
+        "minimum_improvement": threshold,
+        "adopted": false,
+        "reason": "Verdict is conditional on authentic independent confirmation records collected under the saved policy. Candidate is evidence for review, not automatic adoption."
+    });
     Ok(output)
 }
 
