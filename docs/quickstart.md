@@ -1,63 +1,80 @@
 # Open your first run
 
-Build Baseline Profiler, open the browser, and load recorded results. This tutorial uses local files and does not require an account or a model download.
+Record the included Python batch job and follow `make_csv` to its definition. To try the viewer without a build, open the [batch demo](https://iamtatsuki05.github.io/baseline-profiler/demo/).
 
-For PowerShell commands and the portable Windows build, see [Windows](windows.md).
+[日本語](quickstart.ja.md) · [Windows and PowerShell](windows.md) · [Rust capture](rust.md)
 
 ## Build the app
 
-Start in a checkout of this repository. You need Make, Rust with Cargo and Bun 1.5.0.
+Version 0.1.0 is in preparation. On macOS or Linux, install Make, Rust with Cargo, Bun 1.5.0 and Python 3.9 or later.
 
 ```sh
+git clone https://github.com/iamtatsuki05/baseline-profiler
+cd baseline-profiler
 make build
+export PATH="$PWD/target/release:$PATH"
 ```
 
-The executable is `target/release/prof`. The build installs locked web dependencies, bundles the viewer and embeds it in the Rust binary. Run `make build` again after changing the browser code.
+`make build` installs locked web dependencies and embeds the viewer in `target/release/prof`. Rebuild after editing the viewer.
+
+## Record a Python run
+
+Run these commands from the repository root. To inspect your own script, replace the final path.
+
+```sh
+prof --trace python --output run.json python/examples/report.py
+prof view --input run.json
+```
+
+1. Open the private URL printed by `prof view` and select **Profile**.
+2. Select `make_csv` in **Calls**.
+3. Click the file location under **Definition** to highlight the definition.
+4. Press `Ctrl+C` in the terminal to stop the viewer.
+
+`run.json` includes source code. Review it before sharing. Choose a new output name for each capture.
+
+## Inspect from the terminal
+
+```sh
+prof hotspots --input run.json --limit 5 --json
+prof calls --input run.json --json
+```
+
+`hotspots` returns function totals. `calls` returns individual events and their IDs. Give an agent the same recording and event ID to inspect the same call. Use unprofiled runs for speed comparisons.
+
+[Inspect calls](inspect.md) · [Compare with an agent](agent.md) · [Python coverage](capture.md) · [Integrations](integrations.md)
 
 ## Start a local server
 
+The remaining steps are optional. Use a workspace to compare multiple runs.
+
 ```sh
-./target/release/prof serve --data-dir .prof
+prof serve --data-dir .prof
 ```
 
-Leave this terminal open. The server listens at `http://127.0.0.1:8787` and prints the admin key's file location. The `.prof` directory stores the workspace and its credentials. Keep it out of version control.
-
-Open [http://127.0.0.1:8787/?demo](http://127.0.0.1:8787/?demo). This route opens the browser without workspace authentication.
+Leave the server running and open the [recorded demo](http://127.0.0.1:8787/?demo). The demo needs no authentication. Keep `.prof` out of version control. It stores workspace data and credentials.
 
 ## Load recorded results
 
-The demo loads `research/qa/demo.json`, which contains four recorded runs and authored sample text. To open the same file manually, click **Import** and select it from the checkout. Local import displays the file in your browser without saving it to the server's workspace.
+The demo opens four runs from `research/qa/demo.json`. Select `all_fixed` and `first_fixed`, then **Compare selected** to see how input window counts and metrics differ.
 
-The run names identify the two choices in the example:
-
-| Run | Input windows | Padding |
-| --- | --- | --- |
-| `all_fixed` | All windows | Fixed length |
-| `all_dynamic` | All windows | Longest sequence in each batch |
-| `first_fixed` | First window only | Fixed length |
-| `first_dynamic` | First window only | Longest sequence in each batch |
-
-Select the checkboxes for `all_fixed` and another run, then click **Compare selected**. Compare recorded metrics and arguments. Select a run and open **Profile** or **QA** to inspect its details. The long example, `synthetic-late`, places its annotated answer beyond the first window.
-
-Retain different numbers of windows to inspect the selected answer. The browser chooses among saved scores. It does not rerun the model, and an unmeasured prefix has no measured latency. See the [browser guide](web.md) for the controls.
+Open `synthetic-late` under **QA**. The annotated answer is outside the first window. Changing the window count replays saved scores without running the model. Unmeasured prefixes have no measured latency. See [dashboard controls](web.md).
 
 ## Load your own metrics
 
-Create `my-run.json` with the following contents:
+Save this example as `my-run.json` and choose **Import**. Replace the illustrative values with your measurements.
 
 ```json
 {
-	"name": "batch-8",
-	"args": {"batch_size": 8, "precision": "fp32"},
-	"metrics": {"elapsed_s": 12.5, "items_per_s": 80},
-	"status": "success"
+  "name": "batch-8",
+  "args": {"batch_size": 8, "precision": "fp32"},
+  "metrics": {"elapsed_s": 12.5, "items_per_s": 80},
+  "status": "completed"
 }
 ```
 
-These numbers are example values. Replace them with your own measurements before using the record in a comparison. Click **Import** and select the file. The run supports metric comparison without a profile.
-
-For a persistent workspace, use the authenticated import flow in the [CLI and server guide](cli-server.md). For Python capture, continue with [Capture a Python program](capture.md).
+Metrics alone support comparison. Browser imports stay local. Use [authenticated import](cli-server.md#import) to save runs to a project.
 
 ## Stop the server
 
-Press `Ctrl+C` in the server terminal. Files in `.prof` remain for the next start. A local browser import is not a workspace backup; keep the original JSON file.
+Press `Ctrl+C`. The workspace remains in `.prof`. Keep the original JSON files for local browser imports.

@@ -1,19 +1,24 @@
 # Architecture
 
-Baseline Profiler has two ways to inspect a run. A browser can read a selected local JSON file. A private server can store runs in SQLite and expose them through an authenticated HTTP API. Both paths use the same run and profile fields.
+Open a JSON file directly or import it into a private workspace. Both paths use the same [run format](data-format.md).
 
 ## Components
 
-The Rust `prof` binary provides the command-line entry point and the HTTP server. The server uses axum and Tokio. The data store uses rusqlite with bundled SQLite.
+| Part | Responsibility |
+| --- | --- |
+| [Python recorder](capture.md) | Sample stacks, trace calls or time explicit spans. |
+| [Rust instrumentation](rust.md) | Trace compiled functions through Cargo or record spans and async tasks with the SDK. |
+| [System monitor](monitor.md) | Align available host and device samples with the recorded program. |
+| `prof` | Inspect JSON locally and serve the workspace through axum and Tokio. |
+| Browser | Render TypeScript and Preact views. Bun installs the locked dependencies and runs Vite. |
+| SQLite | Store runs, groups, scoped keys and share snapshots through rusqlite. |
 
-The web app uses TypeScript and Vite. Its production build is embedded in the Rust binary, so Node.js is required to build the app but not to serve the built binary. Rebuild the web assets before rebuilding Rust after a browser change.
-
-Python capture produces run JSON with an optional profile. A profile records events, source bodies when enabled, and any available system series. Inspection commands and the browser read those records. See the [capture guide](capture.md) for each mode's coverage and limitations.
+`make build` embeds the production web assets in the Rust binary. Rebuild after viewer changes. The server runs without Bun or Node.js.
 
 ## Data flow
 
 ```text
-Python capture or application results
+Python, Rust or application results
                   |
                   v
               Run JSON
@@ -34,7 +39,7 @@ Python capture or application results
 
 A run holds a name, scalar arguments, and numeric metrics. Optional context, profiles, and evidence add detail without changing the metric columns. The [data format reference](data-format.md) describes those fields.
 
-The browser reads source text embedded in the profile. A recorded file path is a label and a location, not permission to read a path on the server or the viewer's computer.
+The browser reads source text embedded in the profile. Recorded file paths identify source locations. They do not authorize file access on the server or the viewer's computer.
 
 ## Workspace and API boundaries
 
@@ -42,11 +47,11 @@ The server listens on loopback. Remote use requires a separately configured secu
 
 The v2 API uses numeric project, group, and run IDs. It requires projects and groups to exist before importing runs. The earlier v1 API remains available for its existing administrative and share contracts. Project-scoped keys do not authorize v1 operations.
 
-A scoped read without the `private` scope omits arguments, context, profiles, and evidence. The `read`, `write`, and `share` scopes grant their corresponding operations. See the [server reference](cli-server.md) for exact routes, authentication, and migration steps.
+Without `private`, a scoped read returns empty `args` and omits context, profiles and evidence. The `read`, `write`, and `share` scopes grant their corresponding operations. See the [server reference](cli-server.md) for exact routes, authentication, and migration steps.
 
 ## Public shares
 
-A share is a snapshot of selected result fields. It is not a public view of the workspace. A snapshot contains selected metrics, selected arguments, and optionally run names. Context, profiles, evidence, and source bodies are excluded.
+A share contains a snapshot of selected metrics, selected arguments, and optionally run names. Context, profiles, evidence, and source bodies are excluded.
 
 Share links are bearer credentials. Anyone who has an active link can read its snapshot. Expiration and revocation stop subsequent server access, but cannot retract a copy a viewer has already saved.
 

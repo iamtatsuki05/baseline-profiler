@@ -1,14 +1,20 @@
 # Baseline Profiler
 
-Follow a performance result into the Python calls, captured code, and system measurements behind it. Compare recorded arguments and metrics in a local browser, or inspect the same evidence with the `prof` command.
+Inspect Python calls, captured code, and system measurements behind a performance result. Compare recorded arguments and metrics in a local browser or with the `prof` command. The CLI also traces Cargo programs and their compiled Rust dependencies.
 
 [Project and demo](https://iamtatsuki05.github.io/baseline-profiler/) · [Documentation](https://iamtatsuki05.github.io/baseline-profiler/docs/) · [Source](https://github.com/iamtatsuki05/baseline-profiler)
 
 ## Install
 
-This package contains the Rust `prof` executable, its built-in web interface, and the `baseline_profiler` Python SDK. It has no Python runtime dependencies. A matching wheel needs Python 3.9 or newer. Source package builds require Python 3.10 or newer, a Rust compiler and a C toolchain. The source distribution includes the compiled web interface.
+This package contains the Rust `prof` executable, its built-in web interface, and the `baseline_profiler` Python SDK. It has no Python runtime dependencies. A matching wheel needs Python 3.9 or newer. Source package builds require Python 3.10 or newer, a Rust compiler, and a C toolchain. The source distribution includes the compiled web interface.
 
-During release preparation, install a locally built wheel with `python -m pip install /path/to/baseline_profiler-0.1.0-*.whl`. Index installation becomes available after publication.
+The current version is an unpublished preview. Install a locally built wheel by replacing `WHEEL_PATH` with its exact path.
+
+```sh
+python -m pip install WHEEL_PATH
+```
+
+See the [release guide](https://iamtatsuki05.github.io/baseline-profiler/docs/releasing.html) for build instructions and binary targets. Index installation becomes available after publication.
 
 ## Record and inspect a program
 
@@ -35,6 +41,6 @@ def process_batch():
 process_batch()
 ```
 
-Running this script with `prof python` combines these regions with sampling. Standalone SDK use saves `prof-run.json` at normal shutdown. Existing output files are never overwritten. Add `--no-source` when recording should omit source bodies, and review all recorded values before sharing.
+Run this script with `prof python` to combine these regions with sampling. Standalone SDK use saves `prof-run.json` at normal shutdown. Existing output files are never overwritten. Add `--no-source` to omit source bodies. Review all recorded values before sharing.
 
-The project is in alpha. Linux NVIDIA collection has fixture tests; physical GPU validation and a general low-overhead guarantee remain outstanding. The Python recorder uses standard interpreter hooks. Read the [capture guide](https://iamtatsuki05.github.io/baseline-profiler/docs/capture.html) for its boundaries.
+The project is in alpha. Linux NVIDIA collection has fixture tests. Physical GPU validation and a general overhead study remain outstanding. The Python recorder uses standard interpreter hooks. Read the [capture guide](https://iamtatsuki05.github.io/baseline-profiler/docs/capture.html) for its boundaries.

@@ -18,11 +18,13 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-246c54" alt="MIT License"></a>
 </p>
 
-**Select a call, jump to its Python source, then compare the work across runs.** The browser and the Rust `prof` command read the same JSON recording. You can send an agent straight to an event ID without copying a screenshot or starting a cloud workspace.
+Record Python and Rust calls, find time-consuming work, and inspect its source. The browser and the `prof` command read the same JSON recording.
 
-**Working in Rust?** Run `prof cargo run --release` to [trace your project and compiled Rust dependencies](docs/rust.md) without editing code. For long runs, **Hotspots** counts completed calls across the entire recording. `--max-events` controls timeline detail. For task lifetimes and custom metrics, use the [Rust SDK](crates/baseline-profiler) from this checkout. It builds without Python or Bun. Both crates are awaiting publication.
+- To try the viewer, open the [batch demo](https://iamtatsuki05.github.io/baseline-profiler/demo/) and select `make_csv`.
+- To record Python, follow the commands in [Start locally](#start-locally).
+- For Rust, build the CLI and run `prof cargo run --release` in your project. See the [Rust guide](docs/rust.md) for toolchain requirements and the SDK.
 
-### Try a recording
+## Try a recording
 
 | Example | What to look for |
 | --- | --- |
@@ -35,7 +37,7 @@ The examples run in your browser. [Download the standalone viewer](https://iamta
 
 ## Start locally
 
-**0.1.0 is in preparation.** The package has not been published to PyPI. To build the CLI and its embedded viewer, use Make, Rust, Bun 1.5.0 and Python 3.9+ on macOS or Linux.
+**0.1.0 is in preparation.** The Python package and Rust crates have not been published. To build the CLI and its embedded viewer, use Make, Rust, Bun 1.5.0 and Python 3.9+ on macOS or Linux.
 
 On Windows, [build the native CLI with PowerShell](docs/windows.md) or open a recording directly in the browser.
 
@@ -49,7 +51,9 @@ prof --trace python --output run.json python/examples/report.py
 prof view --input run.json
 ```
 
-Open the private URL printed by `prof view`. Press Ctrl+C when finished. For a wheel containing both the CLI and Python SDK, see [Build a distribution](docs/releasing.md).
+Open the private URL printed by `prof view`. In **Profile**, select `make_csv` in **Calls** to inspect its recorded source. Press `Ctrl+C` when finished.
+
+The recorder refuses to overwrite `run.json`. Use a new output filename for each capture. See the [quick start](docs/quickstart.md) for more steps or [Build a distribution](docs/releasing.md) for a wheel containing the CLI and Python SDK.
 
 ## Choose how much to record
 
@@ -58,17 +62,21 @@ prof python --no-source --output sample.json app.py
 prof --trace python --include-dependencies --output trace.json app.py
 ```
 
-Sampling records stack observations. It can miss long native calls that hold the Python interpreter lock. Tracing records Python call intervals and adds overhead. Compare speed with separate unprofiled runs. Source snapshots may contain sensitive code. See [capture boundaries](docs/capture.md) and [system measurements](docs/monitor.md).
+- **Sample** for a stack overview. Long native calls holding the Python interpreter lock can go unobserved.
+- **Trace** for Python call intervals. Use unprofiled runs to compare speed.
+- **Mark one operation** with the Python SDK. Run the example below under `prof python` or with an installed wheel.
 
-To measure just one operation, use the Python SDK under `prof python` or from an installed wheel.
+Source snapshots can contain sensitive code. Use `--no-source` to omit them. See [capture boundaries](docs/capture.md) and [system measurements](docs/monitor.md).
 
 ```python
 from baseline_profiler import argument, metric, profile
+
 
 @profile
 def summarize(rows):
     metric("items", len(rows))
     return sum(rows)
+
 
 argument("batch_size", 32)
 print(summarize(range(32)))
@@ -79,10 +87,11 @@ print(summarize(range(32)))
 ```sh
 prof hotspots --input run.json --limit 5 --json
 prof calls --input run.json --json
+# Replace 3 with an event ID returned by prof calls.
 prof explain --input run.json --event 3 --json
 ```
 
-Use an ID from the current recording. [Inspect](docs/inspect.md) call sites, imported definitions and system series. [Compare](docs/agent.md) runs, save a handoff, check the remaining measurement budget and verify paired results before recommending a change.
+[Inspect](docs/inspect.md) call sites, imported definitions and system metrics. To [compare runs](docs/agent.md), save a handoff, check the required run count and verify paired measurements.
 
 ## Run a private workspace
 
@@ -90,6 +99,8 @@ Use an ID from the current recording. [Inspect](docs/inspect.md) call sites, imp
 prof serve --data-dir .prof
 ```
 
-Open [localhost](http://127.0.0.1:8787/) with the admin key stored in the workspace. Organize runs by project and group. Expiring share links include selected fields and omit source code and profiles. The default listener is loopback only. Read the [server guide](docs/cli-server.md) before enabling remote access.
+Sign in to [localhost](http://127.0.0.1:8787/) with the workspace admin key. Organize runs by project and group. The server listens on loopback. Read the [server guide](docs/cli-server.md) before enabling remote access.
+
+Expiring links expose selected fields. They exclude profiles and source code. Anyone with the link can read the snapshot until it expires or you revoke it.
 
 [Integrations](docs/integrations.md) · [QA pilot results](research/qa/RESULTS.md) · [Architecture](docs/architecture.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE)

@@ -3,15 +3,15 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Baseline Profiler — Inspect Python runs, from calls to code</title>
+    <title>Baseline Profiler — Trace Python and Rust calls to their source</title>
     <meta
       name="description"
-      content="A local Python profiler with a Rust CLI. Explore a real trace, compare runs, and inspect the Python source behind a call, directly in your browser."
+      content="Record Python and Rust programs, compare runs and jump from a slow call to its source in the browser or CLI."
     />
     <meta property="og:title" content="Baseline Profiler" />
     <meta
       property="og:description"
-      content="Open a recorded Python trace and follow a call into the code."
+      content="Explore Python calls, Rust tasks and system metrics in a local profiler."
     />
     <meta
       property="og:image"
@@ -37,13 +37,11 @@
     <main>
       <section class="wrap hero">
         <div class="intro">
-          <div class="eyebrow">
-            <span class="signal"></span> Python profiler <b>/</b> Open source
-          </div>
+          <div class="eyebrow"><span class="signal"></span> Python + Rust <b>/</b> Open source</div>
           <h1>From a slow run<br />to a <em>line of code.</em></h1>
           <p>
-            Trace Python calls, compare runs and see what changed. Explore the same recording in
-            your browser or from the Rust CLI.
+            Trace calls, compare runs and inspect the code behind a slow operation. Open the same
+            recording in your browser or terminal.
           </p>
           <div class="actions">
             <a class="primary" href="./demo/">Explore a trace <span aria-hidden="true">↗</span></a>
@@ -72,19 +70,21 @@
           <p class="section-id">Get started</p>
           <h2>Record your own run.</h2>
           <p>
-            Build the profiler with Make, Rust and Bun. The Python package is being prepared for its
-            first release.
+            Build with Make, Rust and Bun. Use the source checkout while the first release is in
+            preparation.
           </p>
           <div class="links">
-            <a href="./docs/quickstart.html">Quick start →</a
-            ><a href="./docs/release-notes.html">Release notes →</a>
+            <a href="./docs/quickstart.html">Quick start →</a>
+            <a href="./docs/rust.html">Rust guide →</a>
+            <a href="./docs/release-notes.html">Release notes →</a>
           </div>
         </div>
         <div class="terminal">
           <div class="switch">
             <div role="group" aria-label="Example commands">
               <button data-example="build" aria-pressed="true">Build</button>
-              <button data-example="trace" aria-pressed="false">Profile</button>
+              <button data-example="trace" aria-pressed="false">Python</button>
+              <button data-example="rust" aria-pressed="false">Rust</button>
               <button data-example="agent" aria-pressed="false">Agent</button>
             </div>
             <button id="copy" type="button">Copy</button>

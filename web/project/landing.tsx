@@ -101,9 +101,13 @@ const samples: Record<string, string[]> = {
     'prof --trace python --output run.json python/examples/report.py\nprof view --input run.json',
     'Open the private URL printed by prof. Stop the viewer with Ctrl+C.',
   ],
+  rust: [
+    'prof cargo run --release\nprof view --input prof-run.json',
+    'Run in a Cargo project. Check the Rust guide for supported toolchains.',
+  ],
   agent: [
     'prof hotspots --input run.json --limit 5 --json\nprof calls --input run.json --json\nprof explain --input run.json --event 3 --json',
-    'Use the report from the Profile step. Event IDs belong to that recording.',
+    'Use the Python recording. Replace 3 with an ID from prof calls.',
   ],
 }
 const buttons = document.querySelectorAll<HTMLButtonElement>('[data-example]')

@@ -1,63 +1,80 @@
 # 最初の実行記録を開く
 
-Baseline Profiler をビルドし、ブラウザで実行結果を開きます。この手順ではローカルのファイルを使うため、アカウントやモデルのダウンロードは不要です。
+付属の Python バッチ処理を計測し、`make_csv` の呼び出しから定義行に移動します。画面だけ試すなら[バッチ処理のデモ](https://iamtatsuki05.github.io/baseline-profiler/demo/)を開いてください。
 
-Windows での閲覧と PowerShell からのビルドは [Windows 版の手順](windows.md)を参照してください。
+[English](quickstart.md) · [Windows（英語）](windows.md) · [Rust（英語）](rust.md)
 
 ## アプリをビルドする
 
-取得済みのリポジトリで実行します。Make、Rust と Cargo、Bun 1.5.0 が必要です。
+0.1.0 はリリース準備中です。macOS または Linux に Make、Rust と Cargo、Bun 1.5.0、Python 3.9 以上を用意します。
 
 ```sh
+git clone https://github.com/iamtatsuki05/baseline-profiler
+cd baseline-profiler
 make build
+export PATH="$PWD/target/release:$PATH"
 ```
 
-実行ファイルは `target/release/prof` に生成されます。画面のビルド結果もこのファイルに含まれます。画面のコードを変更した場合も、`make build` で更新できます。
+`make build` はロックファイルに従って依存パッケージを取得し、閲覧画面を `target/release/prof` に組み込みます。画面のコードを変更したら再ビルドしてください。
+
+## Python の実行を記録する
+
+リポジトリのルートで実行します。自分のプログラムを調べるときは `python/examples/report.py` を差し替えます。
+
+```sh
+prof --trace python --output run.json python/examples/report.py
+prof view --input run.json
+```
+
+1. `prof view` が表示した非公開 URL を開き、**Profile** に移動します。
+2. **Calls** で `make_csv` を選びます。
+3. **Definition** のファイル位置を押すと、定義行が強調されます。
+4. ターミナルで `Ctrl+C` を押して閲覧を終了します。
+
+`run.json` にはソースコードも入ります。共有前に内容を確認してください。再計測には別のファイル名を使います。
+
+## ターミナルで確認する
+
+```sh
+prof hotspots --input run.json --limit 5 --json
+prof calls --input run.json --json
+```
+
+`hotspots` は関数別の集計、`calls` は個々の呼び出しとイベント ID を返します。エージェントと同じ記録を調べるときは、この ID を指定できます。速度の比較には別途、計測を外した実行を使います。
+
+[呼び出しの調査](inspect.md) · [エージェントでの比較](agent.md) · [Python の計測範囲](capture.md) · [外部連携](integrations.md)（各ガイドは英語）
 
 ## ローカルサーバーを起動する
 
+ここからは複数の記録を比較する任意の手順です。
+
 ```sh
-./target/release/prof serve --data-dir .prof
+prof serve --data-dir .prof
 ```
 
-このターミナルは開いたままにします。サーバーは `http://127.0.0.1:8787` で待ち受け、管理キーの保存場所を表示します。`.prof` にはワークスペースのデータと認証情報が入ります。バージョン管理には含めないでください。
-
-[http://127.0.0.1:8787/?demo](http://127.0.0.1:8787/?demo) を開きます。このページではワークスペースへの認証は不要です。
+サーバーを起動したまま [記録済みのデモ](http://127.0.0.1:8787/?demo)を開きます。デモに認証は不要です。`.prof` はデータと認証情報を含むため、バージョン管理から除外します。
 
 ## 記録済みの結果を読み込む
 
-デモでは `research/qa/demo.json` を読み込みます。このファイルには4件の実行記録と、デモ用に作成した文章が入っています。同じファイルを手動で開く場合は、**Import** を押してリポジトリ内のファイルを選びます。ローカルで読み込んだファイルはブラウザに表示され、サーバーのワークスペースには保存されません。
+デモは `research/qa/demo.json` の4件を表示します。`all_fixed` と `first_fixed` を選んで **Compare selected** を押すと、処理した入力窓の数と指標を比較できます。
 
-実行名は、入力窓とパディングの条件を表します。
-
-| 実行名 | 入力窓 | パディング |
-| --- | --- | --- |
-| `all_fixed` | 全窓 | 固定長 |
-| `all_dynamic` | 全窓 | バッチ内の最長系列に合わせる |
-| `first_fixed` | 先頭窓のみ | 固定長 |
-| `first_dynamic` | 先頭窓のみ | バッチ内の最長系列に合わせる |
-
-`all_fixed` と別の実行のチェックボックスを選び、**Compare selected** を押します。記録された指標と引数を比較します。実行を選んで **Profile** または **QA** を開くと、詳細を確認できます。長文の例 `synthetic-late` では、正解の注釈を先頭窓より後ろに置いています。
-
-先頭から残す窓の数を変えると、選ばれる解答を確認できます。ブラウザは保存済みのスコアから解答を選びます。モデルの再推論は行わず、未計測の窓数には実行時間を表示しません。操作の詳細は[ブラウザのガイド](web.md)を参照してください。
+**QA** で `synthetic-late` を開くと、正解の注釈が先頭窓の外にあることが分かります。窓数を変えると、画面は保存済みのスコアから解答を選び直します。再推論は行わず、未計測の窓数の処理時間は表示しません。[画面の操作（英語）](web.md)
 
 ## 自分の指標を読み込む
 
-次の内容で `my-run.json` を作ります。
+次の例を `my-run.json` として保存し、**Import** から選択します。数値は実測値に置き換えてください。
 
 ```json
 {
-	"name": "batch-8",
-	"args": {"batch_size": 8, "precision": "fp32"},
-	"metrics": {"elapsed_s": 12.5, "items_per_s": 80},
-	"status": "success"
+  "name": "batch-8",
+  "args": {"batch_size": 8, "precision": "fp32"},
+  "metrics": {"elapsed_s": 12.5, "items_per_s": 80},
+  "status": "completed"
 }
 ```
 
-数値は記入例です。比較に使う前に、自分の計測値に置き換えてください。**Import** を押し、ファイルを選びます。プロファイルがなくても指標を比較できます。
-
-ワークスペースに保存する場合は、[CLI とサーバーのガイド](cli-server.md)にある認証付きのインポート手順を使ってください。Python の計測は [Python プログラムの計測](capture.md)に進みます。
+指標だけでも比較できます。ブラウザで読み込んだファイルはローカルに留まります。プロジェクトに保存するには[認証付きのインポート（英語）](cli-server.md#import)を使います。
 
 ## サーバーを停止する
 
-サーバーのターミナルで `Ctrl+C` を押します。`.prof` のファイルは次回の起動でも使えます。ブラウザへのローカルインポートはバックアップにはならないため、元の JSON ファイルを保管してください。
+`Ctrl+C` で停止します。`.prof` は次回の起動時にも使えます。ローカルで開いた JSON は元のファイルを保管してください。
