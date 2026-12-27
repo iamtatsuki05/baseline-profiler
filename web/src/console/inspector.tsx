@@ -171,6 +171,10 @@ export function Inspector({
     setSelectedTask(e.task_id)
     navigateSource(e.file, e.line)
   }
+  useLayoutEffect(() => {
+    setView(initialView)
+    if ((view === 'Hotspots' || view === 'Tasks') && view !== initialView && event) choose(event)
+  }, [initialView])
   const sorted = useMemo(() => {
     if (!derived) return []
     const needle = search.toLowerCase()
@@ -266,7 +270,7 @@ export function Inspector({
         <div>
           <span>Threads</span>
           <strong>
-            {profile.summary?.threads ?? threads.length}{' '}
+            {profile.summary?.threads ?? threads.length} {profile.span_summary && 'retained · '}
             <small>
               {profile.summary
                 ? profile.summary.lost_transitions
@@ -275,6 +279,16 @@ export function Inspector({
                 : profile.dropped
                   ? `${profile.dropped} dropped`
                   : 'No events dropped'}
+              {profile.span_summary &&
+                (profile.span_summary.threads !== threads.length ||
+                  profile.span_summary.lost_transitions > 0) && (
+                  <>
+                    {' · '}
+                    {number(profile.span_summary.threads)} measured-span threads
+                    {' · '}
+                    {number(profile.span_summary.lost_transitions)} span transitions lost
+                  </>
+                )}
             </small>
           </strong>
         </div>

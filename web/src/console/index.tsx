@@ -151,6 +151,7 @@ export function Console({
           ).map((p) => (
             <button
               key={p}
+              aria-label={p}
               aria-current={page === p ? 'page' : undefined}
               onClick={() => setPage(p)}
             >
@@ -375,7 +376,7 @@ export function Console({
           (page === 'Profile' || page === 'System') &&
           (active ? (
             <Inspector
-              key={`${active.id}-${page}`}
+              key={active.id}
               run={active.run}
               initialEvent={eventId}
               initialView={
