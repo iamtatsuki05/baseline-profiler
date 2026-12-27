@@ -122,6 +122,74 @@ fn dry_run_maps_all_mutations_without_credentials() {
     }
 }
 #[test]
+fn preview_dry_run_does_not_check_permissions_or_contact_server() {
+    let v = output(&[
+        "share",
+        "preview",
+        "--runs",
+        "1",
+        "--metrics",
+        "ms",
+        "--args",
+        "batch",
+        "--include-names",
+        "--server",
+        "http://127.0.0.1:1",
+        "--dry-run",
+        "--json",
+    ]);
+    assert_eq!(v["data"]["validated"], false);
+    assert_eq!(v["data"]["body"]["include_names"], true);
+}
+
+#[test]
+fn request_ids_reject_spaces_before_contacting_server() {
+    let too_long = "x".repeat(129);
+    for id in [
+        " ",
+        "two words",
+        " leading",
+        "trailing ",
+        "",
+        "tab\tkey",
+        "日本語",
+        &too_long,
+    ] {
+        let o = cli(&[
+            "project",
+            "create",
+            "demo",
+            "--request-id",
+            id,
+            "--server",
+            "http://127.0.0.1:1",
+            "--dry-run",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+        assert!(!o.status.success(), "accepted request ID {id:?}");
+        let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+        assert_eq!(v["error"]["code"], "invalid_input");
+    }
+    let id = "!".repeat(128);
+    assert_eq!(
+        output(&[
+            "project",
+            "create",
+            "demo",
+            "--request-id",
+            &id,
+            "--server",
+            "http://127.0.0.1:1",
+            "--dry-run",
+            "--json"
+        ])["ok"],
+        true
+    );
+}
+
+#[test]
 fn import_stdin_preserves_private_fields() {
     let mut c = cli(&[
         "import",
@@ -219,6 +287,38 @@ fn server(status: &str, body: Value) -> (String, thread::JoinHandle<String>) {
     });
     (address, handle)
 }
+#[test]
+fn metric_preview_only_reads_the_selected_run() {
+    let (address, handle) = server(
+        "200 OK",
+        json!({"project_id":1,
+        "run":{"name":"example","args":{},"metrics":{"ms":10}}}),
+    );
+    let o = cli(&[
+        "share",
+        "preview",
+        "--runs",
+        "1",
+        "--metrics",
+        "ms",
+        "--server",
+        &address,
+        "--json",
+    ])
+    .env("PROF_TOKEN", "fixture-token")
+    .output()
+    .unwrap();
+    assert!(o.status.success());
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["data"]["permission_validated"], false);
+    assert!(
+        handle
+            .join()
+            .unwrap()
+            .starts_with("GET /api/v2/runs/1 HTTP/1.1")
+    );
+}
+
 #[test]
 fn actual_http_auth_idempotency_and_json_output() {
     let (address, handle) = server(
@@ -417,6 +517,65 @@ fn real_server_complete_lifecycle() {
         serde_json::from_slice::<Value>(&o.stdout).unwrap()["error"]["code"],
         "forbidden"
     );
+    let scoped = |args: &[&str]| {
+        cli(args)
+            .args(["--server", &address, "--json"])
+            .env("PROF_TOKEN", reader["token"].as_str().unwrap())
+            .output()
+            .unwrap()
+    };
+    for args in [
+        vec!["export", "--project", &project],
+        vec!["export", "--project", &project, "--runs-only"],
+    ] {
+        let o = scoped(&args);
+        assert!(o.status.success());
+        let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+        let row = &v["data"][0];
+        let exported = if row.get("run").is_some() {
+            &row["run"]
+        } else {
+            row
+        };
+        assert_eq!(exported["args"], json!({}));
+        assert_eq!(exported["name"], "example");
+        assert!(exported.get("profile").is_none());
+        assert!(exported.get("evidence").is_none());
+    }
+    let o = scoped(&["share", "preview", "--runs", &id, "--metrics", "ms"]);
+    assert!(o.status.success());
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["data"]["permission_validated"], false);
+    assert_eq!(v["data"]["snapshot"]["runs"][0]["name"], "Run 1");
+    let shares_before = invoke(&["share", "list"]);
+    let mut failures = Vec::new();
+    for extra in [vec!["--include-names"], vec!["--args", "batch"]] {
+        let mut args = vec!["share", "preview", "--runs", &id, "--metrics", "ms"];
+        args.extend(extra);
+        let o = scoped(&args);
+        let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+        if o.status.success()
+            || v["error"]["message"] != "argument or name preview requires private permission"
+        {
+            failures.push(format!("{args:?}: {v}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    let private = invoke(&[
+        "share",
+        "preview",
+        "--runs",
+        &id,
+        "--metrics",
+        "ms",
+        "--args",
+        "batch",
+        "--include-names",
+    ]);
+    assert_eq!(private["snapshot"]["runs"][0]["name"], "example");
+    assert_eq!(private["snapshot"]["runs"][0]["args"], json!({"batch":2}));
+    assert_eq!(private["permission_validated"], false);
+    assert_eq!(invoke(&["share", "list"]), shares_before);
     invoke(&["key", "revoke", &reader["id"].to_string()]);
     assert_eq!(
         invoke(&["export", "--project", &project])
