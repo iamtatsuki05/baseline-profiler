@@ -120,9 +120,7 @@ class PairedMeasurements(unittest.TestCase):
             )
             profile["series"] = [{"points": [[6, 10], [12, 11]]}, {"points": [[3, 9]]}]
             report.write_text(json.dumps(data))
-            self.assertEqual(
-                verify(report, "example", {"leaf": 7}, True)[-3:], [2, 3, 6]
-            )
+            self.assertEqual(verify(report, "example", {"leaf": 7}, True)[-3:], [2, 3, 6])
             with self.assertRaises(ValueError):
                 verify(report, "example", {"leaf": 7}, False)
             for bad in ([], [[-1, 0]], [[21, 0]]):
@@ -171,14 +169,10 @@ class PublishedMeasurements(unittest.TestCase):
                 for row in csv.DictReader(f):
                     tree = "deps" if row["case"] == "deps4" else "tokio"
                     self.assertEqual(len(row["digest"]), 64)
-                    self.assertEqual(
-                        digests.setdefault(tree, row["digest"]), row["digest"]
-                    )
+                    self.assertEqual(digests.setdefault(tree, row["digest"]), row["digest"])
                     if row["mode"] == "plain":
                         continue
-                    self.assertEqual(
-                        int(row["anchor"]), 1698970 if tree == "deps" else 7581
-                    )
+                    self.assertEqual(int(row["anchor"]), 1698970 if tree == "deps" else 7581)
                     self.assertEqual((row["lost"], row["incomplete"]), ("0", "0"))
                     self.assertGreater(int(row["calls"]), int(row["anchor"]))
                     self.assertLessEqual(int(row["main_ns"]), int(row["wall_ns"]))
@@ -188,14 +182,10 @@ class PublishedMeasurements(unittest.TestCase):
         directory = self.data.parent / "resolve"
         with (directory / "commands.csv").open() as f:
             results = summarize(csv.DictReader(f))
-        self.assertEqual(
-            {r["pass"] for r in results}, {"pilot", "stream", "repeat", "order"}
-        )
+        self.assertEqual({r["pass"] for r in results}, {"pilot", "stream", "repeat", "order"})
         with (directory / "many.csv").open() as f:
             rows = list(csv.DictReader(f))
-        expected = {
-            (i, mode) for i in range(18) for mode in ("plain", "before", "after")
-        }
+        expected = {(i, mode) for i in range(18) for mode in ("plain", "before", "after")}
         self.assertEqual(len(rows), len(expected))
         for row in rows:
             expected.remove((int(row["round"]), row["mode"]))

@@ -45,6 +45,8 @@ make check-python
 make docs
 ```
 
+Install uv for Python checks. `make lint-python` uses the pinned Ruff version via `uvx` to check Python source, tests, demos, packaging and research scripts. `make format-python` sorts imports and formats Python files. Review the diff and rerun `make check-python`.
+
 The web checks include type checking, tests, and a production build. Rust checks include formatting, tests, and Clippy. The documentation build treats warnings as errors and checks rendered internal links.
 
 Keep test fixtures small and redistributable. Test missing data, invalid input, and failure paths when they affect the behavior you change. Do not turn an unavailable hardware test into a passing hardware claim.

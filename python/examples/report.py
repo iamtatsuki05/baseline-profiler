@@ -1,4 +1,5 @@
 """Build a compressed report from deterministic order data."""
+
 import csv
 import io
 import json

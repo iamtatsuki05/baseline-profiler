@@ -2,14 +2,16 @@
 
 import argparse
 import json
-from pathlib import Path
 import subprocess
+from pathlib import Path
 
 
 def verify(path, silent_take):
-    meta = json.loads(subprocess.check_output([
-        "ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", path
-    ]))
+    meta = json.loads(
+        subprocess.check_output(
+            ["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", path]
+        )
+    )
     videos = [s for s in meta["streams"] if s["codec_type"] == "video"]
     audio = [s for s in meta["streams"] if s["codec_type"] == "audio"]
     duration = float(meta["format"]["duration"])
@@ -28,21 +30,43 @@ def verify(path, silent_take):
         if abs(float(audio[0]["duration"]) - duration) > 0.5:
             raise ValueError("Narration must span the video")
         # A silent AAC track still passes a stream-count check.
-        pcm = subprocess.check_output([
-            "ffmpeg", "-v", "error", "-xerror", "-i", path, "-map", "0:a:0",
-            "-ac", "1", "-ar", "16000", "-f", "s16le", "-"
-        ])
+        pcm = subprocess.check_output(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-xerror",
+                "-i",
+                path,
+                "-map",
+                "0:a:0",
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-f",
+                "s16le",
+                "-",
+            ]
+        )
         if not any(pcm):
             raise ValueError("The narration is silent")
-        captions = subprocess.check_output([
-            "ffmpeg", "-v", "error", "-i", path, "-map", "0:s:0", "-f", "webvtt", "-"
-        ], text=True)
-        if "-->" not in captions or captions.strip() != path.with_suffix(".vtt").read_text().strip():
+        captions = subprocess.check_output(
+            ["ffmpeg", "-v", "error", "-i", path, "-map", "0:s:0", "-f", "webvtt", "-"], text=True
+        )
+        if (
+            "-->" not in captions
+            or captions.strip() != path.with_suffix(".vtt").read_text().strip()
+        ):
             raise ValueError("Web captions must match the embedded English subtitles")
     return {
-        "file": path.name, "duration_seconds": duration, "width": video["width"],
-        "height": video["height"], "codec": video["codec_name"],
-        "audio_streams": len(audio), "bytes": path.stat().st_size,
+        "file": path.name,
+        "duration_seconds": duration,
+        "width": video["width"],
+        "height": video["height"],
+        "codec": video["codec_name"],
+        "audio_streams": len(audio),
+        "bytes": path.stat().st_size,
     }
 
 

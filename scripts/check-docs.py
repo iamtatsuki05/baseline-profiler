@@ -27,10 +27,7 @@ class Page(HTMLParser):
 
 def check(root):
     root = root.resolve()
-    pages = {
-        path: Page(path.read_text(encoding="utf-8"))
-        for path in root.rglob("*.html")
-    }
+    pages = {path: Page(path.read_text(encoding="utf-8")) for path in root.rglob("*.html")}
     errors = []
     if not (root / "index.html").is_file():
         errors.append("index.html: site entry point is missing")
@@ -54,9 +51,10 @@ def check(root):
                 target = target / "index.html"
             if not target.is_file():
                 errors.append(f"{path.relative_to(root)}: missing target: {link}")
-            elif url.fragment and target in pages:
-                if unquote(url.fragment) not in pages[target].ids:
-                    errors.append(f"{path.relative_to(root)}: missing anchor: {link}")
+            elif (
+                url.fragment and target in pages and unquote(url.fragment) not in pages[target].ids
+            ):
+                errors.append(f"{path.relative_to(root)}: missing anchor: {link}")
     return len(pages), errors
 
 

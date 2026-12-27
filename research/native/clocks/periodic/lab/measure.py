@@ -36,8 +36,7 @@ def validate(path, mode, expected):
         if sum(f["recorded_count"] for f in fns if f["name"] == name) != count:
             raise ValueError(f"missing calls to {name}")
     if any(
-        not e["complete"]
-        or e["start_ns"] + e["duration_ns"] > report["profile"]["duration_ns"]
+        not e["complete"] or e["start_ns"] + e["duration_ns"] > report["profile"]["duration_ns"]
         for e in report["profile"]["events"]
     ):
         raise ValueError(f"invalid interval {path}")
@@ -135,9 +134,7 @@ def run(args):
             (work / "Cargo.toml").write_text(
                 f'[package]\nname="{crate}"\nversion="0.1.0"\nedition="2024"\n'
             )
-            subprocess.run(
-                ["cargo", "generate-lockfile", "--offline"], cwd=work, check=True
-            )
+            subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=work, check=True)
             for i in range(-1, args.rounds):
                 shift = i % len(cases)
                 order = cases[shift:] + cases[:shift]
@@ -160,9 +157,7 @@ def run(args):
                     ]
                     env = dict(os.environ, CARGO_TARGET_DIR=str(work / "target" / mode))
                     if kind in ("reader", "writer", "packed", "common"):
-                        env["PROF_STUDY_INIT_MS"] = (
-                            "10" if mode.endswith("10") else "200"
-                        )
+                        env["PROF_STUDY_INIT_MS"] = "10" if mode.endswith("10") else "200"
                     start = time.monotonic_ns()
                     proc = subprocess.run(
                         cmd,
@@ -187,9 +182,7 @@ def run(args):
                         "wall_ns": wall,
                     }
                     if cli:
-                        row["calls"], row["queue_wait_ns"], main = validate(
-                            path, mode, expected
-                        )
+                        row["calls"], row["queue_wait_ns"], main = validate(path, mode, expected)
                         if i != 0:
                             path.unlink()
                     if kind in ("reader", "writer", "packed", "common"):
@@ -202,8 +195,7 @@ def run(args):
                         begin = origin + main["start_ns"]
                         end = begin + main["duration_ns"]
                         row["in_main"] = sum(
-                            begin < int(start) <= int(finish) < end
-                            for start, finish in commits
+                            begin < int(start) <= int(finish) < end for start, finish in commits
                         )
                         if row["in_main"] == 0:
                             raise ValueError("no in-run updates")
@@ -218,9 +210,7 @@ if __name__ == "__main__":
     for flag in ("current", "writer", "reader", "work"):
         parser.add_argument("--" + flag, type=Path, required=True)
     followup = parser.add_mutually_exclusive_group()
-    followup.add_argument(
-        "--packed", type=Path, help="compare tagged and compact transfers"
-    )
+    followup.add_argument("--packed", type=Path, help="compare tagged and compact transfers")
     followup.add_argument("--common", type=Path, help="use a single fit at collection")
     followup.add_argument(
         "--sweep",

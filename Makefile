@@ -1,4 +1,5 @@
 PYTHON ?= python3
+RUFF = uvx --from ruff==0.17.8 ruff
 DOCS_PYTHON ?= .venv-docs/bin/python
 
 .PHONY: build build-web web-deps check check-web check-rust check-python docs-install docs docs-serve
@@ -51,7 +52,17 @@ check-rust: check-sdk
 	cargo test --locked
 	cargo clippy --locked --all-targets -- -D warnings
 
-check-python:
+.PHONY: lint-python format-python
+
+lint-python:
+	$(RUFF) check
+	$(RUFF) format --check
+
+format-python:
+	$(RUFF) check --select I --fix
+	$(RUFF) format
+
+check-python: lint-python
 	PYTHONPATH=python $(PYTHON) -m unittest discover -s python/tests -v
 	$(PYTHON) -m unittest discover -s integrations -v
 

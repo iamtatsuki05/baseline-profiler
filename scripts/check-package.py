@@ -1,11 +1,10 @@
 """Check release archives and exercise an installed wheel outside the checkout."""
+
 import argparse
 import email
 import hashlib
 import json
-from importlib.metadata import version as package_version
 import os
-from pathlib import Path, PurePosixPath
 import re
 import shutil
 import subprocess
@@ -15,6 +14,8 @@ import tempfile
 import time
 import urllib.request
 import zipfile
+from importlib.metadata import version as package_version
+from pathlib import Path, PurePosixPath
 
 
 def run(command, cwd, env=None):
@@ -31,25 +32,35 @@ def check_archives(directory):
         raise ValueError("expected one native wheel and one source distribution")
     with zipfile.ZipFile(wheels[0]) as wheel:
         paths = wheel.namelist()
-        meta_path, = (p for p in paths if p.endswith(".dist-info/METADATA"))
+        (meta_path,) = (p for p in paths if p.endswith(".dist-info/METADATA"))
         meta = email.message_from_bytes(wheel.read(meta_path))
         if meta["Name"] != "baseline-profiler" or meta.get_all("Requires-Dist"):
             raise ValueError("unexpected distribution name or Python runtime dependency")
         version = meta["Version"]
-        if "baseline_profiler/__init__.py" not in paths or "baseline_profiler/_runner.py" not in paths:
+        if (
+            "baseline_profiler/__init__.py" not in paths
+            or "baseline_profiler/_runner.py" not in paths
+        ):
             raise ValueError("wheel is missing the Python SDK")
-        binary_path, = (p for p in paths if p.endswith(".data/scripts/prof"))
+        (binary_path,) = (p for p in paths if p.endswith(".data/scripts/prof"))
         binary = wheel.read(binary_path)
-        for prefix in (str(Path.home()).encode(), b"/Users/", b"/home/runner/", b"/private/var/folders/"):
+        for prefix in (
+            str(Path.home()).encode(),
+            b"/Users/",
+            b"/home/runner/",
+            b"/private/var/folders/",
+        ):
             if prefix in binary:
-                raise ValueError("binary contains a local build path; set RUSTFLAGS remap-path-prefix")
+                raise ValueError(
+                    "binary contains a local build path; set RUSTFLAGS remap-path-prefix"
+                )
         if not any(p.endswith("/licenses/LICENSE") for p in paths):
             raise ValueError("wheel has no MIT license")
         if not any(p.endswith("/licenses/packaging/THIRD-PARTY-NOTICES.txt") for p in paths):
             raise ValueError("wheel has no dependency notices")
         if not any(p.endswith("/licenses/packaging/RUST-STDLIB-NOTICES.html") for p in paths):
             raise ValueError("wheel has no Rust standard-library notices")
-        wheel_meta_path, = (p for p in paths if p.endswith(".dist-info/WHEEL"))
+        (wheel_meta_path,) = (p for p in paths if p.endswith(".dist-info/WHEEL"))
         tags = email.message_from_bytes(wheel.read(wheel_meta_path)).get_all("Tag")
         if not tags or not all(t.startswith("py3-none-") and not t.endswith("-any") for t in tags):
             raise ValueError(f"expected Python-independent native tags, got {tags}")
@@ -61,18 +72,36 @@ def check_archives(directory):
         if len(roots) != 1:
             raise ValueError("source archive must have a single root")
         relative = {str(PurePosixPath(*p.parts[1:])) for p in paths if len(p.parts) > 1}
-        required = {"pyproject.toml", "setup.py", "scripts/check-package.py", "Cargo.toml", "Cargo.lock", "build.rs", "LICENSE",
-                    "src/main.rs", "src/schema.sql", "python/baseline_profiler/__init__.py",
-                    "python/baseline_profiler/_runner.py", "web/dist/index.html", "packaging/README.md",
-                    "packaging/THIRD-PARTY-NOTICES.txt", "packaging/RUST-STDLIB-NOTICES.html"}
+        required = {
+            "pyproject.toml",
+            "setup.py",
+            "scripts/check-package.py",
+            "Cargo.toml",
+            "Cargo.lock",
+            "build.rs",
+            "LICENSE",
+            "src/main.rs",
+            "src/schema.sql",
+            "python/baseline_profiler/__init__.py",
+            "python/baseline_profiler/_runner.py",
+            "web/dist/index.html",
+            "packaging/README.md",
+            "packaging/THIRD-PARTY-NOTICES.txt",
+            "packaging/RUST-STDLIB-NOTICES.html",
+        }
         if not required <= relative:
-            raise ValueError(f"source archive is missing {sorted(required-relative)}")
-        if any(any(part in {".git", ".agent", ".prof", "node_modules", "target", ".venv"}
-                   for part in PurePosixPath(p).parts) for p in relative):
+            raise ValueError(f"source archive is missing {sorted(required - relative)}")
+        if any(
+            any(
+                part in {".git", ".agent", ".prof", "node_modules", "target", ".venv"}
+                for part in PurePosixPath(p).parts
+            )
+            for p in relative
+        ):
             raise ValueError("source archive includes local build or state directories")
         if not any(p.startswith("web/dist/assets/") and p.endswith(".js") for p in relative):
             raise ValueError("source archive is missing bundled JavaScript")
-        root, = roots
+        (root,) = roots
         lock = source.extractfile(f"{root}/Cargo.lock").read()
         notices = source.extractfile(f"{root}/packaging/THIRD-PARTY-NOTICES.txt").read()
         if hashlib.sha256(lock).hexdigest().encode() not in notices:
@@ -88,7 +117,19 @@ def smoke(wheel=None, version=None, interpreter=None):
             run(["uv", "venv", "--python", interpreter, str(env_dir)], root)
             python = env_dir / "bin/python"
             binary = env_dir / "bin/prof"
-            run(["uv", "pip", "install", "--python", str(python), "--no-index", "--no-deps", str(wheel)], root)
+            run(
+                [
+                    "uv",
+                    "pip",
+                    "install",
+                    "--python",
+                    str(python),
+                    "--no-index",
+                    "--no-deps",
+                    str(wheel),
+                ],
+                root,
+            )
         else:
             env_dir = Path(sys.prefix)
             python = Path(sys.executable)
@@ -102,8 +143,16 @@ def smoke(wheel=None, version=None, interpreter=None):
         env.pop("BASELINE_PROFILER_CONFIG", None)
         if run([str(binary), "--version"], root, env).strip() != f"prof {version}":
             raise ValueError("installed executable version disagrees with package")
-        sdk = run([str(python), "-I", "-c",
-                   "from pathlib import Path; import baseline_profiler; print(Path(baseline_profiler.__file__).resolve())"], root, env).strip()
+        sdk = run(
+            [
+                str(python),
+                "-I",
+                "-c",
+                "from pathlib import Path; import baseline_profiler; print(Path(baseline_profiler.__file__).resolve())",
+            ],
+            root,
+            env,
+        ).strip()
         if not Path(sdk).is_relative_to(env_dir.resolve()):
             raise ValueError("SDK imported outside the installed environment")
         (root / "helper.py").write_text("def score():\n    return sum(range(100))\n")
@@ -111,9 +160,23 @@ def smoke(wheel=None, version=None, interpreter=None):
             "from baseline_profiler import profile, argument, metric\n"
             "from helper import score\nargument('workers', 2)\n"
             "@profile\ndef work():\n    value = score()\n    metric('score', value)\n    return value\n"
-            "print(work())\n")
-        text = run([str(binary), "--trace", "python", "--python", str(python), "--no-system",
-                    "--output", "run.json", "app.py"], root, env)
+            "print(work())\n"
+        )
+        text = run(
+            [
+                str(binary),
+                "--trace",
+                "python",
+                "--python",
+                str(python),
+                "--no-system",
+                "--output",
+                "run.json",
+                "app.py",
+            ],
+            root,
+            env,
+        )
         if text.strip() != "4950":
             raise ValueError("captured program changed its output")
         capture = json.loads((root / "run.json").read_text())
@@ -126,8 +189,13 @@ def smoke(wheel=None, version=None, interpreter=None):
         if not (root / "prof-run.json").is_file():
             raise ValueError("standalone SDK failed to save its run")
         with (root / "server.log").open("w+") as log:
-            server = subprocess.Popen([str(binary), "serve", "--port", "0", "--data-dir", str(root / "store")],
-                                      cwd=root, env=env, stdout=subprocess.DEVNULL, stderr=log)
+            server = subprocess.Popen(
+                [str(binary), "serve", "--port", "0", "--data-dir", str(root / "store")],
+                cwd=root,
+                env=env,
+                stdout=subprocess.DEVNULL,
+                stderr=log,
+            )
             try:
                 deadline = time.monotonic() + 15
                 url = None
@@ -165,7 +233,9 @@ def smoke(wheel=None, version=None, interpreter=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--installed", action="store_true", help="check the active environment without installing")
+    parser.add_argument(
+        "--installed", action="store_true", help="check the active environment without installing"
+    )
     parser.add_argument("--dist", type=Path, default=Path("dist"))
     parser.add_argument("--python", default=sys.executable)
     args = parser.parse_args()

@@ -68,12 +68,8 @@ def summarize(rows):
                     "max": max(current),
                     "overhead_pct": 100 * (middle / statistics.median(plain) - 1),
                     "change_pct": 100 * (middle / statistics.median(baseline) - 1),
-                    "within_ten_pct": sum(
-                        10 * v <= 11 * plain[i] for i, v in enumerate(current)
-                    ),
-                    "faster_than_baseline": sum(
-                        v < baseline[i] for i, v in enumerate(current)
-                    ),
+                    "within_ten_pct": sum(10 * v <= 11 * plain[i] for i, v in enumerate(current)),
+                    "faster_than_baseline": sum(v < baseline[i] for i, v in enumerate(current)),
                 }
             results.append(result)
     return results

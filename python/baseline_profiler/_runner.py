@@ -1,4 +1,5 @@
 """Private launcher embedded by the Rust CLI."""
+
 import atexit
 import json
 import os
@@ -23,16 +24,20 @@ def main():
     configure(**options)
     for name, value in metadata_args.items():
         argument(name, value)
+
     def terminated(signum, frame):
         raise SystemExit(128 + signum)
+
     signal.signal(signal.SIGTERM, terminated)
     status = "completed"
+
     def save():
         try:
             finish(status)
         except Exception as error:
             # Keep the application's exception and exit status when saving fails.
             print("prof: capture save failed: " + str(error), file=sys.stderr)
+
     atexit.register(save)
     try:
         runpy.run_path(script, run_name="__main__")
