@@ -48,7 +48,7 @@ pub enum ServerCommand {
         #[command(subcommand)]
         command: RunCommand,
     },
-    /// Import a Run, array of Runs, or {"runs":[...]} from file or stdin.
+    /// Import Runs or a complete prof export from a file or stdin.
     #[command(
         after_help = "Example: prof import run.json --project 1 --group 2 --json\nExample: cat runs.json | prof import --project 1 --group 2 --request-id batch-1 --json"
     )]
@@ -92,6 +92,9 @@ pub enum ServerCommand {
     Export {
         #[command(flatten)]
         connection: Connection,
+        /// Emit only the Run objects, without workspace IDs, grouping or stars.
+        #[arg(long)]
+        runs_only: bool,
         #[arg(long)]
         project: Option<u64>,
         #[arg(long)]
@@ -287,23 +290,26 @@ fn input_runs(path: &PathBuf) -> Result<Value> {
     }
     let value: Value =
         serde_json::from_str(&input).map_err(|e| invalid(format!("invalid JSON: {e}")))?;
-    let runs = if value.is_array() {
-        value
-    } else if let Some(runs) = value.get("runs") {
-        runs.clone()
-    } else {
-        json!([value])
-    };
-    let array = runs
-        .as_array()
-        .ok_or_else(|| invalid("runs must be an array"))?;
-    if array.is_empty() || array.len() > 100 {
+    let mut rows = crate::model::run_entries(value).map_err(invalid)?;
+    if rows.is_empty() || rows.len() > 100 {
         return Err(invalid("import requires 1 to 100 runs"));
     }
-    if array.iter().any(|v| !v.is_object()) {
-        return Err(invalid("each run must be an object"));
+    for row in &mut rows {
+        if row.get("run").is_some() {
+            if row.get("name").is_some()
+                || !row["id"].is_u64()
+                || !row["project"].is_string()
+                || !row["group"].is_string()
+            {
+                return Err(invalid("invalid saved run in export"));
+            }
+            *row = row["run"].take();
+        }
+        if !row.is_object() {
+            return Err(invalid("each run must be an object"));
+        }
     }
-    Ok(runs)
+    Ok(Value::Array(rows))
 }
 fn origin(c: &Connection) -> Result<Url> {
     let raw = c
@@ -434,7 +440,9 @@ pub async fn run(command: ServerCommand) -> Result<()> {
     match execute(command, &c).await {
         Ok(data) => {
             let value = if c.json {
-                json!({"schema":1,"ok":true,"data":data})
+                let mut envelope = json!({"schema":1,"ok":true});
+                envelope["data"] = data;
+                envelope
             } else {
                 data
             };
@@ -466,6 +474,13 @@ async fn execute(command: ServerCommand, c: &Connection) -> Result<Value> {
             "request-id must contain 1 to 128 printable ASCII characters",
         ));
     }
+    let runs_only = matches!(
+        &command,
+        ServerCommand::Export {
+            runs_only: true,
+            ..
+        }
+    );
     let mut project_show = None;
     let mut preview = None;
     let request = match command {
@@ -599,7 +614,15 @@ async fn execute(command: ServerCommand, c: &Connection) -> Result<Value> {
     if let Some(s) = preview {
         return preview_share(&http, s).await;
     }
-    let value = http.send(request, c.request_id.as_deref()).await?;
+    let mut value = http.send(request, c.request_id.as_deref()).await?;
+    if runs_only {
+        for row in value.as_array_mut().ok_or("expected server run array")? {
+            if !row["run"].is_object() {
+                return Err("missing Run in export".into());
+            }
+            *row = row["run"].take();
+        }
+    }
     if let Some(id) = project_show {
         return value
             .as_array()

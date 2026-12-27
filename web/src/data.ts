@@ -259,6 +259,24 @@ export const saved = z.object({
   run,
 })
 export function parseRuns(data: unknown): Run[] {
+  if (data && typeof data === 'object') {
+    if ('ok' in data) {
+      if (
+        data.ok !== true ||
+        !('schema' in data) ||
+        data.schema !== 1 ||
+        !('data' in data) ||
+        !Array.isArray(data.data) ||
+        Object.keys(data).length !== 3
+      )
+        throw Error('Expected a successful schema 1 run export.')
+      data = data.data
+    } else if ('runs' in data) {
+      if ('next_after' in data || 'name' in data || !Array.isArray(data.runs))
+        throw Error('Expected a complete run collection.')
+      data = data.runs
+    }
+  }
   const array = Array.isArray(data) ? data : [data]
   const result = z
     .array(z.union([run, saved.transform((x) => x.run)]))

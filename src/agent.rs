@@ -143,15 +143,20 @@ fn scalar(v: &Value) -> bool {
             .is_some_and(|n| n.is_finite() && n.abs() <= 9_007_199_254_740_991.0)
 }
 pub fn records(value: Value) -> Result<Vec<Record>> {
-    let entries = match value {
-        Value::Array(a) => a,
-        v => vec![v],
-    };
+    let entries = crate::model::run_entries(value)?;
     let mut ids = BTreeSet::new();
     let mut result = Vec::new();
-    for entry in entries {
+    for mut entry in entries {
         let wrapped = entry.get("run").is_some();
-        let run = if wrapped { &entry["run"] } else { &entry };
+        let project = entry
+            .get("project")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let run = if wrapped {
+            entry["run"].take()
+        } else {
+            entry.take()
+        };
         if run["name"].as_str().is_none_or(|s| s.trim().is_empty()) {
             return Err("invalid_run: name must be nonempty".into());
         }
@@ -176,19 +181,12 @@ pub fn records(value: Value) -> Result<Vec<Record>> {
                 _ => return Err("invalid_run: server row requires id".into()),
             }
         } else {
-            format!("R{}", digest(run))
+            format!("R{}", digest(&run))
         };
         if !ids.insert(id.clone()) {
             return Err(format!("duplicate_run_id: {id}").into());
         }
-        result.push(Record {
-            id,
-            project: entry
-                .get("project")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            run: run.clone(),
-        });
+        result.push(Record { id, project, run });
     }
     Ok(result)
 }

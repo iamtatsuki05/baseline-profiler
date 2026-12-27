@@ -354,3 +354,20 @@ it('validates sample totals independently from completed durations', () => {
   r.profile.sample_summary.total_frames = 6
   expect(() => parseFile(JSON.stringify(r))).toThrow()
 })
+
+it('opens full CLI exports and run collections without importing partial lists', () => {
+  const rows = [{ id: 1, project: 'demo', group: 'g', run: record }]
+  const envelope = { schema: 1, ok: true, data: rows }
+  for (const data of [rows, { runs: rows }, envelope, { ...envelope, data: [record] }])
+    expect(parseFile(JSON.stringify(data))).toEqual([record])
+  for (const bad of [
+    { ...envelope, ok: false },
+    { ...envelope, schema: 2 },
+    { ...envelope, error: {} },
+    { ...envelope, data: { runs: rows, next_after: 1 } },
+    { runs: rows, next_after: 1 },
+    { runs: rows, name: 'ambiguous' },
+    { runs: record },
+  ])
+    expect(() => parseFile(JSON.stringify(bad))).toThrow()
+})
