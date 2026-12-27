@@ -136,6 +136,12 @@ Check `max_profile_bytes` in `prof capabilities --json` to see the active profil
 The import CLI reads at most 65 MiB. The receiving server enforces its configured
 request and profile limits, including when a CLI uses the higher local ceiling.
 
+The workspace Import dialog uses the server's active limits. Files larger than
+256 KiB stay out of the text editor and are read when you select Register.
+Smaller files appear in the editor; editing or pasting replaces the file selection.
+Newly imported runs appear alongside loaded summaries without fetching older run
+details. The remaining pages are still available through Load more runs.
+
 ### Summary pages
 
 `prof run list --project 1 --page-size 50 --json` requests one summary page.
