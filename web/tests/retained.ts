@@ -71,7 +71,9 @@ export async function checkRetained(page: Page) {
   await page.getByRole('button', { name: 'Hotspots', exact: true }).evaluate((button) => {
     // Exercise selection before the first animation frame can flush pending effects.
     const observer = new MutationObserver(() => {
-      const select = document.querySelector<HTMLSelectElement>('select[aria-label="Hotspot measurement"]')
+      const select = document.querySelector<HTMLSelectElement>(
+        'select[aria-label="Hotspot measurement"]',
+      )
       if (!select) return
       observer.disconnect()
       select.value = 'spans'

@@ -7,12 +7,19 @@ import { once } from 'node:events'
 import { createInterface } from 'node:readline'
 import assert from 'node:assert/strict'
 
-const binary = resolve(process.env.PROF_BIN ?? '../target/debug/prof')
+const binary = resolve(
+  process.env.PROF_BIN ??
+    (process.platform === 'win32' ? '../target/debug/prof.exe' : '../target/debug/prof'),
+)
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH })
 const temp = await mkdtemp(join(tmpdir(), 'prof-workspace-'))
-const proc = spawn(binary, ['serve', '--port', '0', '--max-profile-mib', '20', '--data-dir', join(temp, 'workspace')], {
-  stdio: ['ignore', 'ignore', 'pipe'],
-})
+const proc = spawn(
+  binary,
+  ['serve', '--port', '0', '--max-profile-mib', '20', '--data-dir', join(temp, 'workspace')],
+  {
+    stdio: ['ignore', 'ignore', 'pipe'],
+  },
+)
 try {
   const [line] = await once(createInterface({ input: proc.stderr }), 'line', {
     signal: AbortSignal.timeout(15000),
@@ -37,7 +44,11 @@ try {
   const template = (Array.isArray(fixture) ? fixture : [fixture])[0]
   const runs = Array.from({ length: 55 }, (_, i) => ({ ...template, name: `run-${i + 1}` }))
   await api('runs', { project_id: p.id, group_id: g.id, runs })
-  await api('runs', { project_id: p2.id, group_id: g2.id, runs: [{ ...template, name: 'other-run' }] })
+  await api('runs', {
+    project_id: p2.id,
+    group_id: g2.id,
+    runs: [{ ...template, name: 'other-run' }],
+  })
   const context = await browser.newContext()
   const page = await context.newPage()
   page.setDefaultTimeout(10000)
@@ -70,7 +81,10 @@ try {
   assert.equal(await page.getByLabel('Select run-1', { exact: true }).isChecked(), true)
   assert.equal(await page.getByRole('button', { name: /^Close comparison/ }).count(), 1)
   await page.getByLabel('Star run-55', { exact: true }).click()
-  await page.waitForFunction(() => document.querySelector('[aria-label="Star run-55"]')?.getAttribute('aria-pressed') === 'true')
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[aria-label="Star run-55"]')?.getAttribute('aria-pressed') === 'true',
+  )
   assert.equal(await page.getByLabel('Select run-1', { exact: true }).isChecked(), true)
   assert.equal(await page.locator('.pc-run-table tbody tr').count(), 55)
   await page.getByRole('button', { name: /^Share \(2\)/ }).click()
@@ -78,20 +92,31 @@ try {
   await page.getByLabel('Search runs').fill('run-55')
   assert.equal(await page.locator('.pc-run-table tbody tr').count(), 1)
   await page.getByLabel('Search runs').fill('')
-  await page.getByRole('navigation', { name: 'Workspace', exact: true }).getByRole('button', { name: /QA/ }).click()
+  await page
+    .getByRole('navigation', { name: 'Workspace', exact: true })
+    .getByRole('button', { name: /QA/ })
+    .click()
   await page.locator('#qa-example').waitFor()
   assert.equal(details.length, 1)
-  await page.getByRole('navigation', { name: 'Workspace', exact: true }).getByRole('button', { name: /System/ }).click()
+  await page
+    .getByRole('navigation', { name: 'Workspace', exact: true })
+    .getByRole('button', { name: /System/ })
+    .click()
   await page.getByRole('heading', { name: 'System metrics', exact: true }).waitFor()
   assert.equal(details.length, 1)
   await page.getByLabel('Group', { exact: true }).selectOption(String(g.id))
   await page.getByText('50 of 55 runs loaded.', { exact: false }).waitFor()
-  await page.getByRole('navigation', { name: 'Workspace', exact: true }).getByRole('button', { name: /System/ }).click()
+  await page
+    .getByRole('navigation', { name: 'Workspace', exact: true })
+    .getByRole('button', { name: /System/ })
+    .click()
   await page.locator('.pc-content [role=status]').waitFor({ state: 'hidden' })
   assert.equal(details.length, 2)
 
   let release!: () => void
-  const delayed = new Promise<void>((resolve) => { release = resolve })
+  const delayed = new Promise<void>((resolve) => {
+    release = resolve
+  })
   await page.route(`**/api/v2/runs/2`, async (route) => {
     const response = await route.fetch()
     await delayed
@@ -104,10 +129,15 @@ try {
   const late = page.waitForResponse((r) => r.url().endsWith('/api/v2/runs/2'))
   release()
   await late
-  await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+  await page.evaluate(
+    () =>
+      new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+  )
   assert.equal(await page.getByLabel('Active run', { exact: true }).inputValue(), '3')
   assert.equal(await page.locator('.pc-content [role=status]').count(), 0)
-  const projectDelay = new Promise<void>((resolve) => { release = resolve })
+  const projectDelay = new Promise<void>((resolve) => {
+    release = resolve
+  })
   await page.route(`**/api/v2/runs/4`, async (route) => {
     const response = await route.fetch()
     await projectDelay
@@ -131,7 +161,13 @@ try {
   await reader.locator('input[type=password]').fill(readerKey.token)
   await reader.getByRole('button', { name: 'Connect', exact: true }).click()
   await reader.getByText('50 of 55 runs loaded.', { exact: false }).waitFor()
-  assert.equal(await reader.getByRole('navigation', { name: 'Workspace', exact: true }).getByRole('button', { name: /QA/ }).count(), 0)
+  assert.equal(
+    await reader
+      .getByRole('navigation', { name: 'Workspace', exact: true })
+      .getByRole('button', { name: /QA/ })
+      .count(),
+    0,
+  )
   assert.equal(await reader.getByLabel('Star run-1', { exact: true }).count(), 0)
   await reader.getByLabel('Profile run-1', { exact: true }).click()
   await reader.getByText('No profile was saved with this run.', { exact: false }).waitFor()
@@ -175,7 +211,14 @@ try {
     assert.equal(await tab.locator('.pc-run-table tbody tr').count(), 51)
     await tab.getByRole('button', { name: 'Load more runs', exact: true }).click()
     await tab.getByText('56 of 56 runs loaded.', { exact: false }).waitFor()
-    assert.equal(await tab.locator('.pc-run-table tbody tr').last().getByRole('checkbox').getAttribute('aria-label'), 'Select imported-after-55')
+    assert.equal(
+      await tab
+        .locator('.pc-run-table tbody tr')
+        .last()
+        .getByRole('checkbox')
+        .getAttribute('aria-label'),
+      'Select imported-after-55',
+    )
     assert.equal(await tab.getByLabel('Select imported-after-55', { exact: true }).count(), 1)
     assert.equal(detailRequests.length, 0)
   })
@@ -272,11 +315,18 @@ try {
       const state = window as unknown as { rejectRead: () => void }
       File.prototype.text = function () {
         if (this.name === 'broken.json') return Promise.reject(Error('Cannot read selected file'))
-        if (this.name === 'stale.json') return new Promise<string>((_, reject) => { state.rejectRead = () => reject(Error('Stale read error')) })
+        if (this.name === 'stale.json')
+          return new Promise<string>((_, reject) => {
+            state.rejectRead = () => reject(Error('Stale read error'))
+          })
         return original.call(this)
       }
     })
-    const file = (name: string) => ({ name, mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ ...template, name })) })
+    const file = (name: string) => ({
+      name,
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({ ...template, name })),
+    })
     await tab.getByLabel('Choose JSON').setInputFiles(file('broken.json'))
     await tab.getByRole('alert').filter({ hasText: 'Cannot read selected file' }).waitFor()
     await tab.getByLabel('Choose JSON').setInputFiles(file('stale.json'))
@@ -284,7 +334,12 @@ try {
     await tab.getByRole('button', { name: '＋ Import', exact: true }).click()
     await tab.getByLabel('Run JSON').fill(JSON.stringify({ ...template, name: 'reopened-paste' }))
     await tab.evaluate(() => (window as unknown as { rejectRead: () => void }).rejectRead())
-    await tab.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+    await tab.evaluate(
+      () =>
+        new Promise<void>((done) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => done())),
+        ),
+    )
     assert.equal(await tab.getByRole('alert').count(), 0)
     assert.equal(JSON.parse(await tab.getByLabel('Run JSON').inputValue()).name, 'reopened-paste')
   })
@@ -293,22 +348,47 @@ try {
     tab.on('request', (request) => {
       if (request.method() === 'POST' && request.url().endsWith('/api/v2/runs')) submitted++
     })
-    const profile = { ...template, name: 'oversized-profile', profile: { ...template.profile, sources: { 'large.py': 'x'.repeat(20 * 1024 * 1024) } } }
-    await tab.getByLabel('Choose JSON').setInputFiles({ name: 'profile-limit.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(profile)) })
+    const profile = {
+      ...template,
+      name: 'oversized-profile',
+      profile: { ...template.profile, sources: { 'large.py': 'x'.repeat(20 * 1024 * 1024) } },
+    }
+    await tab.getByLabel('Choose JSON').setInputFiles({
+      name: 'profile-limit.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(profile)),
+    })
     await tab.getByRole('button', { name: 'Register', exact: true }).click()
     await tab.getByRole('alert').filter({ hasText: 'Profile exceeds the server limit' }).waitFor()
-    const batch = ['oversized-batch-a', 'oversized-batch-b'].map((name) => ({ ...template, name, profile: { ...template.profile, sources: { 'large.py': 'x'.repeat(11 * 1024 * 1024) } } }))
-    await tab.getByLabel('Choose JSON').setInputFiles({ name: 'request-limit.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(batch)) })
+    const batch = ['oversized-batch-a', 'oversized-batch-b'].map((name) => ({
+      ...template,
+      name,
+      profile: { ...template.profile, sources: { 'large.py': 'x'.repeat(11 * 1024 * 1024) } },
+    }))
+    await tab.getByLabel('Choose JSON').setInputFiles({
+      name: 'request-limit.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(batch)),
+    })
     await tab.getByRole('button', { name: 'Register', exact: true }).click()
-    await tab.getByRole('alert').filter({ hasText: 'File exceeds the server request limit' }).waitFor()
+    await tab
+      .getByRole('alert')
+      .filter({ hasText: 'File exceeds the server request limit' })
+      .waitFor()
     assert.equal(submitted, 0)
-    await tab.getByLabel('Run JSON').fill(JSON.stringify({ ...template, name: 'paste-after-rejection' }))
+    await tab
+      .getByLabel('Run JSON')
+      .fill(JSON.stringify({ ...template, name: 'paste-after-rejection' }))
     await tab.getByRole('button', { name: 'Register', exact: true }).click()
     await tab.getByRole('dialog').waitFor({ state: 'detached' })
     assert.equal(await tab.getByLabel('Select paste-after-rejection', { exact: true }).count(), 1)
   })
   const target = await api(`projects/${p.id}/groups`, { name: 'import-destination' })
-  await api('runs', { project_id: p.id, group_id: target.id, runs: [{ ...template, name: 'destination-existing' }] })
+  await api('runs', {
+    project_id: p.id,
+    group_id: target.id,
+    runs: [{ ...template, name: 'destination-existing' }],
+  })
   await checkImport('explicit destination stays scoped', async (tab) => {
     await tab.getByRole('button', { name: 'Close', exact: true }).click()
     await tab.getByLabel('Group', { exact: true }).selectOption(String(g.id))
@@ -322,7 +402,10 @@ try {
     assert.equal(await tab.getByLabel('Select destination-existing', { exact: true }).count(), 1)
     assert.equal(await tab.locator('.pc-run-table tbody tr').count(), 2)
     await tab.getByRole('button', { name: '＋ Import', exact: true }).click()
-    assert.equal(await tab.getByRole('dialog').getByRole('combobox').inputValue(), String(target.id))
+    assert.equal(
+      await tab.getByRole('dialog').getByRole('combobox').inputValue(),
+      String(target.id),
+    )
   })
   for (const switchGroup of [false, true]) {
     await checkImport('saved import survives refresh failure: ' + switchGroup, async (tab) => {
@@ -354,15 +437,25 @@ try {
       await tab.getByLabel('Run JSON').fill(JSON.stringify({ ...template, name }))
       await tab.getByRole('button', { name: 'Register', exact: true }).click()
       await tab.getByRole('alert').filter({ hasText: 'Request failed (503)' }).waitFor()
-      assert.equal(await tab.getByRole('dialog').count(), 0, 'committed import must close even when refresh fails')
+      assert.equal(
+        await tab.getByRole('dialog').count(),
+        0,
+        'committed import must close even when refresh fails',
+      )
       assert.match(await tab.getByRole('alert').innerText(), /saved/i)
       assert.match(await tab.getByRole('alert').innerText(), /reload/i)
       assert.match(await tab.getByRole('alert').innerText(), /paged/)
-      assert.match(await tab.getByRole('alert').innerText(), switchGroup ? /import-destination/ : /first/)
+      assert.match(
+        await tab.getByRole('alert').innerText(),
+        switchGroup ? /import-destination/ : /first/,
+      )
       assert.equal(await tab.getByRole('button', { name: 'Register', exact: true }).count(), 0)
       assert.equal(submitted, 1)
       assert.equal(await tab.getByLabel('Workspace project').inputValue(), String(p.id))
-      assert.equal(await tab.getByLabel('Group', { exact: true }).inputValue(), switchGroup ? String(g.id) : '0')
+      assert.equal(
+        await tab.getByLabel('Group', { exact: true }).inputValue(),
+        switchGroup ? String(g.id) : '0',
+      )
     })
   }
   await checkImport('resume complete pages around concurrent imports', async (tab) => {
@@ -370,24 +463,40 @@ try {
     await tab.getByLabel('Workspace project').selectOption(String(p2.id))
     await tab.getByText('1 of 1 runs loaded.', { exact: false }).waitFor()
     assert.equal(await tab.getByRole('button', { name: 'Load more runs', exact: true }).count(), 0)
-    await api('runs', { project_id: p2.id, group_id: g2.id, runs: [{ ...template, name: 'external-before-import' }] })
+    await api('runs', {
+      project_id: p2.id,
+      group_id: g2.id,
+      runs: [{ ...template, name: 'external-before-import' }],
+    })
     await tab.getByRole('button', { name: '＋ Import', exact: true }).click()
-    await tab.getByLabel('Run JSON').fill(JSON.stringify({ ...template, name: 'own-after-external' }))
+    await tab
+      .getByLabel('Run JSON')
+      .fill(JSON.stringify({ ...template, name: 'own-after-external' }))
     await tab.getByRole('button', { name: 'Register', exact: true }).click()
     await tab.getByRole('dialog').waitFor({ state: 'detached' })
     await tab.getByText('2 of 3 runs loaded.', { exact: false }).waitFor()
-    assert.equal(await tab.getByRole('button', { name: 'Load more runs', exact: true }).count(), 1, 'a complete old page must resume before the external run')
+    assert.equal(
+      await tab.getByRole('button', { name: 'Load more runs', exact: true }).count(),
+      1,
+      'a complete old page must resume before the external run',
+    )
     await tab.getByRole('button', { name: 'Load more runs', exact: true }).click()
     await tab.getByText('3 of 3 runs loaded.', { exact: false }).waitFor()
     assert.equal(await tab.getByLabel('Select external-before-import', { exact: true }).count(), 1)
     assert.equal(await tab.getByLabel('Select own-after-external', { exact: true }).count(), 1)
     await tab.route('**/api/v2/runs', async (route) => {
       const response = await route.fetch()
-      await api('runs', { project_id: p2.id, group_id: g2.id, runs: [{ ...template, name: 'external-after-import' }] })
+      await api('runs', {
+        project_id: p2.id,
+        group_id: g2.id,
+        runs: [{ ...template, name: 'external-after-import' }],
+      })
       await route.fulfill({ response })
     })
     await tab.getByRole('button', { name: '＋ Import', exact: true }).click()
-    await tab.getByLabel('Run JSON').fill(JSON.stringify({ ...template, name: 'own-before-external' }))
+    await tab
+      .getByLabel('Run JSON')
+      .fill(JSON.stringify({ ...template, name: 'own-before-external' }))
     await tab.getByRole('button', { name: 'Register', exact: true }).click()
     await tab.getByRole('dialog').waitFor({ state: 'detached' })
     await tab.getByText('4 of 5 runs loaded.', { exact: false }).waitFor()
@@ -402,13 +511,23 @@ try {
     await tab.getByLabel('Workspace project').selectOption(String(p2.id))
     await tab.getByLabel('Group', { exact: true }).selectOption(String(empty.id))
     await tab.getByRole('heading', { name: 'Import recorded runs', exact: true }).waitFor()
-    await api('runs', { project_id: p2.id, group_id: empty.id, runs: [{ ...template, name: 'external-in-empty-group' }] })
+    await api('runs', {
+      project_id: p2.id,
+      group_id: empty.id,
+      runs: [{ ...template, name: 'external-in-empty-group' }],
+    })
     await tab.getByRole('button', { name: 'Import', exact: true }).click()
-    await tab.getByLabel('Run JSON').fill(JSON.stringify({ ...template, name: 'own-in-empty-group' }))
+    await tab
+      .getByLabel('Run JSON')
+      .fill(JSON.stringify({ ...template, name: 'own-in-empty-group' }))
     await tab.getByRole('button', { name: 'Register', exact: true }).click()
     await tab.getByRole('dialog').waitFor({ state: 'detached' })
     await tab.getByText('1 of 2 runs loaded.', { exact: false }).waitFor()
-    assert.equal(await tab.getByRole('button', { name: 'Load more runs', exact: true }).count(), 1, 'an empty old page must resume from its first summary')
+    assert.equal(
+      await tab.getByRole('button', { name: 'Load more runs', exact: true }).count(),
+      1,
+      'an empty old page must resume from its first summary',
+    )
     await tab.getByRole('button', { name: 'Load more runs', exact: true }).click()
     await tab.getByText('2 of 2 runs loaded.', { exact: false }).waitFor()
     assert.equal(await tab.getByLabel('Select external-in-empty-group', { exact: true }).count(), 1)
@@ -417,7 +536,9 @@ try {
   })
   assert.deepEqual(failures, [])
   assert.equal(errors.length, 0, errors.join('\n'))
-  console.log('workspace: 55 summaries, lazy details, cached tabs, comparison/star/share/filter, project race, scoped reader, paginated imports, file races, configured sizes, and destination scope passed')
+  console.log(
+    'workspace: 55 summaries, lazy details, cached tabs, comparison/star/share/filter, project race, scoped reader, paginated imports, file races, configured sizes, and destination scope passed',
+  )
 } finally {
   await browser.close()
   proc.kill()

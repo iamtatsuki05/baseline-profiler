@@ -102,7 +102,9 @@ export function QaReplay({ run, onSource }: { run: Run; onSource: (eventId: numb
   const timeline = useMemo(() => (example ? replayTimeline(example) : undefined), [example])
   const covered = useMemo(
     () =>
-      example && timeline ? replayCoverage(timeline.chars.length, example.windows.slice(0, count)) : [],
+      example && timeline
+        ? replayCoverage(timeline.chars.length, example.windows.slice(0, count))
+        : [],
     [example, timeline, count],
   )
   if (!example || !example.windows.length || !timeline)

@@ -34,5 +34,8 @@ it('supports the CLI self, inclusive, and count ordering with stable location ti
 })
 
 it('orders Unicode ties by code point like Rust rather than locale or UTF-16 order', () => {
-  expect(rankFunctions([f('😀', 1, 1), f('\ue000', 1, 1)]).map((f) => f.name)).toEqual(['\ue000', '😀'])
+  expect(rankFunctions([f('😀', 1, 1), f('\ue000', 1, 1)]).map((f) => f.name)).toEqual([
+    '\ue000',
+    '😀',
+  ])
 })

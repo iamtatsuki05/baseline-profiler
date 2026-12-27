@@ -25,12 +25,7 @@ type DialogState =
 function describe(error: unknown) {
   return error instanceof Error ? error.message : 'Request failed'
 }
-async function request(
-  key: string,
-  path: string,
-  method = 'GET',
-  body?: string,
-): Promise<unknown> {
+async function request(key: string, path: string, method = 'GET', body?: string): Promise<unknown> {
   const response = await fetch('/api/v2/' + path, {
     method,
     headers: {
@@ -136,14 +131,20 @@ export function Admin() {
     if (nextAfter === null) return
     const tag = version.current
     const query = 'runs?project_id=' + pid + (gid ? '&group_id=' + gid : '')
-    const page = runPage.parse(await api(query + '&page_size=50' + (nextAfter ? '&after=' + nextAfter : '')))
+    const page = runPage.parse(
+      await api(query + '&page_size=50' + (nextAfter ? '&after=' + nextAfter : '')),
+    )
     if (tag !== version.current) return
     setRows((rows) =>
-      [...rows, ...page.runs.filter((r) => !rows.some((old) => old.id === r.id))].sort((a, b) => a.id - b.id),
+      [...rows, ...page.runs.filter((r) => !rows.some((old) => old.id === r.id))].sort(
+        (a, b) => a.id - b.id,
+      ),
     )
     setTotal(page.total)
     setNextAfter(page.next_after)
-    setQaRunIds((ids) => [...new Set([...ids, ...page.runs.filter((r) => r.has_qa).map((r) => r.id)])])
+    setQaRunIds((ids) => [
+      ...new Set([...ids, ...page.runs.filter((r) => r.has_qa).map((r) => r.id)]),
+    ])
   }
   function open(state: DialogState) {
     report('')
@@ -361,9 +362,10 @@ export function Admin() {
                   .parse(await request(key, 'runs', 'POST', body))
                 try {
                   const visibleGroup = gid ? groupId : 0
-                  const previous = visibleGroup !== gid
-                    ? await reload(key, pid, visibleGroup)
-                    : { runs: records, next_after: nextAfter }
+                  const previous =
+                    visibleGroup !== gid
+                      ? await reload(key, pid, visibleGroup)
+                      : { runs: records, next_after: nextAfter }
                   if (!previous) return
                   const tag = version.current
                   const after = Math.min(...ids) - 1
@@ -380,9 +382,10 @@ export function Admin() {
                   ].sort((a, b) => a.id - b.id)
                   setRows(merged)
                   setTotal(page.total)
-                  setNextAfter(previous.next_after ?? (
-                    merged.length < page.total ? previous.runs.at(-1)?.id ?? 0 : null
-                  ))
+                  setNextAfter(
+                    previous.next_after ??
+                      (merged.length < page.total ? (previous.runs.at(-1)?.id ?? 0) : null),
+                  )
                   setQaRunIds((current) => [
                     ...new Set([...current, ...added.filter((r) => r.has_qa).map((r) => r.id)]),
                   ])
@@ -390,7 +393,7 @@ export function Admin() {
                   const destination = groups.find((g) => g.id === groupId)?.name
                   throw Error(
                     `Saved to ${project?.name} / ${destination}. Reload to refresh the list. ` +
-                    `Do not import again. ${describe(error)}`,
+                      `Do not import again. ${describe(error)}`,
                   )
                 } finally {
                   show(undefined)

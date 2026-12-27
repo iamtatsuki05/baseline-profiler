@@ -12,7 +12,8 @@ repo=$(git -C "$here" rev-parse --show-toplevel)
 git -C "$repo" archive 399ceab src/native/collect.rs src/native/report.rs | tar -x -C "$tmp"
 (
     cd "$tmp"
-    export GIT_CEILING_DIRECTORIES="$(dirname -- "$tmp")"
+    GIT_CEILING_DIRECTORIES=$(dirname -- "$tmp")
+    export GIT_CEILING_DIRECTORIES
     for name in ordered edges small; do
         if [[ "$name" != ordered ]]; then
             git apply --no-index "$here/$name.patch"
