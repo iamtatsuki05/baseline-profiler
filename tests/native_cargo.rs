@@ -40,6 +40,18 @@ fn main() {
         }
         return;
     }
+    if args[2]=="workers" {
+        let mut ids = std::collections::HashSet::new();
+        for i in 0..100 {
+            let (id, result) = std::thread::spawn(move || {
+                (std::thread::current().id(), project_leaf(i))
+            }).join().unwrap();
+            assert_eq!(result, i * 2);
+            ids.insert(id);
+        }
+        println!("{}", ids.len());
+        return;
+    }
     if args[2]=="long" {
         let run = || (0..25_000).map(pipeline).sum::<u64>();
         let workers: Vec<_> = (0..9).map(|_| std::thread::spawn(run)).collect();
@@ -337,6 +349,33 @@ fn cargo_capture_preserves_program_behavior_and_records_dependency_calls() {
             );
         }
     }
+
+    // The OS can recycle a joined worker's handle before the next spawn.
+    let workers = fixture.prof(&[
+        "cargo",
+        "--no-system",
+        "--output",
+        "workers.json",
+        "run",
+        "--release",
+        "--",
+        "argument with spaces",
+        "workers",
+    ]);
+    success(&workers);
+    assert_eq!(String::from_utf8_lossy(&workers.stdout).trim(), "100");
+    let workers = fixture.record("workers.json");
+    let profile = &workers["profile"];
+    let calls = named(profile["events"].as_array().unwrap(), "project_leaf");
+    let lanes = calls
+        .iter()
+        .map(|call| call["thread"].as_u64().unwrap())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(calls.len(), 100);
+    assert_eq!(lanes.len(), 100);
+    assert!(profile["summary"]["threads"].as_u64().unwrap() >= 101);
+    assert_eq!(profile["summary"]["lost_transitions"], 0);
+    assert_eq!(profile["summary"]["incomplete_calls"], 0);
 
     let short = fixture.prof(&[
         "cargo",

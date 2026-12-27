@@ -1,9 +1,7 @@
-#![no_std]
-
 use core::{
     ffi::c_void,
     ptr,
-    sync::atomic::{AtomicPtr, AtomicU8, Ordering},
+    sync::atomic::{AtomicPtr, AtomicU8, AtomicU64, Ordering},
 };
 
 mod channel;
@@ -15,6 +13,31 @@ const RUNNING: u8 = 2;
 const STOPPED: u8 = 3;
 static STATE: AtomicU8 = AtomicU8::new(OFF);
 static LOG: AtomicPtr<Log> = AtomicPtr::new(ptr::null_mut());
+
+// OS thread handles can be reused as soon as a worker exits. Give each
+// lifetime one ID, with no destructor or shared counter on the hot path.
+#[inline(always)]
+fn thread_id() -> u64 {
+    thread_local! {
+        static ID: AtomicU64 = const { AtomicU64::new(0) };
+    }
+    ID.with(|id| {
+        let value = id.load(Ordering::Relaxed);
+        if value != 0 { value } else { register(id) }
+    })
+}
+
+#[cold]
+#[inline(never)]
+fn register(id: &AtomicU64) -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let next = NEXT.fetch_add(1, Ordering::Relaxed);
+    // A reentrant hook may have registered this same thread in the meantime.
+    match id.compare_exchange(0, next, Ordering::Relaxed, Ordering::Relaxed) {
+        Ok(_) => next,
+        Err(current) => current,
+    }
+}
 
 #[cfg(target_arch = "aarch64")]
 #[unsafe(naked)]
@@ -64,7 +87,7 @@ fn record<const EXIT: bool>(pc: u64) {
     } else {
         0
     };
-    let tid = platform::thread();
+    let tid = thread_id();
     let lane = log.shard(tid);
     // The dedicated producer never needs a thread ID after choosing its
     // queue. Keep it out of the clock call's live register set.
@@ -262,7 +285,7 @@ fn initialize() -> bool {
         all(target_os = "linux", target_arch = "x86_64"),
         all(target_os = "macos", target_arch = "aarch64")
     ))]
-    log.primary.store(platform::thread(), Ordering::Relaxed);
+    log.primary.store(thread_id(), Ordering::Relaxed);
     LOG.store(raw, Ordering::Relaxed);
     if STATE
         .compare_exchange(INITIALIZING, RUNNING, Ordering::Release, Ordering::Relaxed)
@@ -297,15 +320,11 @@ mod platform {
             parent: Option<extern "C" fn()>,
             child: Option<extern "C" fn()>,
         ) -> c_int;
-        fn pthread_self() -> usize;
     }
     pub fn yield_cpu() {
         unsafe {
             sched_yield();
         }
-    }
-    pub fn thread() -> u64 {
-        unsafe { pthread_self() as u64 }
     }
     extern "C" fn after_fork() {
         STATE.store(STOPPED, Ordering::Relaxed);
@@ -441,7 +460,6 @@ mod platform {
         fn SwitchToThread() -> i32;
         fn QueryPerformanceCounter(counter: *mut i64) -> i32;
         fn QueryPerformanceFrequency(freq: *mut i64) -> i32;
-        fn GetCurrentThreadId() -> u32;
         fn GetModuleHandleW(name: *const u16) -> Handle;
     }
     pub fn yield_cpu() {
@@ -450,9 +468,6 @@ mod platform {
         }
     }
 
-    pub fn thread() -> u64 {
-        unsafe { GetCurrentThreadId() as u64 }
-    }
     pub fn timebase() -> Option<(u64, u64)> {
         let mut hz = 0;
         if unsafe { QueryPerformanceFrequency(&mut hz) } == 0 || hz <= 0 {
