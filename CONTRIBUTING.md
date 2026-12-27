@@ -64,14 +64,16 @@ Use English for code-facing documentation. Keep `README.ja.md` and `docs/quickst
 
 Put setup instructions in the quick start, tasks in the relevant guide, data contracts in reference pages, and design rationale in the architecture page. Describe current behavior in guides. Put proposed behavior in the roadmap.
 
-Build and preview the site:
+Give each page one title. Keep heading levels in order and label fenced code blocks. In guides, start fences at the left margin so MkDocs renders them. Relative links keep the project site under `/baseline-profiler/`.
+
+`make docs` checks repository Markdown, builds the site and checks rendered links and anchors. The pull request template and generated QA table are fragments. Their links are checked without requiring page titles.
 
 ```sh
 make docs
 make docs-serve
 ```
 
-Open `http://127.0.0.1:8000`. Check the rendered page, code blocks, tables, and links before submitting a documentation change. The preview server is local; these commands do not publish the site.
+Open `http://127.0.0.1:8000`. Check the rendered page, code blocks, tables, and links before submitting a documentation change. The preview server listens on loopback.
 
 ## Change data contracts deliberately
 

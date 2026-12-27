@@ -92,8 +92,8 @@ docs-install:
 
 docs:
 	$(DOCS_PYTHON) -m mkdocs build --strict
-	$(PYTHON) scripts/check-docs.py site
-	$(PYTHON) scripts/check-docs-test.py
+	$(DOCS_PYTHON) scripts/check-docs.py site --source-root .
+	$(DOCS_PYTHON) scripts/check-docs-test.py
 
 docs-serve:
 	$(DOCS_PYTHON) -m mkdocs serve --dev-addr 127.0.0.1:8000
@@ -102,7 +102,7 @@ docs-serve:
 
 pages: docs web-deps
 	cd web && bun run offline && bun run pages
-	$(PYTHON) scripts/check-docs.py pages
+	$(PYTHON) scripts/check-docs.py pages --base-path /baseline-profiler/
 
 dist: build-web
 	RUSTFLAGS="--remap-path-prefix=$$HOME=/build/home --remap-path-prefix=$$PWD=/build/source" uv build --no-sources --python 3.13
