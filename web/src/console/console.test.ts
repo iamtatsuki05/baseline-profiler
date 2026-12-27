@@ -136,3 +136,12 @@ it('derives the numeric axis extent without passing one argument per experiment'
   const points = Array.from({ length: 180_000 }, (_, i) => i - 10)
   expect(scatterScale(points).ticks).toEqual([-10, 179_989])
 })
+
+it('jumps inside legacy measured intervals without claiming completeness', () => {
+  const legacy = { ...mixed.events[2]!, complete: undefined }
+  const profile = { ...mixed, mode: 'trace' as const, events: [legacy] }
+  expect(observedEvent(profile, 50)?.id).toBe(legacy.id)
+  expect(eventDuration(profile, legacy)).toBe('20 ns interval; completeness unknown')
+  expect(observedEvent({ ...profile, events: [{ ...legacy, complete: false }] }, 50)).toBeUndefined()
+  expect(observedEvent({ ...profile, events: [{ ...legacy, kind: 'sample' }] }, 50)).toBeUndefined()
+})

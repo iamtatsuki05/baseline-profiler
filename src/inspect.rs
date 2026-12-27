@@ -1202,6 +1202,58 @@ mod tests {
     }
 
     #[test]
+    fn auto_preserves_retained_samples_without_sample_summary() {
+        let mut v = mixed_fixture(0);
+        v["profile"]
+            .as_object_mut()
+            .unwrap()
+            .remove("sample_summary");
+        v["profile"]["events"].as_array_mut().unwrap().push(json!({
+            "id":2,"parent":null,"name":"sampled","file":"main.py","line":1,
+            "start_ns":5,"duration_ns":0,"thread":1,"kind":"sample","complete":true
+        }));
+        let out = hotspots(&profile(v).unwrap(), 10);
+        assert_eq!(out["kind"], "samples");
+        assert_eq!(out["aggregation_source"], "retained_events");
+        assert_eq!(out["rows"][0]["recorded_count"], 1);
+        assert!(out["rows"][0]["inclusive_ns"].is_null());
+    }
+
+    #[test]
+    fn unavailable_self_sort_is_rejected_even_without_rows() {
+        for incomplete in [false, true] {
+            let mut v = fixture();
+            if incomplete {
+                v["profile"]["dropped"] = json!(0);
+                for event in v["profile"]["events"].as_array_mut().unwrap() {
+                    event["complete"] = json!(false);
+                }
+            } else {
+                v["profile"]["events"] = json!([]);
+            }
+            let p = profile(v).unwrap();
+            let command = InspectCommand::Hotspots {
+                input: input(),
+                limit: 10,
+                kind: HotspotKind::Auto,
+                sort: Some(HotspotSort::SelfTime),
+            };
+            assert!(report(&command, &p).is_err());
+            assert_eq!(hotspots(&p, 10)["ranking"], "inclusive_ns");
+        }
+    }
+
+    #[test]
+    fn sample_capture_counts_only_retained_frames() {
+        let p = profile(mixed_fixture(5)).unwrap();
+        let out = hotspots(&p, 10);
+        assert_eq!(
+            out["capture_counts"]["retained_timeline_events"],
+            out["sample_counts"]["retained_timeline_events"]
+        );
+    }
+
+    #[test]
     fn mixed_summary_rejects_bad_collectors_counts_and_timestamps() {
         for (key, value) in [
             ("collector", json!("python-explicit-spans")),
@@ -1276,7 +1328,7 @@ mod tests {
         p.insert("events".into(), json!([
             {"id":1,"parent":null,"name":"outer","file":"main.py","line":1,"start_ns":0,"duration_ns":90,"thread":1,"kind":"span","complete":true},
             {"id":2,"parent":1,"name":"inner","file":"main.py","line":2,"start_ns":10,"duration_ns":40,"thread":1,"kind":"span","complete":true},
-            {"id":3,"parent":null,"name":"sampled","file":"main.py","line":3,"start_ns":20,"duration_ns":0,"thread":1,"kind":"sample","complete":true}
+            {"id":3,"parent":1,"name":"sampled","file":"main.py","line":3,"start_ns":50,"duration_ns":20,"thread":1,"kind":"sample","complete":true}
         ]));
         let p = profile(v.clone()).unwrap();
         let spans = hotspot_report(&p, 10, HotspotKind::Spans, None);
@@ -1285,6 +1337,24 @@ mod tests {
         assert_eq!(spans["rows"][0]["name"], "outer");
         assert_eq!(spans["rows"][0]["self_ns"], "50");
         assert_eq!(spans["rows"][1]["self_ns"], "40");
+        let explained = report(
+            &InspectCommand::Explain {
+                input: input(),
+                event: 1,
+            },
+            &p,
+        )
+        .unwrap();
+        assert_eq!(explained["self_ns"], 50);
+        let explained = report(
+            &InspectCommand::Explain {
+                input: input(),
+                event: 3,
+            },
+            &p,
+        )
+        .unwrap();
+        assert!(explained["self_ns"].is_null());
         let samples = hotspot_report(&p, 10, HotspotKind::Samples, None);
         assert_eq!(samples["excluded_events"], 2);
         assert_eq!(samples["rows"][0]["recorded_count"], 1);
@@ -1300,6 +1370,37 @@ mod tests {
             let out = hotspot_report(&profile(broken).unwrap(), 10, HotspotKind::Spans, None);
             assert_eq!(out["ranking"], "inclusive_ns");
             assert!(out["rows"][0]["self_ns"].is_null());
+        }
+    }
+
+    #[test]
+    fn explicitly_sampled_events_never_become_measured_calls() {
+        for mode in ["trace", "spans"] {
+            let mut v = fixture();
+            v["profile"]["mode"] = json!(mode);
+            v["profile"]["dropped"] = json!(0);
+            v["profile"]["events"][1]["kind"] = json!("sample");
+            let p = profile(v).unwrap();
+            let out = hotspots(&p, 10);
+            let row = |name: &str| {
+                out["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|r| r["name"] == name)
+                    .unwrap()
+            };
+            assert_eq!(row("inner")["recorded_count"], 1);
+            assert_eq!(row("outer")["self_ns"], "60");
+            let frame = report(
+                &InspectCommand::Explain {
+                    input: input(),
+                    event: 2,
+                },
+                &p,
+            )
+            .unwrap();
+            assert!(frame["self_ns"].is_null());
         }
     }
 

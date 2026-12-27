@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { once } from 'node:events'
 import { createInterface } from 'node:readline'
 import assert from 'node:assert/strict'
+import { checkRetained } from './retained'
 const binary = resolve(
   process.env.PROF_BIN ??
     (process.platform === 'win32' ? '../target/debug/prof.exe' : '../target/debug/prof'),
@@ -388,6 +389,7 @@ try {
     return button.clientWidth < button.scrollWidth && pane.scrollWidth <= pane.clientWidth
   })
   assert(fitsTable)
+  await checkRetained(local)
   await offline.close()
   assert.deepEqual(errors, [])
   console.log(
