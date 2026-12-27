@@ -1,7 +1,7 @@
 site_name: Baseline Profiler
-site_description: Inspect recorded Python execution and compare experiment runs.
+site_description: Record Python and Rust calls, inspect their source and compare runs.
 repo_url: https://github.com/iamtatsuki05/baseline-profiler
-repo_name: baseline-profiler
+repo_name: GitHub
 edit_uri: edit/main/docs/
 docs_dir: docs
 site_dir: site
@@ -18,27 +18,28 @@ theme:
   color_mode: auto
   user_color_mode_toggle: true
 nav:
-  - Overview: index.md
+  - Home: index.md
   - Start:
       - Quickstart: quickstart.md
       - 日本語: quickstart.ja.md
       - Windows: windows.md
-  - Guides:
+  - Record:
       - Capture Python: capture.md
       - Record Rust: rust.md
+      - Monitor a process: monitor.md
+  - Inspect:
       - Inspect a profile: inspect.md
       - Web dashboard: web.md
-      - CLI and server: cli-server.md
-      - Monitor a process: monitor.md
       - Agent workflow: agent.md
+  - Manage:
+      - CLI and server: cli-server.md
       - Integrations: integrations.md
   - Reference:
       - Data format: data-format.md
       - Architecture: architecture.md
-  - Releases:
       - 0.1.0 preview: release-notes.md
       - Packaging and publishing: releasing.md
-  - Roadmap: roadmap.md
+      - Roadmap: roadmap.md
 validation:
   nav:
     omitted_files: warn

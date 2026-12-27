@@ -2,51 +2,97 @@
 
 ## Slack notifications
 
-`prof notify` is a local CLI feature. The server never sends notifications automatically. It does not register targets or rules. A webhook environment name is resolved only on the machine running the CLI; it is not fetched from the workspace server. Provision the secret outside shell command history. The webhook URL is never stored in the delivery database or printed.
+`prof notify` runs locally. The server never sends notifications automatically or registers targets or rules.
 
-Create a deliberately small `notice.json`:
+Set the webhook environment variable on the machine running the CLI. Keep the secret out of shell history. The CLI keeps the URL out of its output and delivery database.
+
+### Prepare the message
+
+Create `notice.json` with only the text you intend to send.
 
 ```json
 {"alias":"API benchmark","change":"Verification pending","evidence":"Response parity has not been checked","next":"prof run list"}
 ```
 
-All four fields are required. Unknown fields are rejected. The CLI does not extract raw arguments, profiles, source, input examples, or share tokens. Review the four strings yourself: arbitrary text can still contain confidential data. Slack notifications cannot be recalled by this tool.
+All four fields are required. Unknown fields are rejected. The CLI does not extract raw arguments, profiles, source, input examples, or share tokens. Review the four strings for confidential data. Slack notifications cannot be recalled by this tool.
+
+### Preview and approve
+
+Preview the text, then copy the returned approval digest into the dry-run command.
 
 ```sh
 prof notify preview --input notice.json --webhook-env PROF_SLACK_TEAM
 prof notify send --input notice.json --webhook-env PROF_SLACK_TEAM \
   --request-id benchmark-01 --approve APPROVAL_FROM_PREVIEW --dry-run
-# Only after reviewing both the text and the configured destination:
+```
+
+Review both the text and the configured destination before sending. `--allow-send` makes the external request.
+
+```sh
 prof notify send --input notice.json --webhook-env PROF_SLACK_TEAM \
   --request-id benchmark-01 --approve APPROVAL_FROM_PREVIEW --allow-send
 prof notify status --request-id benchmark-01
 ```
 
-Preview returns the exact text and an approval digest binding that text and the environment variable name. A changed message or environment name requires another preview. The digest does not bind the secret value; changing that variable changes the destination, so manage the variable as trusted host configuration. Only HTTPS Slack Incoming Webhooks are accepted; redirects are disabled. Slack text markup, mention expansion, and link previews are disabled.
+Preview returns the exact text and an approval digest.
 
-Preview and dry run perform no network requests, do not read the webhook secret, and do not write state. Real send requires `--allow-send` and the secret. Delivery state lives in `.prof/notifications.sqlite3`; use the same `--data-dir` for send and status and preserve it across retries. An ID is unique within that directory. The database stores only the ID, approval digest and state, not text or secrets.
+- The digest binds the text and environment variable name. Changing either requires another preview.
+- It does not bind the secret value. Changing the variable changes the destination, so treat it as trusted host configuration.
+- Only HTTPS Slack Incoming Webhooks are accepted. Redirects, Slack text markup, mention expansion, and link previews are disabled.
 
-A delivery is recorded as `unknown` before the request starts. Repeating the same ID and digest never sends again, including after a crash, timeout or rejected request; a different digest conflicts. A Slack `ok` response records `delivered`. Other HTTP responses record `rejected`; transport failures or unclear successful responses remain `unknown`. Unconfirmed delivery exits nonzero. There is no automatic retry, including for HTTP 429. Inspect Slack and respect its retry guidance before explicitly authorizing a new request ID. This prevents local duplicate attempts, not duplicate sends from separate state directories or different IDs. No end-to-end exactly-once guarantee is claimed.
+Preview and dry run make no network requests, read no webhook secret, and write no state. Real send requires `--allow-send` and the secret.
+
+Delivery state lives in `.prof/notifications.sqlite3`. Use the same `--data-dir` for send and status, and preserve it across retries. IDs are unique within that directory. The database stores only the ID, approval digest and state. Message text and secrets stay out of it.
+
+### Check delivery state
+
+A delivery is recorded as `unknown` before the request starts. Repeating the same ID and digest never sends again, including after a crash, timeout or rejected request. A different digest conflicts.
+
+| State | Meaning |
+| --- | --- |
+| `delivered` | Slack returned a successful response with `ok`. |
+| `rejected` | Slack returned an unsuccessful HTTP response. |
+| `unknown` | The request is pending, a transport failure occurred, or a successful response was unclear. |
+
+Unconfirmed delivery exits nonzero. There is no automatic retry, including for HTTP 429.
+
+Before authorizing a new request ID, inspect Slack and follow its retry guidance. Duplicate prevention applies only within one state directory and request ID. Separate directories or IDs can send duplicates. Delivery has no end-to-end exactly-once guarantee.
 
 ## W&B and MLflow
 
-`integrations/export_metrics.py` accepts a single Run JSON object and copies only explicitly selected numeric summary metrics. It never copies arguments, context, profile/source data, evidence, or the original name. Provide an export alias and project name explicitly. Each real export creates a new local run; re-running creates another run.
+`integrations/export_metrics.py` accepts a single Run JSON object and copies only explicitly selected numeric summary metrics. It never copies arguments, context, profile/source data, evidence, or the original name. Provide an export alias and project name explicitly. Each real export creates a new local run. Re-running creates another run.
 
-The standard-library dry run needs neither SDK nor credentials:
+### Preview selected metrics
+
+The standard-library dry run needs neither SDK nor credentials.
 
 ```sh
 python3 integrations/export_metrics.py wandb --input run.json \
-  --metric latency_ms --output-dir ./exports/wandb --name candidate --project demo --dry-run
+  --metric latency_ms --output-dir ./exports/wandb \
+  --name candidate --project demo --dry-run
 ```
 
-Install only the SDK you choose in a virtual environment (`pip install wandb` or `pip install mlflow`). Removing `--dry-run` creates local output. W&B is forced to `mode='offline'` with code and Git collection disabled. MLflow uses an explicit local `file:` store, ignoring any ambient tracking-server URI. No account access, cloud upload, synchronization or automatic import back into Baseline Profiler is provided. A future manual W&B sync is a separate external action and may send SDK metadata in addition to these metrics.
+The result reports `mode: "dry_run"` and the selected metric names and values. It creates no output directory.
+
+### Write a local export
+
+Install your chosen SDK in a virtual environment with `pip install wandb` or `pip install mlflow`. Remove `--dry-run` to create local output.
+
+- W&B uses `mode='offline'` with code and Git collection disabled.
+- MLflow uses an explicit local `file:` store and ignores any ambient tracking-server URI.
+- The script provides no account access, cloud upload, synchronization, or automatic import back into Baseline Profiler.
+
+A later manual W&B sync is a separate external action. It may send SDK metadata in addition to the selected metrics.
 
 ```sh
 python3 integrations/export_metrics.py mlflow --input run.json \
-  --metric latency_ms --metric accuracy --output-dir ./exports/mlflow --name candidate --project demo
+  --metric latency_ms --metric accuracy --output-dir ./exports/mlflow \
+  --name candidate --project demo
 ```
 
-Tests use SDK doubles and never contact Slack, W&B or MLflow services:
+## Offline checks
+
+Tests use SDK doubles and never contact Slack, W&B, or MLflow services.
 
 ```sh
 python3 -m unittest discover -s integrations -p 'test_*.py'

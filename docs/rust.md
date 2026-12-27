@@ -1,10 +1,20 @@
 # Record a Rust program
 
-Use `prof cargo run --release` for an existing project or the [SDK](#add-the-local-crate) for explicit intervals, metrics and async tasks. Both produce recordings for the [standalone viewer](https://iamtatsuki05.github.io/baseline-profiler/baseline-profiler.html) and CLI.
+Choose a capture method for your project. Open its recordings with the
+[standalone viewer](https://iamtatsuki05.github.io/baseline-profiler/baseline-profiler.html)
+and CLI.
+
+| Method | Source changes | Use it for |
+| --- | --- | --- |
+| [Cargo capture](#trace-a-cargo-project-without-editing-source) | None | Native function calls in an existing project. |
+| [Rust SDK](#add-the-local-crate) | Add the local crate and recording calls. | Selected intervals, metrics, and arguments. |
+| [Automatic SDK hooks](#trace-functions-and-async-tasks) | Enable `auto` and annotate functions or modules. | Function intervals and logical async task lifetimes. |
 
 ## Trace a Cargo project without editing source
 
-Run the [built CLI](quickstart.md) in an existing Cargo project. No profiler dependency, attribute or source change is required.
+Check the [toolchain requirements](#toolchain), then run the [built CLI](quickstart.md)
+in your Cargo project. No profiler dependency is needed.
+Use a new output path for each recording.
 
 ```sh
 prof cargo run --release
@@ -12,16 +22,28 @@ prof view --input prof-run.json
 prof hotspots --input prof-run.json --json
 ```
 
-Cargo builds a native executable with entry and exit hooks in the target and its source-built Rust dependencies. The first build compiles a separate copy under the Cargo target directory in `prof/`. Subsequent runs reuse the instrumented build. Cargo can create or update its lockfile as usual. Pass `--locked` after `run` to require an existing lockfile. The recorded wall time covers the application process, excluding the build, symbol resolution and report generation.
+Cargo builds a native executable with entry and exit hooks in the target and its
+source-built Rust dependencies. The first build creates a separate copy under
+`prof/` in the Cargo target directory. Subsequent runs reuse that build.
 
-Put profiler options before `run`. Cargo accepts its own options after `run` and forwards everything after `--` to the application. Use a new output path for each run.
+Cargo can create or update its lockfile. Pass `--locked` after `run` to require
+an existing lockfile. Recorded wall time covers the application process.
+It excludes the build, symbol resolution, and report generation.
+
+Put profiler options before `run`. Cargo accepts its own options after `run` and forwards everything after `--` to the application.
 
 ```sh
-prof cargo --include-dependencies --output api.json run --release --bin api -- --port 9000
-prof cargo --no-source --no-system --max-events 5000 --output small.json run --release
+prof cargo --include-dependencies --output api.json \
+  run --release --bin api -- --port 9000
+prof cargo --no-source --no-system --max-events 5000 \
+  --output small.json run --release
 ```
 
-Select **Profile** to open the captured Rust main function when available. In **Calls**, search for a crate or function, then use **Jump** for the nested interval. Locations identify the function entry reported by the symbolizer. The label `<no line info>` marks an unresolved location. Its schema-required line value is a placeholder.
+- Select **Profile** to open the captured Rust main function when available.
+- In **Calls**, search for a crate or function, then use **Jump** for the nested interval.
+
+Locations identify the function entry reported by the symbolizer. `<no line info>`
+marks an unresolved location whose schema-required line value is a placeholder.
 
 ### Explicit experiment metadata
 
@@ -45,32 +67,38 @@ arguments or environment variables are inferred or saved as metadata.
 
 ### Long runs
 
-The same command works for short and long runs. Use `prof hotspots --input prof-run.json --json` to inspect function totals. In the viewer, select a row in **Hotspots** to open its source even if the timeline no longer contains that call.
+Use `prof hotspots --input prof-run.json --json` to inspect function totals.
+Select a **Hotspots** row in the viewer to open its source, even if the timeline
+no longer contains that call.
 
-The default timeline budget is 20,000 calls. Set `--max-events` before `run` to choose 1 through 100,000. When the run fits, every observed entry is retained. Otherwise the recorder keeps the first and latest intervals and thins blocks of calls in between. The recorder mixes block indices to reduce periodic bias and prioritizes a completed interval with the largest self time after the initial range when the middle budget permits. A budget of one keeps only the last entry. These selections illustrate the call tree and are unsuitable for estimating frequency. Increasing the budget does not change what gets counted.
+The default timeline budget is 20,000 calls. Set `--max-events` before `run` to choose 1 through 100,000.
+
+When the run fits, every observed entry is retained. Otherwise the recorder keeps the first and latest intervals and thins blocks of calls in between. Mixed block indices reduce periodic bias. When the middle budget permits, it prioritizes the completed interval with the largest self time after the initial range. A budget of one keeps only the last entry.
+
+These selections illustrate the call tree and are unsuitable for estimating frequency. Increasing the budget does not change what gets counted.
 
 ```sh
 prof cargo --max-events 5000 --output long.json run --release
 prof hotspots --input long.json --limit 30 --json
 ```
 
-Check `capture_counts.lost_transitions` for actual recording loss and `incomplete_calls` for open calls at shutdown. A nonzero `profile.dropped` can also reflect timeline compaction. See [recording fields](data-format.md#continuous-cargo-traces).
+Check `capture_counts.lost_transitions` for actual recording loss and `incomplete_calls` for open calls at shutdown. A nonzero `profile.dropped` can also reflect timeline compaction. See [recording fields](data-format.md#whole-run-function-totals).
 
-One reader drains eight shared queues of 32,768 transitions each. The queues reserve about 6 MiB in total. A thread gets a recording-local ID on its first instrumented call. A new thread gets a new ID even if the operating system reuses a previous handle. Each thread always writes to the same queue. Threads that share a queue keep their own stacks. On Linux x86-64 and macOS on Apple silicon, the thread that initializes the probe has a dedicated queue. The other seven queues handle the remaining threads. On Linux each row has a bit that changes when the queue wraps, so readers can distinguish a new record from a previous lap without clearing each row. The dedicated queue writes 16 bytes per transition. Other queues also write the thread ID. The reader converts absolute clock ticks to nanoseconds before subtracting the run origin. The timeline uses start times to keep the earliest and latest calls even when queues drain out of order.
-
-Memory also depends on the number of distinct functions and threads, the depth of active stacks and the timeline budget. A full queue slows producers until the reader catches up. The run metrics `native_queue_waits` and `native_queue_wait_ns` count waits and their total nanoseconds across producers. Exit timestamps are taken before waiting. A wait inside a child can still affect the parent's timing, and waits on multiple threads can overlap. Do not subtract the total from wall time. If a full buffer stops draining for two seconds, the profiler stops collecting and reports a failed capture. The target can continue without waiting indefinitely.
-
-On Linux, the recorder reads `CLOCK_MONOTONIC` at every instrumented boundary. When a queue is full on Linux x86-64, the producer briefly polls for progress after yielding before checking the stall deadline. This preserves the timestamps of individual calls. The [clock study](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/native/clocks) compares hardware counters and the effect of reading a clock twice per call. The [per-CPU recalibration study](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/native/clocks/periodic) measured clock agreement on three Xeon models. Frequent updates improved agreement with the system clock. The million-call loop still exceeded 10% overhead.
-
-The [clock and queue benchmark](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/native/transport) compares full capture under different call rates. The [Linux measurements](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/native/linux) include the cost of starting Cargo and resolving symbols. See the [native benchmark](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/native) for a comparison on source search, Markdown rendering and a million-call loop. The [reader measurements](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/native/reader) distinguish time inside the target from end-to-end command latency on Linux and macOS. The [GPT-2 benchmark](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/gpu/torch-2.15) covers Rust inference and training on a Linux GPU with PyTorch 2.15 and CUDA 13.2.
+For memory use, backpressure and the cost of tracing, see [recorder details](#recorder-details).
 
 ### Source and privacy
 
-Function labels and available line numbers include dependencies by default. Snapshots cover observed Rust files in the workspace, including local dependencies under that root. Use `--include-dependencies` to include observed Rust source from the local Cargo registry too. Snapshots are limited to 128 KiB per file and 512 KiB total. `--no-source` omits all bodies. Review snapshots before sharing. The CLI stores the result locally and refuses to overwrite an existing recording. The [server profile limit](cli-server.md#import-sizes) defaults to 4 MiB. A large function summary alone can exceed this limit. Use the offline viewer for such recordings. The inspection CLI accepts files up to 64 MiB.
+Function labels and available line numbers include dependencies by default. Snapshots cover observed Rust files in the workspace, including local dependencies under that root. Use `--include-dependencies` to include observed Rust source from the local Cargo registry too.
+
+Snapshots are limited to 128 KiB per file and 512 KiB total. `--no-source` omits all bodies. Review snapshots before sharing. The CLI stores the result locally and refuses to overwrite an existing recording.
+
+The [server profile limit](cli-server.md#import-sizes) defaults to 4 MiB. A large function summary alone can exceed this limit. Use the offline viewer for such recordings. The inspection CLI accepts files up to 64 MiB.
 
 ### Toolchain
 
-Use Rust 1.100.1 with LLVM 23 as tested here. The [additional LLVM passes](https://doc.rust-lang.org/rustc/codegen-options/index.html#passes) used for tracing depend on the compiler version. Other toolchains may reject these flags. The command checks inherited Cargo settings and rejects unsupported compiler, wrapper, runner and target overrides. It manages the host target, target directory, compiler wrapper and [Cargo runner](https://doc.rust-lang.org/cargo/reference/config.html#targettriplerunner). Use a native project without custom wrappers, runners or cross compilation.
+Use Rust 1.100.1 with LLVM 23 as tested here. The [additional LLVM passes](https://doc.rust-lang.org/rustc/codegen-options/index.html#passes) used for tracing depend on the compiler version. Other toolchains may reject these flags.
+
+The command checks inherited Cargo settings and rejects unsupported compiler, wrapper, runner and target overrides. It manages the host target, target directory, compiler wrapper and [Cargo runner](https://doc.rust-lang.org/cargo/reference/config.html#targettuplerunner). Use a native project without custom wrappers, runners or cross compilation.
 
 - macOS needs Xcode Command Line Tools with `atos`. The runner starts `atos` during execution and sends the recorded addresses through one pipe after capture. See the [symbol resolution measurements](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/native/hardware/resolve).
 - Linux GNU needs binutils with `addr2line` and `readelf`.
@@ -114,9 +142,22 @@ fn main() -> std::io::Result<()> {
 }
 ```
 
-Keep the returned guard in a named variable. `let _ = run.span("read")?;` drops it immediately. Nested guards must close in reverse order. The recorder measures elapsed wall time, including waits and instrumentation. Do not hold a span guard across `.await`. The default recorder uses one logical thread.
+- Keep the returned guard in a named variable. `let _ = run.span("read")?;` drops it immediately.
+- Close nested guards in reverse order.
+- Do not hold a span guard across `.await`.
 
-To attach the source for a file, call `run.source(include_str!("main.rs"))?;` once in that file. This embeds its contents in the binary and recording. By default only compiler-provided file labels and line numbers are recorded. Absolute paths and parent-relative paths are reduced to the filename. Distinct files that reduce to the same label produce an error. Review explicitly supplied source, arguments and metrics before sharing.
+The default recorder uses one logical thread and measures elapsed wall time,
+including waits and instrumentation.
+
+### Attach source
+
+Call `run.source(include_str!("main.rs"))?;` once in a file to embed its contents
+in the binary and recording. By default, only compiler-provided file labels and
+line numbers are recorded.
+
+Absolute paths and parent-relative paths are reduced to the filename. Distinct
+files that reduce to the same label produce an error. Review explicitly supplied
+source, arguments, and metrics before sharing.
 
 ## Inspect the result
 
@@ -158,7 +199,8 @@ Two workers load different ranges and return a combined total of 2,080. The reco
 The default recorder remains synchronous. The `auto` feature adds runtime-independent future tracking. To instrument ordinary functions too, add the companion procedural macro. The following assumes a neighboring checkout.
 
 ```sh
-cargo add --path ../baseline-profiler/crates/baseline-profiler --features auto
+cargo add --path ../baseline-profiler/crates/baseline-profiler \
+  --features auto
 cargo add --path ../baseline-profiler/crates/baseline-profiler-macros
 ```
 
@@ -187,7 +229,11 @@ fn main() -> std::io::Result<()> {
 }
 ```
 
-For a file tree, replace the entry module declaration `mod report;` with the following. A single invocation walks ordinary child modules on disk, including `child.rs` and `child/mod.rs`. There is no need to annotate each function.
+#### Instrument a file tree
+
+Replace the entry module declaration `mod report;` with the following to instrument
+a file tree. One invocation walks ordinary child modules on disk, including
+`child.rs` and `child/mod.rs`, without per-function attributes.
 
 ```rust
 mod report {
@@ -197,11 +243,23 @@ mod report {
 
 Paths are relative to the consuming crate. To include a known file in the source pane, call `run.source_named("src/report.rs", include_str!("report.rs"))?;` from `src/main.rs`. Supply each file explicitly. The default stores a file label and line number. The macro records the function definition line. Explicit spans record the call site.
 
-The transformation runs at compile time. It covers ordinary function bodies in the selected source tree, not dependencies, external binaries, closures, other macros' generated functions or `const fn`. For files using conditional external modules, file-level attributes or location-dependent macros, see the [macro limits](https://github.com/iamtatsuki05/baseline-profiler/tree/main/crates/baseline-profiler-macros). To remove the inactive hook entirely from a normal build, apply the attribute using your application's `cfg_attr` and gate the profiling entry point with the same application feature.
+#### Instrumentation limits
+
+The compile-time transformation covers ordinary function bodies in the selected
+source tree. It excludes dependencies, external binaries, closures, other macros'
+generated functions, and `const fn`.
+
+For conditional external modules, file-level attributes, or location-dependent
+macros, see the [macro limits](https://github.com/iamtatsuki05/baseline-profiler/tree/main/crates/baseline-profiler-macros).
+To remove the inactive hook from a normal build, apply the attribute with your
+application's `cfg_attr`. Gate the profiling entry point with the same feature.
 
 ### Track an async entry point
 
-Use `run.task` for a root future. It creates an owned wrapper that stays movable if the future is `Send`. Use `track_task` **inside the active task** where work is handed to an executor. For example, inside a Tokio runtime with a recorder named `run` and an instrumented async `load` function:
+Use `run.task` for a root future. Its owned wrapper stays movable if the future
+is `Send`. Use `track_task` **inside the active task** where work is handed to an
+executor. This example uses a Tokio runtime, a recorder named `run`, and an
+instrumented async `load` function.
 
 ```rust
 let answer = run.task("request", async {
@@ -209,7 +267,9 @@ let answer = run.task("request", async {
 })?.await?;
 ```
 
-An awaited instrumented `async fn` uses its caller's active context automatically. A detached spawn on another thread needs the wrapper to preserve that relationship. An unwrapped spawn cannot inherit the thread-local context. Wait for tracked tasks to finish or be dropped before calling `finish`. The recorder rejects a live future. Cancellation by dropping a pending wrapper is recorded, including wrappers dropped before their first poll. Panic reporting requires unwinding.
+An awaited instrumented `async fn` uses its caller's active context automatically. A detached spawn on another thread needs the wrapper to preserve that relationship. An unwrapped spawn cannot inherit the thread-local context.
+
+Wait for tracked tasks to finish or be dropped before calling `finish`. The recorder rejects a live future. Cancellation by dropping a pending wrapper is recorded, including wrappers dropped before their first poll. Panic reporting requires unwinding.
 
 ### Interpret time and cost
 
@@ -239,3 +299,33 @@ cancelled before their first poll. `profile.task_summary` contains `total_tasks`
 completed poll does not mean its task finished successfully. Only retained
 task and parent IDs are linked. Finish or cancel all tracked tasks before
 calling `finish`.
+
+## Recorder details
+
+### Memory and queue pressure
+
+The recorder reserves about 6 MiB for eight shared queues of 32,768 transitions.
+Threads have recording-local IDs and separate stacks, even when they share a
+queue. A new thread gets a new ID if the operating system reuses a handle.
+Linux x86-64 and macOS on Apple silicon dedicate one queue to the thread that
+initializes the probe. The other seven serve the remaining threads.
+
+Memory also depends on the number of distinct functions and threads, the depth of active stacks and the timeline budget.
+
+A full queue slows producers until the reader catches up. The run metrics `native_queue_waits` and `native_queue_wait_ns` count waits and their total nanoseconds across producers. Exit timestamps are taken before waiting. A wait inside a child can still affect the parent's timing, and waits on multiple threads can overlap. Do not subtract the total from wall time.
+
+If a full buffer stops draining for two seconds, the profiler stops collecting and reports a failed capture. The target can continue without waiting indefinitely.
+
+### Timing and benchmark references
+
+On Linux, the recorder reads `CLOCK_MONOTONIC` at every instrumented boundary. When a queue is full on Linux x86-64, the producer briefly polls for progress after yielding before checking the stall deadline. This preserves the timestamps of individual calls.
+
+The [clock study](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/native/clocks) compares hardware counters and the effect of reading a clock twice per call. The [per-CPU recalibration study](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/native/clocks/periodic) measured clock agreement on three Xeon models. Frequent updates improved agreement with the system clock. The million-call loop still exceeded 10% overhead.
+
+The benchmark reports cover different workloads and timing boundaries.
+
+- [Clock and queue benchmark](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/native/transport) compares full capture at different call rates.
+- [Linux measurements](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/native/linux) include Cargo startup and symbol resolution.
+- [Native benchmark](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/native) covers source search, Markdown rendering, and a million-call loop.
+- [Reader measurements](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/native/reader) separate target time from command latency on Linux and macOS.
+- [GPT-2 benchmark](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/gpu/torch-2.15) covers Rust inference and training on a Linux GPU with PyTorch 2.15 and CUDA 13.2.

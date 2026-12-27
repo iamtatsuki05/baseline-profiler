@@ -1,8 +1,8 @@
 # Baseline Profiler 0.1.0
 
-**Release preview · Unpublished**
+Unpublished release preview.
 
-This first release brings the Rust `prof` command, Python instrumentation and a local browser viewer into one installable package. [Explore an example](https://iamtatsuki05.github.io/baseline-profiler/demo/) without an account or model download.
+The 0.1.0 preview packages the Rust `prof` command, Python and Cargo capture, and a local browser viewer. [Explore an example](https://iamtatsuki05.github.io/baseline-profiler/demo/) without an account or model download.
 
 ## Follow a slow call
 
@@ -13,6 +13,8 @@ prof hotspots --input run.json --limit 5 --json
 ```
 
 The timeline shows nested Python calls. Select one to see its call site, jump to a recorded definition and inspect system measurements from the same period. The default `prof python` samples stacks. Add `@profile`, `span`, `argument` and `metric` to focus on particular regions and record comparison data.
+
+For Rust, run `prof cargo run --release` in a supported project. See [Rust recording](rust.md) for toolchain requirements, dependency coverage and the optional async SDK.
 
 ## Compare the work behind a result
 
@@ -29,6 +31,6 @@ If you used the earlier workspace prototype, [back up and migrate the stopped wo
 
 ## Measurement and privacy
 
-- Sampling can miss long native calls while the interpreter lock is held. Gaps do not establish idle time. Trace mode adds overhead and captures a bounded number of events. Use separate unprofiled measurements to evaluate speed.
+- Sampling can miss long native calls while the interpreter lock is held. Gaps do not establish idle time. Trace mode adds overhead. Its timeline is bounded, while whole-run summaries retain completed call totals. Use separate unprofiled measurements to evaluate speed.
 - NVIDIA counters have fixture coverage. Verification on multi-GPU hardware and a general overhead target are still outstanding.
 - Captures can include code. Pass `--no-source` before the script path to omit source bodies. Review names, arguments and metrics before sharing.

@@ -1,6 +1,6 @@
 # Run and profile format
 
-A run is a JSON object. The same fields describe imported results and captured programs. Server IDs and project membership are stored outside the run object.
+A run is a JSON object that describes an imported result or a captured program. Server IDs and project membership are stored outside the run object.
 
 ## Run
 
@@ -10,13 +10,13 @@ A run is a JSON object. The same fields describe imported results and captured p
 | `args` | object | Argument names mapped to strings, booleans, or numbers |
 | `metrics` | object | Metric names mapped to numbers |
 | `context` | object, optional | Private string metadata |
-| `status` | string, optional | Recorded execution status |
+| `status` | string, optional | `completed` and `succeeded` count as successful for [planning](agent.md#clone-a-configuration-grid) |
 | `profile` | object, optional | Private execution record |
 | `evidence` | object, optional | Private supporting records |
 
-`name`, `args`, and `metrics` are required. Metrics must not be empty. JSON does not allow `NaN` or infinity. Arguments are scalar values, not arrays or nested objects. Put structured records in `profile` or `evidence`.
+`name`, `args`, and `metrics` are required. Include at least one metric. Keep numeric arguments and measurements finite and in the range −9,007,199,254,740,991 to 9,007,199,254,740,991. Put structured records in `profile` or `evidence`.
 
-By default the API limits a profile and an evidence object to 4 MiB each, with a 16 MiB request limit. A server administrator can [increase the profile limit](cli-server.md#import-sizes) independently. Additional field validation applies at import. See the [server guide](cli-server.md) for request envelopes and error handling.
+The API defaults to 4 MiB each for profile and evidence objects and 16 MiB per request. A server administrator can [increase the profile limit](cli-server.md#import-sizes) independently. Additional field validation applies at import. See the [server guide](cli-server.md) for request envelopes and error handling.
 
 ## Profile schema 1
 
@@ -38,8 +38,6 @@ All fields in this example are required, even when their collections are empty.
 
 ### Events
 
-Each event has these fields:
-
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `id` | integer | Event identifier |
@@ -47,17 +45,22 @@ Each event has these fields:
 | `name` | string | Event name |
 | `file` | string | Call-site file label |
 | `line` | integer | One-based call-site line |
-| `start_ns` | number | Relative start time |
-| `duration_ns` | number | Recorded duration |
+| `start_ns` | nonnegative integer | Relative start time in nanoseconds |
+| `duration_ns` | nonnegative integer | Recorded duration in nanoseconds |
 | `thread` | integer | Recorded thread identifier |
 | `definition_file` | string, optional | Function-definition file label |
 | `definition_line` | integer, optional | One-based function-definition line |
+| `kind` | string, optional | `sample`, `trace`, or `span` |
+| `complete` | boolean, optional | `false` for an entry still open at capture end |
+| `task_id` | integer, optional | Associated [async task](#async-task-records) |
 
-A source label is not a path to fetch. `sources` maps recorded file labels to source text. Captures made with `--no-source` omit source bodies. An event can still identify its file and line without an embedded body.
+`sources` maps recorded file labels to embedded source text. Source labels do not authorize file access. Captures made with `--no-source` omit source bodies. Events can still identify their file and line.
 
-### Continuous Cargo traces
+<a id="continuous-cargo-traces"></a>
 
-Cargo, Python trace and explicit spans, and the continuous Rust SDK can attach `profile.summary`. The viewer and [inspection CLI](inspect.md#continuous-rust-captures) read older captures without a summary using only their saved events.
+### Whole-run function totals
+
+Cargo traces, Python traces and spans, and continuous Rust SDK recordings can include `profile.summary`. The viewer and [inspection CLI](inspect.md#whole-run-summaries) read older captures without a summary using only their saved events.
 
 - `total_calls` counts observed entries. `incomplete_calls` counts entries still open when capture ended. `threads` counts distinct observed thread identifiers.
 - `functions` groups completed calls by `name`, `file` and `line`. Each row contains `recorded_count`, `inclusive_ns` and `self_ns`. Self time excludes direct child intervals on the same thread. Concurrent and recursive inclusive times overlap.
@@ -69,18 +72,15 @@ Cargo, Python trace and explicit spans, and the continuous Rust SDK can attach `
 
 Python `sample_summary.total_frames` counts observed stack frames. Each function row contains `name`, `file`, `line` and `recorded_count`. A recursive frame can occur multiple times in one observation. The sampling timestamp count refers to observation ticks. Neither field measures elapsed function time.
 
-A Python sample capture (`mode: "sample"`, `collector: "python-current-frames"`)
-may additionally contain `span_summary` when explicit spans were entered. Its
-fields have the same contract as `summary`: `total_calls`, `incomplete_calls`,
-`threads`, `lost_transitions`, and `functions` with completed `recorded_count`,
-`inclusive_ns`, and `self_ns`. Function keys use the recorded name, source label,
-and definition line; labels do not authorize reading local paths. Completed
-function counts plus incomplete calls equal total calls. Retained `kind: "span"`
-counts, incomplete counts, and distinct span threads cannot exceed these totals.
-Samples are excluded from these checks and durations. Event timestamps stay
-within `duration_ns`. Both summaries survive timeline compaction independently;
-`summary` and `span_summary` cannot coexist. Older captures without
-`span_summary` remain readable but have no recoverable whole-run span totals.
+A Python sample capture with `mode: "sample"` and `collector: "python-current-frames"` can also contain `span_summary` for explicit spans.
+
+- `span_summary` uses the same fields as `summary`. Function rows contain `recorded_count`, `inclusive_ns`, and `self_ns` for completed spans.
+- Function keys use the recorded name, source label, and definition line. Source labels do not authorize file access.
+- Completed function counts plus `incomplete_calls` equal `total_calls`. Retained span counts, incomplete counts, and distinct span threads cannot exceed the corresponding totals.
+- Samples are excluded from span counts and durations. Event timestamps stay within `duration_ns`.
+- `sample_summary` and `span_summary` survive timeline compaction independently. `summary` and `span_summary` cannot coexist.
+
+Older captures without `span_summary` remain readable. Whole-run span totals cannot be recovered from their retained events alone.
 
 For continuous Rust SDK runs, `task_summary.total_tasks` equals `completed + cancelled + panicked` across all recorded tasks. The retained task list can be shorter. The function summary counts execution intervals, including individual future polls.
 
@@ -97,31 +97,30 @@ Each series has a `name`, `unit`, `device`, and `points`. Each point is a two-el
 }
 ```
 
-This is a format example, not a prescribed sensor name or measured result. A missing series means there is no recorded series. It is not a zero measurement.
+Sensor names and values depend on the collector. A missing series means no series was recorded. It does not mean a zero measurement.
+
+A compacted series can include `point_limit_reached` and `sampling_stride`. A stride of 8 retains every eighth observation and can also keep the latest point. Series compaction is independent of event loss.
 
 ### GPU collection status
 
-Linux system monitoring adds optional `profile.gpu_observation`. Older records,
-non-Linux captures, and captures without system monitoring omit it. It is also
-omitted if no query completed by the profile end or the bounded internal history
-cannot reconstruct the requested window exactly.
+Linux system monitoring can add `profile.gpu_observation`. The field is omitted in these cases.
 
-- `status`: `available` after valid observations, `retrying` after a transient
-  failure, or `unavailable` when the executable is missing or cannot be executed.
-  This is the state of the last query completed by the inclusive profile end;
-  retries end when capture stops. An already known state from before profile
-  start carries into the window; later query outcomes are excluded.
-- `last_success_ns`: optional timestamp of the latest retained GPU sample,
-  relative to profile origin and no later than `duration_ns`. Omitted when no
-  successful observation is retained. Failures never create zero-valued samples.
-- `error_count`: failed queries completing within the inclusive profile start/end
-  window, including failures before recovery but excluding pre-start failures.
-- `reason`: optional fixed category `missing_tool`, `permission_denied`,
-  `query_failed`, `timeout`, or `invalid_output`; cleared after recovery.
+- The capture uses another operating system or has no system monitoring.
+- No query completed by the profile end.
+- The bounded internal history cannot reconstruct the requested window exactly.
 
-The status contains no raw command output, paths, or hardware identifiers.
-Like the rest of `profile`, it is excluded from public share snapshots.
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `status` | string | `available` after valid observations, `retrying` after a transient failure, or `unavailable` when the executable is missing or cannot run |
+| `last_success_ns` | integer, optional | Latest retained GPU sample time relative to the profile origin, no later than `duration_ns` |
+| `error_count` | integer | Failed queries that completed within the inclusive profile window |
+| `reason` | string, optional | `missing_tool`, `permission_denied`, `query_failed`, `timeout`, or `invalid_output`. Cleared after recovery |
 
+`status` reflects the last query completed by the inclusive profile end. A known state from before the profile start carries into the window. Later outcomes are excluded, and retries stop when capture stops.
+
+`last_success_ns` is omitted when no successful observation is retained. Failed queries never create zero-valued samples. `error_count` includes failures before recovery and excludes failures before the profile start.
+
+The status contains no raw command output, paths, or hardware identifiers. Like the rest of `profile`, it is excluded from public share snapshots. Older records remain readable without it.
 
 ### Question-answering records
 
@@ -129,9 +128,9 @@ An optional `qa` object holds an `examples` array. Each example contains `id`, `
 
 `gold` is an array of `[start, end]` annotated answer spans. Each window contains `start`, `end`, `answer_start`, `answer_end`, and `score`. There is one saved best answer candidate per window.
 
-All text offsets count Unicode code points and use half-open intervals: the start is included and the end is excluded. They are not UTF-8 byte offsets or JavaScript UTF-16 indices.
+All text offsets count Unicode code points in half-open intervals, including the start and excluding the end. Convert offsets before indexing UTF-8 bytes or JavaScript UTF-16 strings.
 
-For a retained set of windows, the highest score wins. Ties use the original window order. Replaying a prefix uses stored candidates, not new model inference. The record does not imply a measured duration for every prefix.
+For a retained set of windows, the highest score wins. Ties use the original window order. Replaying a prefix selects among stored candidates without new model inference. The record does not imply a measured duration for every prefix.
 
 ## Privacy
 
@@ -141,6 +140,11 @@ These boundaries do not sanitize a local JSON file. Review source bodies, questi
 
 ## Async task records
 
-An instrumented Rust run can add `profile.tasks` and an event's optional `task_id`. Old recordings remain valid without them. A task has an integer `id`, nullable parent task ID `parent`, a `name`, `file`, one-based `line`, `start_ns`, `duration_ns`, `busy_ns`, `polls` and `state` (`completed`, `cancelled` or `panicked`). All times use the profile's monotonic clock. `busy_ns` sums inclusive poll time and cannot exceed task duration.
+An instrumented Rust run can add `profile.tasks` and an event's optional `task_id`. Old recordings remain valid without them. Each task contains these fields.
+
+- An integer `id` and nullable parent task ID `parent`.
+- A `name`, `file`, and one-based `line`.
+- `start_ns`, `duration_ns`, and `busy_ns` on the profile's monotonic clock. `busy_ns` sums inclusive poll time and cannot exceed task duration.
+- `polls` and `state` (`completed`, `cancelled`, or `panicked`).
 
 Task parentage is distinct from event parentage. A spawned child may outlive its creator. Each poll that fits the event budget has its own span on the executing thread. Nested synchronous calls carry the active task ID. Cancellation before the first poll produces a task with zero polls and no event. Missing intervals and periods outside polls do not imply idle CPU time.

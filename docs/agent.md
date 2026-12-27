@@ -1,20 +1,67 @@
 # Local comparison and agent workflow
 
-These commands read local JSON and never launch workloads, call a model, reserve budget, publish data, or send notifications. Output is JSON (also when `--json` is omitted). Files containing profiles, source or evidence remain private local artifacts.
+Comparison, planning, handoff, verification and replay operate on local files. They return JSON without launching jobs, reserving budget or sending notifications.
+
+Use [comparison and filters](#compare-and-filter) to explore results, [a configuration grid](#clone-a-configuration-grid) to find unrun settings, and [handoff and verification](#handoff-next-and-verify) to evaluate fixed confirmation pairs.
 
 ## Compare and filter
 
+Start with the bundled batch records. This command needs no server.
+
 ```sh
-prof compare --input runs.json --x args.pool_size --y metrics.p95_ms --where 'args.concurrency=64 metrics.p95_ms<100' --json
-prof compare --input runs.json --x args.pool_size --y metrics.req_s --where='--pool-size 12' --json
+prof compare --input examples/image-batch.json \
+  --x args.workers --y metrics.elapsed_s \
+  --where 'args.quality=80' --json
+```
+
+The result contains five points. Use their `id` values for `prof diff`.
+
+### Compare two captures
+
+A local file can hold one run or a JSON array. To keep server IDs and project membership, start a [workspace](quickstart.md#start-a-local-server), [authenticate](cli-server.md#connection-and-output) and [create a project and group](cli-server.md#create-a-destination). Substitute their numeric IDs below. Use a new file for each export.
+
+**Before importing**, check the contents and server address. The commands below send the full recordings, including any captured source, to that server.
+
+```sh
+prof import base.json --project 1 --group 1 --json
+prof import candidate.json --project 1 --group 1 --json
+prof export --project 1 --json > runs.json
+```
+
+The following examples assume API runs with `pool_size`, `concurrency`, `p95_ms` and `req_s`. Replace `41,42` with the IDs returned by your server. Keep exports private.
+
+```sh
+prof compare --input runs.json \
+  --x args.pool_size --y metrics.p95_ms \
+  --where 'args.concurrency=64 metrics.p95_ms<100' --json
+prof compare --input runs.json \
+  --x args.pool_size --y metrics.req_s \
+  --where='--pool-size 12' --json
 prof diff --input runs.json --runs 41,42 --json
 ```
 
-Input accepts one Run, an array of Runs, a `runs` wrapper, a complete `prof export --json` response, or server rows containing `id`, `project`, `group` and `run`. Pass `--input -` to read standard input. Plain Run IDs are `R` followed by the SHA-256 digest of their canonical JSON content. Server IDs are preserved as strings. Duplicate JSON object keys are rejected. Numbers must fit the shared finite binary64 display range (absolute value at most 9,007,199,254,740,991). Duplicate IDs are rejected, including exact duplicate plain Runs; give repeated measurements distinct names or server IDs. Changing a plain Run produces a new ID. A display name is never used as identity.
+### Input and identity
 
-The filter uses JSON scalar values. `args.chunk=32` and `args.chunk="32"` select different types. Quoted strings can contain spaces and JSON escapes. Conditions separated by whitespace are ANDed. Operators are `=`, `!=`, `<`, `<=`, `>`, `>=`. Ordering requires numbers. Missing values never match, including `!=`. An unqualified key must resolve uniquely across args and metrics. Hyphen/underscore aliases are accepted only when unambiguous; use the exact namespace-qualified key for collisions. `--pool-size 12` is shorthand for `args.pool_size=12`. Invalid syntax and unknown or ambiguous keys fail rather than broaden selection.
+| Input | ID |
+| --- | --- |
+| Run, array or `runs` wrapper | `R` plus the SHA-256 digest of each run's canonical JSON |
+| Complete `prof export --json` or server rows | Original server ID as a string |
 
-Comparison returns points, explicit excluded IDs and reasons, and `unverified`. It does not synthesize confidence intervals or profile events. `--runs` preserves the explicitly supplied order and restricts the input selection. Diff returns changed args, metrics and context values; missing fields are JSON null rather than zero.
+Use `--input -` for standard input. A name alone does not identify a run. Changing a plain run changes its ID. Give repeated measurements distinct names or server IDs. Duplicate JSON keys and duplicate IDs are rejected. Numbers must fit the [shared display range](data-format.md#run).
+
+### Filter rules
+
+- Use JSON values. `args.chunk=32` and `args.chunk="32"` select different types. Quoted strings support spaces and JSON escapes.
+- Separate conditions with whitespace to require all of them. Use `=` or `!=` for equality and `<`, `<=`, `>` or `>=` for numbers. Missing values never match, including `!=`.
+- `--pool-size 12` abbreviates `args.pool_size=12`. Hyphen and underscore aliases must be unambiguous. Qualify names with `args.` or `metrics.` to resolve collisions. Invalid filters, unknown keys and ambiguous keys fail.
+
+### Read the result
+
+- `compare` returns points, excluded IDs with reasons, and `unverified`. It generates no confidence intervals or profile events.
+- `--runs` limits the selection and preserves the given order.
+- `diff` returns changed arguments, metrics and context. A missing value appears as JSON `null`.
+
+### Record comparison conditions
 
 Capture declared conditions with `prof python --metadata experiment.json app.py`
 or `prof cargo --metadata experiment.json run --release`. The shared
@@ -30,20 +77,44 @@ the existing server-row input shape as well as complete context.
 prof plan --input runs.json --base 41 --grid grid.json --json
 ```
 
-`grid.json` is an object such as `{"workers":[4,8,12],"quality":[80,90]}`. The command keeps every base argument outside the grid, deduplicates numeric equivalents while preserving string/number/bool types, and rejects more than 256 combinations before expansion. Each candidate is `succeeded`, `unrun`, or `retry_or_unresolved`. Records with capture status `completed` or existing status `succeeded` are successful. Only a successful record with matching project, all five context fields, and typed effective arguments can count as succeeded. Missing project or context never counts as prior success. The command does not generate an executable shell command because a summary record does not establish the original launch method.
+`grid.json` is an object such as `{"workers":[4,8,12],"quality":[80,90]}`, which requests six combinations. The command preserves base arguments outside the grid and deduplicates numeric equivalents. String, number, and bool types remain distinct. Grids exceeding 256 combinations are rejected before expansion.
+
+Each candidate has one of three states.
+
+| State | Meaning |
+| --- | --- |
+| `succeeded` | A matching successful record exists. |
+| `unrun` | No matching record exists. |
+| `retry_or_unresolved` | A matching record exists without confirmed success. |
+
+Only `completed` and `succeeded` count as successful statuses. A match also requires a project, all five context fields and the same typed arguments. Missing project or context prevents a success match.
+
+The command does not generate an executable shell command because a summary record does not establish the original launch method.
 
 ## Handoff, next and verify
 
+1. Select the base and candidate runs in that order.
+2. Freeze their conditions and confirmation policy with `handoff create`.
+3. Check the required run count with `next`.
+4. Collect the fixed confirmation pairs separately and save `comparison.json`.
+5. Run `verify` against the saved handoff and evidence.
+
 ```sh
-prof handoff create --input runs.json --runs 41,42 --metric metrics.p95_ms --policy policy.json --output handoff.json --json
+prof handoff create --input runs.json --runs 41,42 \
+  --metric metrics.p95_ms --policy policy.json \
+  --output handoff.json --json
 prof handoff show handoff.json --json
 prof next --handoff handoff.json --max-runs 1 --json
 prof verify --handoff handoff.json --comparison comparison.json --json
 ```
 
-Handoff snapshots the selected runs and their content digests. Its ID is stable for the same ordered selection and metric. Repeating creation with identical contents is idempotent; different content at the same path is rejected. The artifact is immutable, revision 1; new files use owner-only permissions on Unix. It can contain raw private args and profiles; it is not a public sharing format.
+### Freeze the handoff
 
-Create the handoff before measuring confirmation pairs. Without `--policy`, handoff is exploratory and verification remains `unverified`. A confirmation policy is:
+Handoff snapshots the selected runs and their content digests as an immutable revision 1 artifact. Its ID is stable for the same ordered selection and metric. Repeating creation with identical contents is idempotent. Different content at the same path is rejected.
+
+New files use owner-only permissions on Unix. They can contain raw private args and profiles and are not a public sharing format.
+
+Create the handoff before measuring confirmation pairs. Without `--policy`, the handoff is exploratory and verification remains `unverified`. Save this example as `policy.json` for a confirmation handoff.
 
 ```json
 {
@@ -59,15 +130,25 @@ Create the handoff before measuring confirmation pairs. Without `--policy`, hand
 }
 ```
 
-These values are explicit example choices, not universal defaults. The selected base and candidate args and contexts, metric definition, pair count, direction, threshold and interval method become part of the handoff content ID. Both source and argument changes are visible in the two fixed sides; no causal attribution to one change is implied.
+Set the policy for your experiment. The handoff content ID includes the selected base and candidate args and contexts, metric definition, pair count, direction, threshold, and interval method. Both source and argument changes remain visible, without implying causal attribution to one change.
 
-Before saving a confirmation handoff, the selected records must have nonempty projects and all five context fields, and positive finite values for the selected metric. Projects, target, input, environment and measurement conditions must match between sides. Arguments and `source_id` may differ. Invalid selections fail with the affected field and must be corrected before collecting measurements. `next` checks these conditions again for previously saved handoffs. Exploratory handoffs without a policy do not require these confirmation prerequisites.
+Before saving a confirmation handoff, check the selected records.
+
+- Each needs a nonempty project, all five context fields, and a positive finite value for the selected metric.
+- Projects, target, input, environment, and measurement conditions must match between sides.
+- Arguments and `source_id` may differ.
+
+Invalid selections fail with the affected field. Correct them before collecting measurements. `next` repeats these checks for saved handoffs. Exploratory handoffs without a policy do not require them.
 
 The frozen pair count must permit a finite interval at the requested confidence. For example, 95% confidence requires at least six pairs. Policies with two to five pairs are rejected before collection. The exact maximum coverage for `n` pairs is `1 - 2^(1-n)`.
 
-Next reports the full required run count (two per fixed pair), budget sufficiency and shortfall. It never reserves or consumes budget, changes pair counts, or starts jobs.
+### Check the run budget
 
-Verify accepts this evidence shape:
+`next` reports the full required run count, with two runs per fixed pair, plus budget sufficiency and shortfall. The example policy requires 40 runs, so `--max-runs 1` reports a shortfall of 39. The command never reserves or consumes budget, changes pair counts, or starts jobs.
+
+### Supply confirmation evidence
+
+`verify` accepts this evidence shape. The empty objects below mark fields you must fill.
 
 ```json
 {
@@ -89,19 +170,56 @@ Verify accepts this evidence shape:
 }
 ```
 
-Replace each empty `run` with its full measurement Run and each row's `metric_definition` with the frozen definition. Supply exactly the planned number of pairs in recorded order. Each row must reference the handoff ID as `plan_id`, match the corresponding fixed args and context, have a distinct confirmation ID (not an exploratory ID), and report successful completion. Both sides need matching output digests, the same project, target, input, environment and measurement conditions. Failed or missing measurements keep verification incomplete rather than being dropped from the denominator.
+Fill the evidence fields before verification.
+
+- Replace each empty `run` with its full measurement Run and each row's `metric_definition` with the frozen definition.
+- Supply exactly the planned number of pairs in recorded order.
+- Each row needs the handoff ID as `plan_id`, matching fixed args and context, a distinct confirmation ID unused in exploration, and successful completion.
+- Both sides need matching output digests, project, target, input, environment, and measurement conditions.
+
+Failed or missing measurements keep verification incomplete. They are not dropped from the denominator.
 
 Confirmation IDs use the same string representation as server-row IDs. For example, numeric `41` and string `"41"` identify the same recording. Only valid, nonempty IDs participate in duplicate and exploratory-ID checks. Missing or invalid IDs leave verification incomplete.
 
-Verify reports missing evidence, mismatches, each pair's relative improvement and a confidence interval for the population median. Missing fields are incomplete evidence. Supplied values that contradict the frozen conditions remain mismatches, even if other fields are missing. Arguments retain numeric equivalence, while context and metric definitions use exact JSON value equality. For metrics where lower is better, the rate is `(base - candidate)/base`. For metrics where higher is better, it is `(candidate - base)/base`.
+### Interpret verification
 
-At the decision boundary the comparison uses `base ± base * minimum_improvement` rounded once to binary64 with a fused multiply-add. If the candidate value changed and exactly matches this boundary, the reported improvement equals the threshold. For example, both 100 to 95 and 1 to 0.95 count as exactly 5% for a 5% threshold. Otherwise, if rounding puts the computed rate on or across the threshold despite the candidate being strictly on one side of the boundary, the reported rate is the nearest binary64 value above or below the threshold on that side. For example, 1 to 0.49999999999999994 reports the value immediately above 0.5 for a 50% lower-is-better threshold. The interval and verdict use these same reported rates; no tolerance applies to neighboring measurements. Unchanged measurements give zero improvement. Missing, nonpositive or nonfinite measurements, and rates that overflow either before or after this correction, have no usable rate.
+`prof verify` reports missing evidence, mismatches, each pair's relative improvement, and a confidence interval for the population median.
 
-The interval uses the narrowest symmetric bounds from exact binomial order statistics that meet the frozen confidence. It assumes independent confirmation pairs from the same population. It covers the population median improvement and makes no assumption of normally distributed rates. The preflight check rejects pair counts that cannot provide finite bounds at the requested confidence.
+- Missing fields are incomplete evidence. Contradictions with frozen conditions remain mismatches even when other fields are missing.
+- Arguments retain numeric equivalence. Context and metric definitions use exact JSON value equality.
+- Relative improvement is `(base - candidate)/base` when lower is better, or `(candidate - base)/base` when higher is better.
 
-When every required check passes, a lower interval bound strictly above the threshold yields `candidate`; an upper bound at or below it yields `no_gain`; a crossing interval yields `inconclusive`. Missing evidence is `unverified`, and incompatible conditions or output mismatch are `incomparable`. `adopted` remains false: this command supplies an evidence-based review recommendation and never changes code or deployment.
+#### Threshold precision
 
-**Verification scope:** the saved handoff provides a local immutable-by-command preregistration artifact and rejects accidental edits using its content ID. Record it before collection and retain the original artifact. Local files are not a trusted timestamp service: a user who rewrites records and recomputes IDs can forge chronology. The command checks supplied output digests and measurement definitions, not their authenticity; it does not rerun the domain output checker or verify independence of samples. Shared budget transactions and server-side handoff updates are not implemented. QA replay is a separate `prof qa` command.
+The decision boundary is `base ± base * minimum_improvement`, rounded once to binary64 with a fused multiply-add.
+
+- A changed candidate exactly on the boundary reports improvement equal to the threshold. Both 100 to 95 and 1 to 0.95 count as exactly 5% for a 5% threshold.
+- If rounding puts a rate on or across the threshold while the candidate is strictly on one side, the rate becomes the nearest binary64 value on that side of the threshold. For a 50% lower-is-better threshold, 1 to 0.49999999999999994 reports the value immediately above 0.5.
+- Unchanged measurements give zero improvement. Missing, nonpositive, or nonfinite measurements have no usable rate. Neither do rates that overflow before or after correction.
+
+The interval and verdict use these reported rates. No tolerance applies to neighboring measurements.
+
+#### Confidence interval and verdict
+
+The interval estimates the population median improvement from independent pairs in the same population. Rates can have a non-normal distribution. The method chooses the narrowest symmetric interval meeting the saved confidence using exact binomial order statistics. Preflight rejects pair counts that cannot give finite bounds.
+
+The verdict depends on evidence completeness, compatibility, and the interval.
+
+| Verdict | Condition |
+| --- | --- |
+| `candidate` | All checks pass and the lower interval bound is strictly above the threshold. |
+| `no_gain` | All checks pass and the upper bound is at or below the threshold. |
+| `inconclusive` | All checks pass and the interval crosses the threshold. |
+| `unverified` | Required evidence is missing and no supplied conditions conflict. |
+| `incomparable` | Supplied conditions conflict or output digests differ. |
+
+`adopted` remains false. The command supplies a review recommendation and never changes code or deployment.
+
+### Verification limits
+
+Save the original handoff before collecting evidence. The CLI refuses to replace it. The content ID detects accidental edits but provides no trusted timestamp. Someone who can rewrite the files and recompute IDs can also change the apparent order of events.
+
+`verify` compares the supplied output digests and measurement definitions. You must validate the outputs and the independence of the pairs separately. Budget and handoff files are local. See [QA replay](web.md#compare-recorded-answers) for an example of checking recorded predictions.
 
 ## Durable event replay
 
@@ -110,4 +228,8 @@ prof watch --input events.jsonl --after E81 --jsonl
 prof watch --input events.jsonl --follow --jsonl
 ```
 
-Each input line must be an event object with a unique nonempty string `id`. The first command emits existing events after the cursor and exits. `--follow` polls for append-only changes every 500 ms; stop with Ctrl-C. Unknown cursors, removed events or rewrites require resynchronization and fail explicitly. Empty lines are ignored. This reads an existing local log; it does not create a server event stream. Each output event is wrapped as `{"schema":1,"event":...}`.
+Each nonempty input line must be an event object with a unique nonempty string `id`. Empty lines are ignored. Output events use the wrapper `{"schema":1,"event":...}`.
+
+The first command emits existing events after the cursor and exits. `--follow` polls for append-only changes every 500 ms. Stop with Ctrl-C. Unknown cursors, removed events, or rewrites fail and require resynchronization.
+
+These commands read an existing local log. They do not create a server event stream.

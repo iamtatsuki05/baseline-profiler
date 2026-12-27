@@ -146,6 +146,10 @@ pre code {
   font-size: 0.9rem;
   line-height: 1.7;
 }
+pre code:not(.language-text) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 [role='main'] .table {
   --bs-table-bg: var(--page);
   --bs-table-color: var(--text);
@@ -175,9 +179,11 @@ footer {
   }
   .navbar .navbar-brand {
     font-size: 1.05rem;
+    margin-right: 0.5rem;
   }
   .navbar.fixed-top.bg-primary {
-    --bs-navbar-nav-link-padding-x: 0.29rem;
+    font-size: 0.875rem;
+    --bs-navbar-nav-link-padding-x: 0.25rem;
   }
 }
 @media (max-width: 767px) {
@@ -186,6 +192,15 @@ footer {
   }
   .bs-sidebar {
     margin-bottom: 0.8rem;
+  }
+  .bs-sidebar .navbar-toggler::after {
+    content: attr(title);
+    margin-inline-start: 0.5rem;
+    font-size: 0.9rem;
+  }
+  pre code {
+    padding: 0.9rem;
+    font-size: 0.82rem;
   }
   [role='main'] .table {
     display: block;

@@ -7,9 +7,9 @@
 <p align="center">
   <a href="https://iamtatsuki05.github.io/baseline-profiler/demo/"><strong>デモを試す</strong></a> ·
   <a href="https://iamtatsuki05.github.io/baseline-profiler/">プロジェクト</a> ·
-  <a href="https://iamtatsuki05.github.io/baseline-profiler/docs/">ドキュメント</a> ·
+  <a href="https://iamtatsuki05.github.io/baseline-profiler/docs/quickstart.ja.html">クイックスタート</a> ·
   <a href="https://iamtatsuki05.github.io/baseline-profiler/demo.mp4">動画</a> ·
-  <a href="docs/release-notes.md">リリースノート</a> ·
+  <a href="docs/release-notes.md">リリースノート（英語）</a> ·
   <a href="README.md">English</a>
 </p>
 <p align="center">
@@ -18,11 +18,13 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-246c54" alt="MIT License"></a>
 </p>
 
-**時間のかかった呼び出しを選び、Python のコードを開いて、実行ごとの処理の違いを調べられます。** ブラウザと Rust 製の `prof` コマンドは同じ JSON を読みます。エージェントにも、調べてほしい箇所をイベント ID で指定できます。
+Python と Rust の呼び出しを記録し、時間のかかった処理とソースコードを調べます。ブラウザと `prof` コマンドは同じ JSON を読みます。
 
-**Rust のプロジェクトでは、コードを変更せずに `prof cargo run --release` で計測できます。** [依存クレートを含む関数の呼び出し](docs/rust.md)を同じ画面で確認できます。長時間の実行でも、**Hotspots** には終了までに完了した呼び出しの集計が残ります。`--max-events` でタイムラインに残す件数を調整できます。非同期タスクの親子関係や独自の指標も記録する場合は、[Rust SDK](crates/baseline-profiler) をパス依存で追加してください。Python や Bun は不要です。crates.io ではまだ公開していません。
+- 画面を試すには、[バッチ処理のデモ](https://iamtatsuki05.github.io/baseline-profiler/demo/)で `make_csv` を選びます。
+- Python を計測するには、[手元で使う](#手元で使う)のコマンドを実行します。
+- Rust を計測するには、CLI のビルド後に対象プロジェクトで `prof cargo run --release` を実行します。[Rust の手順（英語）](docs/rust.md)で必要なツールチェーンと SDK を確認してください。
 
-### 実測データを開く
+## 実測データを開く
 
 | 例 | 試せること |
 | --- | --- |
@@ -35,9 +37,9 @@
 
 ## 手元で使う
 
-**0.1.0 はリリース準備中です。** PyPI には未公開です。macOS または Linux に Make、Rust、Bun 1.5.0、Python 3.9 以上を用意して、閲覧画面を組み込んだ CLI をビルドします。
+**0.1.0 はリリース準備中です。** PyPI と crates.io には未公開です。macOS または Linux に Make、Rust、Bun 1.5.0、Python 3.9 以上を用意して、閲覧画面を組み込んだ CLI をビルドします。
 
-Windows では [PowerShell から CLI をビルド](docs/windows.md)できます。記録の閲覧だけならブラウザで開けます。
+Windows では [PowerShell でのビルド手順（英語）](docs/windows.md)を参照してください。記録の閲覧にはブラウザだけで十分です。
 
 ```sh
 git clone https://github.com/iamtatsuki05/baseline-profiler
@@ -49,7 +51,9 @@ prof --trace python --output run.json python/examples/report.py
 prof view --input run.json
 ```
 
-`prof view` が表示する非公開 URL を開き、確認が終わったら Ctrl+C で停止します。CLI と Python SDK をまとめた wheel を作る方法は[配布手順](docs/releasing.md)にあります。
+`prof view` が表示する非公開 URL を開きます。**Profile** の **Calls** で `make_csv` を選び、記録されたソースコードを確認してください。確認が終わったら `Ctrl+C` で停止します。
+
+`run.json` は上書きされません。再計測には別の出力ファイル名を使ってください。詳しい操作は[クイックスタート](docs/quickstart.ja.md)、CLI と Python SDK をまとめた wheel の作成は[配布手順（英語）](docs/releasing.md)を参照してください。
 
 ## 計測方法を選ぶ
 
@@ -58,17 +62,21 @@ prof python --no-source --output sample.json app.py
 prof --trace python --include-dependencies --output trace.json app.py
 ```
 
-通常のサンプリングは、観測できた時点のスタックを記録します。Python のインタープリタロックを長時間保持するネイティブ処理は、観測できないことがあります。詳細トレースでは Python の各呼び出しを記録する分だけ負荷がかかります。高速化の判定には別途、計測を外した実行を使ってください。ソースには機密情報が含まれることがあります。[記録範囲](docs/capture.md)と[システム指標](docs/monitor.md)も参照してください。
+- **全体の傾向**を調べるにはサンプリングを使います。Python のインタープリタロックを長く保持するネイティブ処理は観測できないことがあります。
+- **関数ごとの時間**を調べるには `--trace` を付けます。速度の比較は別途、計測を外して行います。
+- **特定の処理**を測るには、次の例のように Python SDK を使います。`prof python` で起動するか、wheel を導入した環境で実行します。
 
-処理の一部だけを測る場合は、`prof python` で起動したスクリプトか、wheel を導入した環境から Python SDK を使います。
+ソースに機密情報がある場合は `--no-source` で記録から除外できます。[記録範囲（英語）](docs/capture.md)と[システム指標（英語）](docs/monitor.md)も参照してください。
 
 ```python
 from baseline_profiler import argument, metric, profile
+
 
 @profile
 def summarize(rows):
     metric("items", len(rows))
     return sum(rows)
+
 
 argument("batch_size", 32)
 print(summarize(range(32)))
@@ -79,10 +87,11 @@ print(summarize(range(32)))
 ```sh
 prof hotspots --input run.json --limit 5 --json
 prof calls --input run.json --json
+# prof calls で返されたイベント ID に 3 を置き換えます。
 prof explain --input run.json --event 3 --json
 ```
 
-イベント ID は実行ごとに異なります。調査中の記録から ID を選び、[呼び出し元・インポート先・システム指標](docs/inspect.md)を確認してください。[比較と検証の手順](docs/agent.md)では、調査の引き継ぎ、残りの計測予算の確認、変更前後を対にした実測結果の検証を扱います。
+[調査の手順（英語）](docs/inspect.md)に沿って、呼び出し元、インポート先の定義、システム指標を確認します。[実行の比較（英語）](docs/agent.md)では、調査の引き継ぎ、必要な実行回数の確認、変更前後の測定結果の検証を扱います。
 
 ## 非公開のワークスペースを使う
 
@@ -90,6 +99,8 @@ prof explain --input run.json --event 3 --json
 prof serve --data-dir .prof
 ```
 
-[ローカルの画面](http://127.0.0.1:8787/)を開き、ワークスペースに保存された管理キーで接続します。実行をプロジェクトやグループで整理でき、期限付きリンクでは選択した項目だけを共有できます。ソースやプロファイルは共有されません。初期設定では手元の端末からのみ接続できます。外部から利用する場合は[サーバー設定](docs/cli-server.md)を確認してください。
+[ローカルの画面](http://127.0.0.1:8787/)を開き、ワークスペースの管理キーで接続します。実行はプロジェクトやグループで整理できます。初期設定では手元の端末からのみ接続できます。外部から利用する場合は[サーバー設定（英語）](docs/cli-server.md)を確認してください。
 
-[外部連携](docs/integrations.md) · [質問応答の予備実験](research/qa/RESULTS.md) · [設計](docs/architecture.md) · [開発手順](CONTRIBUTING.md) · [MIT](LICENSE)
+期限付きリンクで共有するのは選んだ項目だけです。プロファイルやソースコードは含まれません。期限が切れるかリンクを無効にするまで、リンクを知っている人は誰でも閲覧できます。
+
+[外部連携（英語）](docs/integrations.md) · [質問応答の予備実験（英語）](research/qa/RESULTS.md) · [設計（英語）](docs/architecture.md) · [開発手順（英語）](CONTRIBUTING.md) · [MIT](LICENSE)

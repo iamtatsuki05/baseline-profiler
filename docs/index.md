@@ -2,27 +2,27 @@
 
 [Project](https://iamtatsuki05.github.io/baseline-profiler/) · [Live examples](https://iamtatsuki05.github.io/baseline-profiler/demo/) · [Release notes](release-notes.md)
 
-Baseline Profiler connects run metrics, recorded execution, source locations, and input-level evidence. Use the browser to explore a run and `prof` to work with the same records from a terminal.
+Record Python and Rust calls, jump to their source, and compare run metrics. The browser, the `prof` command and an agent can inspect the same JSON file.
 
 ## Start here
 
-Follow the [quick start](quickstart.md) to build the app and open a run without an account. The [Japanese quick start](quickstart.ja.md) follows the same steps.
+- **Try it in the browser.** Open the [batch demo](https://iamtatsuki05.github.io/baseline-profiler/demo/) and select `make_csv`.
+- **Record your own run.** Follow the [quick start](quickstart.md) or [日本語クイックスタート](quickstart.ja.md). For PowerShell, see [Windows](windows.md).
 
-The [browser guide](web.md) explains the views and selection controls. The [CLI and server guide](cli-server.md) covers persistent workspaces, authentication, imports, and sharing.
+Version 0.1.0 is in preparation. Use the source build until the packages are published.
 
 ## Record and investigate
 
-- [Capture a Python program](capture.md).
-- [Record a Rust program](rust.md).
-- [Inspect a saved profile](inspect.md).
-- [Record system measurements](monitor.md).
-- [Connect application code](integrations.md).
-- [Work with an agent](agent.md).
+| Task | Guide |
+| --- | --- |
+| Capture a program | [Python](capture.md) · [Rust and Cargo](rust.md) |
+| Relate calls to CPU, memory, I/O or GPU measurements | [System monitoring](monitor.md) |
+| Find a slow call and its source | [Browser](web.md) · [Terminal](inspect.md) |
+| Compare arguments and check a speedup | [Agent workflow](agent.md) |
+| Organize runs and share selected fields | [Server commands](cli-server.md) · [Integrations](integrations.md) |
 
-A profile explains what the recorder observed. Use separate, comparable measurements to decide whether a change improves performance. Missing data and a zero measurement have different meanings.
+Use separate unprofiled runs to judge speed changes. Treat a missing measurement as unknown.
 
 ## Understand the records
 
-The [run format](data-format.md) describes the JSON shared by producers and readers. The [architecture](architecture.md) explains the local-file and server paths, including the boundary around public shares.
-
-The [roadmap](roadmap.md) describes planned work and the evidence required before broader performance or compatibility claims.
+The [data format](data-format.md) defines the fields. The [architecture](architecture.md) describes local files, private workspaces and public snapshots. See the [roadmap](roadmap.md) for open questions.
