@@ -83,6 +83,15 @@ jobs:
         with:
           bun-version: '1.5.0'
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        id: py39
+        with:
+          python-version: '3.9.13'
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        id: py312
+        with:
+          python-version: '3.12.10'
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        id: py313
         with:
           python-version: '3.13.17'
       - name: Set up Rust
@@ -100,14 +109,25 @@ jobs:
           cargo test --locked --release
       - name: Verify Python capture and time-aligned Windows counters
         shell: pwsh
+        env:
+          PY39: ${{ steps.py39.outputs.python-path }}
+          PY312: ${{ steps.py312.outputs.python-path }}
+          PY313: ${{ steps.py313.outputs.python-path }}
         run: |
-          .\target\release\prof.exe --trace python --output run.json python/examples/workload.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $run = Get-Content -Raw run.json | ConvertFrom-Json
-          if ($run.metrics.score -ne 34590) { throw "Unexpected workload output" }
-          $memory = @($run.profile.series | Where-Object name -eq 'Memory total')
-          if ($memory.Count -ne 1 -or $memory[0].points.Count -lt 1) { throw "Host samples missing" }
-          .\target\release\prof.exe system --input run.json --json
+          foreach ($python in @($env:PY39, $env:PY312, $env:PY313)) {
+            & $python --version
+            $file = "capture-$([IO.Path]::GetRandomFileName()).json"
+            .\target\release\prof.exe --trace python --python $python --output $file python/examples/workload.py
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $run = Get-Content -Raw $file | ConvertFrom-Json
+            if ($run.metrics.score -ne 34590) { throw "Unexpected workload output" }
+            $memory = @($run.profile.series | Where-Object name -eq 'Memory total')
+            if ($memory.Count -ne 1 -or $memory[0].points.Count -lt 1) { throw "Host samples missing" }
+            $precise = @($run.profile.events | Where-Object { $_.duration_ns % 1000000 -ne 0 })
+            if (!$precise.Count) { throw "Python events only have millisecond precision" }
+            .\target\release\prof.exe system --input $file --json
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
       - name: Check Windows browser and workspace
         working-directory: web
         env:

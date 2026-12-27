@@ -44,4 +44,4 @@ With Python installed, you can also capture Python calls. Choose a private outpu
 & $prof hotspots --input .\run.json --json
 ```
 
-File permissions for exported runs follow Windows inheritance. The monitor aligns host and process observations with Python events using the Windows performance counter. Very short scripts may finish between samples. Use `--no-system` before the script path to disable collection. Linux-specific GPU and sensor queries do not run on Windows.
+File permissions for exported runs follow Windows inheritance. The monitor aligns host and process observations with Python events using the Windows performance counter. Python 3.9 pairs its process-relative performance clock with an absolute counter reading at capture startup. Python 3.10 and later provide a shared performance-counter origin directly. Very short scripts may finish between samples. Use `--no-system` before the script path to disable collection. Linux-specific GPU and sensor queries do not run on Windows.

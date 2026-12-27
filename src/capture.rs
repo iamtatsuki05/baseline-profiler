@@ -7,7 +7,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     process::Command,
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 #[derive(Args, Debug)]
@@ -63,7 +63,7 @@ pub(crate) fn scratch() -> Result<Scratch, Box<dyn Error>> {
 }
 
 #[cfg(unix)]
-pub(crate) fn monotonic_ns() -> u64 {
+pub(crate) fn monotonic_ns() -> std::io::Result<u64> {
     let mut stamp = libc::timespec {
         tv_sec: 0,
         tv_nsec: 0,
@@ -74,26 +74,41 @@ pub(crate) fn monotonic_ns() -> u64 {
     let clock = libc::CLOCK_MONOTONIC;
     // CPython's monotonic clock uses mach_absolute_time on macOS and CLOCK_MONOTONIC on Linux.
     if unsafe { libc::clock_gettime(clock, &mut stamp) } != 0 {
-        return 0;
+        return Err(std::io::Error::last_os_error());
     }
-    stamp.tv_sec as u64 * 1_000_000_000 + stamp.tv_nsec as u64
+    if stamp.tv_sec < 0 || !(0..1_000_000_000).contains(&stamp.tv_nsec) {
+        return Err(std::io::Error::other("invalid monotonic clock reading"));
+    }
+    (stamp.tv_sec as u64)
+        .checked_mul(1_000_000_000)
+        .and_then(|seconds| seconds.checked_add(stamp.tv_nsec as u64))
+        .ok_or_else(|| std::io::Error::other("monotonic clock exceeds nanosecond range"))
 }
 
 #[cfg(windows)]
-pub(crate) fn monotonic_ns() -> u64 {
+pub(crate) fn monotonic_ns() -> std::io::Result<u64> {
     use windows_sys::Win32::System::Performance::{
         QueryPerformanceCounter, QueryPerformanceFrequency,
     };
     let (mut ticks, mut frequency) = (0, 0);
-    // CPython's Windows monotonic clock uses the same counter. Scale before dividing.
+    // The embedded recorder uses this counter across Windows Python versions.
     if unsafe { QueryPerformanceFrequency(&mut frequency) } == 0
         || frequency <= 0
         || unsafe { QueryPerformanceCounter(&mut ticks) } == 0
         || ticks < 0
     {
-        return 0;
+        return Err(std::io::Error::other(
+            "failed to read monotonic performance counter",
+        ));
     }
-    (ticks as u128 * 1_000_000_000 / frequency as u128) as u64
+    u64::try_from(ticks as u128 * 1_000_000_000 / frequency as u128)
+        .map_err(|_| std::io::Error::other("monotonic clock exceeds nanosecond range"))
+}
+
+pub(crate) fn elapsed_ns(origin: u64) -> std::io::Result<u64> {
+    monotonic_ns()?
+        .checked_sub(origin)
+        .ok_or_else(|| std::io::Error::other("monotonic clock moved backwards"))
 }
 
 pub(crate) fn private_write(
@@ -160,8 +175,19 @@ pub fn run(args: CaptureArgs, trace: bool) -> Result<i32, Box<dyn Error>> {
         if trace { "trace" } else { "sample" },
         args.output.display()
     );
-    let clock_origin = monotonic_ns();
-    let origin = Instant::now();
+    let clock_origin = if args.no_system {
+        None
+    } else {
+        match monotonic_ns() {
+            Ok(origin) => Some(origin),
+            Err(error) => {
+                eprintln!(
+                    "prof: system series omitted because the monotonic clock failed: {error}"
+                );
+                None
+            }
+        }
+    };
     #[cfg(unix)]
     let signal_streams = if tokio::runtime::Handle::try_current().is_ok() {
         Some((
@@ -178,11 +204,7 @@ pub fn run(args: CaptureArgs, trace: bool) -> Result<i32, Box<dyn Error>> {
         .args(&args.command[1..])
         .env("BASELINE_PROFILER_CONFIG", config.to_string())
         .spawn()?;
-    let monitor = if args.no_system {
-        None
-    } else {
-        Some(crate::monitor::start(child.id(), origin))
-    };
+    let monitor = clock_origin.map(|origin| crate::monitor::start(child.id(), origin));
     #[cfg(unix)]
     let signals = if let Ok(runtime) = tokio::runtime::Handle::try_current() {
         let pid = child.id() as libc::pid_t;
@@ -236,11 +258,11 @@ pub fn run(args: CaptureArgs, trace: bool) -> Result<i32, Box<dyn Error>> {
         .and_then(|value| value.as_u64());
     let duration = record["profile"]["duration_ns"].as_u64().unwrap_or(0);
     if let Some(offset) = python_origin
-        .and_then(|stamp| stamp.checked_sub(clock_origin))
-        .filter(|_| clock_origin != 0)
+        .zip(clock_origin)
+        .and_then(|(stamp, origin)| stamp.checked_sub(origin))
     {
         monitored.align(offset, duration);
-    } else if !args.no_system {
+    } else if clock_origin.is_some() {
         monitored = crate::monitor::MonitorOutput::default();
         eprintln!("prof: system series omitted because the monotonic clocks could not be aligned");
     }
