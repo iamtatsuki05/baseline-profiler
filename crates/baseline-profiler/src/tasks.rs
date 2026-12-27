@@ -49,20 +49,27 @@ fn current() -> Option<Context> {
     STACK.with_borrow(|stack| stack.last().map(|(_, ctx)| ctx.clone()))
 }
 
+fn current_for(state: &Shared) -> Option<Context> {
+    STACK.with_borrow(|stack| {
+        stack
+            .iter()
+            .rev()
+            .find_map(|(_, ctx)| Arc::ptr_eq(&ctx.state, state).then(|| ctx.clone()))
+    })
+}
+
 fn now(origin: Instant) -> u64 {
     origin.elapsed().as_nanos() as u64
 }
 
 impl Context {
     fn for_run(run: &Recorder) -> Self {
-        current()
-            .filter(|ctx| Arc::ptr_eq(&ctx.state, &run.state))
-            .unwrap_or_else(|| Self {
-                state: run.state.clone(),
-                origin: run.origin,
-                event: None,
-                task: None,
-            })
+        current_for(&run.state).unwrap_or_else(|| Self {
+            state: run.state.clone(),
+            origin: run.origin,
+            event: None,
+            task: None,
+        })
     }
 
     fn start(
@@ -70,6 +77,7 @@ impl Context {
         name: Cow<'static, str>,
         file: &'static str,
         line: u32,
+        keep_on_limit: bool,
     ) -> io::Result<Guard> {
         let mut state = self.state.lock().expect("recorder lock poisoned");
         if state.invalid_order {
@@ -82,6 +90,10 @@ impl Context {
         let id = state.next_id();
         if state.continuous.is_none() && id >= MAX_EVENTS {
             state.run.profile.dropped += 1;
+            if keep_on_limit {
+                drop(state);
+                return Ok(self.push(false));
+            }
             return Err(invalid("recording limit of 20000 spans reached"));
         }
         let file = state
@@ -161,7 +173,12 @@ pub(super) fn manual<'a>(
     loc: &Location<'static>,
 ) -> io::Result<Span<'a>> {
     Ok(Span {
-        _guard: Context::for_run(run).start(Cow::Owned(name.to_owned()), loc.file(), loc.line())?,
+        _guard: Context::for_run(run).start(
+            Cow::Owned(name.to_owned()),
+            loc.file(),
+            loc.line(),
+            false,
+        )?,
         _borrow: PhantomData,
     })
 }
@@ -203,7 +220,9 @@ pub fn track_task<F: Future>(name: &'static str, future: F) -> impl Future<Outpu
 
 #[doc(hidden)]
 pub fn enter(name: &'static str, file: &'static str, line: u32) -> Option<Guard> {
-    current()?.start(Cow::Borrowed(name), file, line).ok()
+    current()?
+        .start(Cow::Borrowed(name), file, line, false)
+        .ok()
 }
 
 #[doc(hidden)]
@@ -345,10 +364,12 @@ async fn track<F: Future>(mut life: Option<Life>, future: F) -> F::Output {
     let mut future = pin!(future);
     let out = poll_fn(|cx| {
         let mut ctx = life.ctx.clone();
-        if let Some(parent) = current().filter(|c| Arc::ptr_eq(&c.state, &ctx.state)) {
+        if let Some(parent) = current_for(&ctx.state) {
             ctx.event = parent.event;
         }
-        let _frame = ctx.start(life.name.clone(), life.file, life.line).ok();
+        let _frame = ctx
+            .start(life.name.clone(), life.file, life.line, true)
+            .ok();
         let _poll = PollGuard {
             start: now(life.ctx.origin),
             life,
