@@ -25,6 +25,117 @@ pub(crate) const RUN_SUMMARY_QUERY: &str =
      WHERE (?1 IS NULL OR m.project_id=?1) AND (?2 IS NULL OR m.project_id=?2)
      AND (?3 IS NULL OR m.group_id=?3) AND m.run_id>?4 ORDER BY m.run_id LIMIT ?6";
 
+const NON_PRIVATE_RUN_PAYLOAD: &str =
+    "json_set(json_remove(payload,'$.context','$.profile','$.evidence'),'$.args',json('{}'))";
+
+struct RunMetadata {
+    id: i64,
+    project_id: i64,
+    group_id: i64,
+    project: String,
+    group: String,
+    starred: bool,
+}
+
+impl RunMetadata {
+    fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get(0)?,
+            project_id: row.get(1)?,
+            group_id: row.get(2)?,
+            project: row.get(3)?,
+            group: row.get(4)?,
+            starred: row.get(5)?,
+        })
+    }
+
+    fn into_json(self, run: Value) -> Value {
+        json!({
+            "id": self.id,
+            "project_id": self.project_id,
+            "group_id": self.group_id,
+            "project": self.project,
+            "group": self.group,
+            "starred": self.starred,
+            "run": run,
+        })
+    }
+}
+
+struct RunSummary {
+    metadata: RunMetadata,
+    name: String,
+    args: String,
+    metrics: String,
+    status: Option<String>,
+    has_qa: bool,
+}
+
+impl RunSummary {
+    fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            metadata: RunMetadata::from_row(row)?,
+            name: row.get(6)?,
+            args: row.get(7)?,
+            metrics: row.get(8)?,
+            status: row.get(9)?,
+            has_qa: row.get::<_, Option<bool>>(10)?.unwrap_or(false),
+        })
+    }
+
+    fn into_json(self) -> Result<Value, Error> {
+        let mut run = json!({
+            "name": self.name,
+            "args": serde_json::from_str::<Value>(&self.args)?,
+            "metrics": serde_json::from_str::<Value>(&self.metrics)?,
+        });
+        if let Some(status) = self.status {
+            run["status"] = json!(status);
+        }
+        let mut output = self.metadata.into_json(run);
+        output["has_qa"] = json!(self.has_qa);
+        Ok(output)
+    }
+}
+
+#[derive(Default)]
+struct RunListQuery {
+    project_id: Option<i64>,
+    group_id: Option<i64>,
+    page_size: Option<i64>,
+    after: Option<i64>,
+}
+
+impl RunListQuery {
+    fn parse(query: &str) -> Result<Self, Error> {
+        let mut parsed = Self::default();
+        for pair in query.split('&').filter(|s| !s.is_empty()) {
+            let (key, value) = pair.split_once('=').ok_or(Error::Invalid)?;
+            match key {
+                "project_id" if parsed.project_id.is_none() => {
+                    parsed.project_id = Some(id(value)?);
+                }
+                "group_id" if parsed.group_id.is_none() => {
+                    parsed.group_id = Some(id(value)?);
+                }
+                "page_size" if parsed.page_size.is_none() => {
+                    let size = id(value)?;
+                    if size > 100 {
+                        return Err(Error::Invalid);
+                    }
+                    parsed.page_size = Some(size);
+                }
+                "after" if parsed.after.is_none() => parsed.after = Some(id(value)?),
+                _ => return Err(Error::Invalid),
+            }
+        }
+        if parsed.after.is_some() && parsed.page_size.is_none() {
+            return Err(Error::Invalid);
+        }
+        Ok(parsed)
+    }
+}
+
 #[derive(Clone)]
 struct Principal {
     id: String,
@@ -172,17 +283,99 @@ fn run_json(db: &Connection, who: &Principal, rid: i64) -> Result<Value, Error> 
         .optional()?
         .ok_or(Error::Missing)?;
     who.project(db, pid, false)?;
-    let sql = if who.can("private") {
-        "SELECT payload FROM runs WHERE id=?1"
+    let projection = if who.can("private") {
+        "payload"
     } else {
-        "SELECT json_set(json_remove(payload,'$.context','$.profile','$.evidence'),'$.args',json('{}')) FROM runs WHERE id=?1"
+        NON_PRIVATE_RUN_PAYLOAD
     };
-    let payload: String = db.query_row(sql, [rid], |r| r.get(0))?;
+    let sql = format!("SELECT {projection} FROM runs WHERE id=?1");
+    let payload: String = db.query_row(&sql, [rid], |r| r.get(0))?;
     let run: Value = serde_json::from_str(&payload)?;
-    Ok(
-        json!({"id":rid,"project_id":pid,"group_id":gid,"project":project_json(db,pid)?["name"],"group":group(db,gid)?.1,"starred":starred,"run":run}),
-    )
+    Ok(json!({
+        "id": rid,
+        "project_id": pid,
+        "group_id": gid,
+        "project": project_json(db, pid)?["name"],
+        "group": group(db, gid)?.1,
+        "starred": starred,
+        "run": run,
+    }))
 }
+fn list_runs(db: &Connection, who: &Principal, query: &str) -> Result<Value, Error> {
+    who.require("read")?;
+    let RunListQuery {
+        project_id: pid,
+        group_id: gid,
+        page_size,
+        after,
+    } = RunListQuery::parse(query)?;
+    if let Some(p) = pid {
+        who.project(db, p, false)?;
+    }
+    if let Some(g) = gid {
+        let (p, _) = group(db, g)?;
+        who.project(db, p, false)?;
+        if pid.is_some_and(|pid| pid != p) {
+            return Err(Error::Invalid);
+        }
+    }
+    if let Some(size) = page_size {
+        let total: i64 = db.query_row(
+            "SELECT count(*) FROM run_meta WHERE (?1 IS NULL OR project_id=?1) AND (?2 IS NULL OR project_id=?2) AND (?3 IS NULL OR group_id=?3)",
+            params![who.project, pid, gid],
+            |r| r.get(0),
+        )?;
+        let mut stmt = db.prepare(RUN_SUMMARY_QUERY)?;
+        let rows = stmt
+            .query_map(
+                params![
+                    who.project,
+                    pid,
+                    gid,
+                    after.unwrap_or(0),
+                    who.can("private"),
+                    size + 1
+                ],
+                RunSummary::from_row,
+            )?
+            .collect::<Result<Vec<_>, _>>()?;
+        let has_more = rows.len() > size as usize;
+        let runs = rows
+            .into_iter()
+            .take(size as usize)
+            .map(RunSummary::into_json)
+            .collect::<Result<Vec<_>, _>>()?;
+        let next = if has_more {
+            runs.last().map(|r| r["id"].clone())
+        } else {
+            None
+        };
+        Ok(json!({"runs":runs,"total":total,"next_after":next}))
+    } else {
+        let sql = format!(
+            "SELECT r.id,m.project_id,m.group_id,p.name,g.name,m.starred,
+             CASE WHEN ?4 THEN r.payload ELSE
+             {NON_PRIVATE_RUN_PAYLOAD} END
+             FROM run_meta m JOIN runs r ON r.id=m.run_id
+             JOIN projects p ON p.id=m.project_id JOIN groups g ON g.id=m.group_id
+             WHERE (?1 IS NULL OR m.project_id=?1) AND (?2 IS NULL OR m.project_id=?2)
+             AND (?3 IS NULL OR m.group_id=?3) ORDER BY m.run_id",
+        );
+        let mut stmt = db.prepare(&sql)?;
+        let rows = stmt.query_map(params![who.project, pid, gid, who.can("private")], |r| {
+            Ok((RunMetadata::from_row(r)?, r.get::<_, String>(6)?))
+        })?;
+        let runs = rows
+            .map(|row| {
+                let (metadata, payload) = row?;
+                let run: Value = serde_json::from_str(&payload)?;
+                Ok(metadata.into_json(run))
+            })
+            .collect::<Result<_, Error>>()?;
+        Ok(Value::Array(runs))
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Name {
@@ -379,115 +572,7 @@ fn dispatch(
             status = 201;
             json!({"ids":ids})
         }
-        ("GET", ["runs"]) => {
-            who.require("read")?;
-            let mut pid = None;
-            let mut gid = None;
-            let mut page_size = None;
-            let mut after = None;
-            for pair in query.split('&').filter(|s| !s.is_empty()) {
-                let (k, v) = pair.split_once('=').ok_or(Error::Invalid)?;
-                match k {
-                    "project_id" if pid.is_none() => pid = Some(id(v)?),
-                    "group_id" if gid.is_none() => gid = Some(id(v)?),
-                    "page_size" if page_size.is_none() => {
-                        let size = id(v)?;
-                        if size > 100 {
-                            return Err(Error::Invalid);
-                        }
-                        page_size = Some(size);
-                    }
-                    "after" if after.is_none() => after = Some(id(v)?),
-                    _ => return Err(Error::Invalid),
-                }
-            }
-            if after.is_some() && page_size.is_none() {
-                return Err(Error::Invalid);
-            }
-            if let Some(p) = pid {
-                who.project(db, p, false)?;
-            }
-            if let Some(g) = gid {
-                let (p, _) = group(db, g)?;
-                who.project(db, p, false)?;
-                if pid.is_some_and(|pid| pid != p) {
-                    return Err(Error::Invalid);
-                }
-            }
-            if let Some(size) = page_size {
-                let total: i64 = db.query_row(
-                    "SELECT count(*) FROM run_meta WHERE (?1 IS NULL OR project_id=?1) AND (?2 IS NULL OR project_id=?2) AND (?3 IS NULL OR group_id=?3)",
-                    params![who.project, pid, gid], |r| r.get(0),
-                )?;
-                let mut stmt = db.prepare(RUN_SUMMARY_QUERY)?;
-                let rows = stmt
-                    .query_map(
-                        params![
-                            who.project,
-                            pid,
-                            gid,
-                            after.unwrap_or(0),
-                            who.can("private"),
-                            size + 1
-                        ],
-                        |r| {
-                            Ok((
-                                r.get::<_, i64>(0)?,
-                                r.get::<_, i64>(1)?,
-                                r.get::<_, i64>(2)?,
-                                r.get::<_, String>(3)?,
-                                r.get::<_, String>(4)?,
-                                r.get::<_, bool>(5)?,
-                                r.get::<_, String>(6)?,
-                                r.get::<_, String>(7)?,
-                                r.get::<_, String>(8)?,
-                                r.get::<_, Option<String>>(9)?,
-                                r.get::<_, Option<bool>>(10)?.unwrap_or(false),
-                            ))
-                        },
-                    )?
-                    .collect::<Result<Vec<_>, _>>()?;
-                let has_more = rows.len() > size as usize;
-                let runs = rows.into_iter().take(size as usize).map(|(rid,pid,gid,project,group,starred,name,args,metrics,status,has_qa)| {
-                    let mut run = json!({"name":name,"args":serde_json::from_str::<Value>(&args)?,"metrics":serde_json::from_str::<Value>(&metrics)?});
-                    if let Some(status) = status { run["status"] = json!(status); }
-                    Ok(json!({"id":rid,"project_id":pid,"group_id":gid,"project":project,"group":group,"starred":starred,"has_qa":has_qa,"run":run}))
-                }).collect::<Result<Vec<_>,Error>>()?;
-                let next = if has_more {
-                    runs.last().map(|r| r["id"].clone())
-                } else {
-                    None
-                };
-                json!({"runs":runs,"total":total,"next_after":next})
-            } else {
-                let mut stmt = db.prepare(
-                    "SELECT r.id,m.project_id,m.group_id,p.name,g.name,m.starred,
-                     CASE WHEN ?4 THEN r.payload ELSE
-                     json_set(json_remove(r.payload,'$.context','$.profile','$.evidence'),'$.args',json('{}')) END
-                     FROM run_meta m JOIN runs r ON r.id=m.run_id
-                     JOIN projects p ON p.id=m.project_id JOIN groups g ON g.id=m.group_id
-                     WHERE (?1 IS NULL OR m.project_id=?1) AND (?2 IS NULL OR m.project_id=?2)
-                     AND (?3 IS NULL OR m.group_id=?3) ORDER BY m.run_id",
-                )?;
-                let rows =
-                    stmt.query_map(params![who.project, pid, gid, who.can("private")], |r| {
-                        Ok((
-                            r.get::<_, i64>(0)?,
-                            r.get::<_, i64>(1)?,
-                            r.get::<_, i64>(2)?,
-                            r.get::<_, String>(3)?,
-                            r.get::<_, String>(4)?,
-                            r.get::<_, bool>(5)?,
-                            r.get::<_, String>(6)?,
-                        ))
-                    })?;
-                Value::Array(rows.map(|row| {
-                    let (rid,pid,gid,project,group,starred,payload) = row?;
-                    let run: Value = serde_json::from_str(&payload)?;
-                    Ok(json!({"id":rid,"project_id":pid,"group_id":gid,"project":project,"group":group,"starred":starred,"run":run}))
-                }).collect::<Result<_, Error>>()?)
-            }
-        }
+        ("GET", ["runs"]) => list_runs(db, who, query)?,
         ("GET", ["runs", raw]) => {
             who.require("read")?;
             run_json(db, who, id(raw)?)?

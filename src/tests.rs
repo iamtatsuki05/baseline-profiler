@@ -909,6 +909,9 @@ async fn v2_summary_pages_preserve_permissions_and_full_records() {
     ] {
         let mut row = original.clone();
         row["name"] = json!(format!("run-{i}"));
+        if i == 3 {
+            row.as_object_mut().unwrap().remove("status");
+        }
         v2(
             &db,
             "POST",
@@ -1049,7 +1052,34 @@ async fn v2_summary_pages_preserve_permissions_and_full_records() {
                 )
                 .await;
                 assert_eq!(*row, detail);
-                assert_eq!(row["project_id"], p);
+                let rid = row["id"].as_i64().unwrap();
+                let mut expected_run = if scopes.contains(&"private") {
+                    original.clone()
+                } else {
+                    json!({
+                        "name": "",
+                        "args": {},
+                        "metrics": original["metrics"],
+                        "status": "succeeded",
+                    })
+                };
+                expected_run["name"] = json!(format!("run-{rid}"));
+                if rid == 3 {
+                    expected_run.as_object_mut().unwrap().remove("status");
+                }
+                assert_eq!(
+                    *row,
+                    json!({
+                        "id": rid,
+                        "project_id": p,
+                        "group_id": if rid == 3 { second_group } else { g },
+                        "project": "project",
+                        "group": if rid == 3 { "second" } else { "group" },
+                        "starred": false,
+                        "run": expected_run,
+                    }),
+                    "full record for scope mask {mask}"
+                );
                 if !scopes.contains(&"private") {
                     assert_eq!(row["run"]["args"], json!({}));
                     for field in ["profile", "evidence", "context"] {
@@ -1058,8 +1088,29 @@ async fn v2_summary_pages_preserve_permissions_and_full_records() {
                 }
             }
             for row in page["runs"].as_array().unwrap() {
-                assert_eq!(row["project_id"], p);
-                assert_eq!(row["has_qa"], scopes.contains(&"private"));
+                let rid = row["id"].as_i64().unwrap();
+                let mut expected_run = json!({
+                    "name":format!("run-{rid}"),
+                    "args":if scopes.contains(&"private") {original["args"].clone()} else {json!({})},
+                    "metrics":original["metrics"]
+                });
+                if rid != 3 {
+                    expected_run["status"] = json!("succeeded");
+                }
+                assert_eq!(
+                    *row,
+                    json!({
+                        "id": rid,
+                        "project_id": p,
+                        "group_id": if rid == 3 { second_group } else { g },
+                        "project": "project",
+                        "group": if rid == 3 { "second" } else { "group" },
+                        "starred": false,
+                        "has_qa": scopes.contains(&"private"),
+                        "run": expected_run,
+                    }),
+                    "summary record for scope mask {mask}"
+                );
                 for field in ["profile", "evidence", "context"] {
                     assert!(row["run"].get(field).is_none());
                 }
@@ -1078,9 +1129,17 @@ async fn v2_summary_pages_preserve_permissions_and_full_records() {
             ] {
                 v2(&db, "GET", &query, token, Value::Null, None, 404).await;
             }
+        } else {
+            for path in ["runs", "runs/1", "runs?unknown=1"] {
+                v2(&db, "GET", path, token, Value::Null, None, 403).await;
+            }
         }
     }
     for query in [
+        "runs?unknown=1",
+        "runs?project_id=1&project_id=1",
+        "runs?group_id=1&group_id=1",
+        "runs?project_id",
         "runs?page_size=0",
         "runs?page_size=101",
         "runs?page_size=no",
