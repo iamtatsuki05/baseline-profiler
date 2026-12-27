@@ -1,6 +1,7 @@
 import { build } from 'vite'
 import { resolve } from 'node:path'
 import { cp, copyFile } from 'node:fs/promises'
+import { onwarn } from './rollup'
 const dest = resolve('../pages')
 await build({
   configFile: false,
@@ -10,7 +11,10 @@ await build({
     outDir: dest,
     emptyOutDir: true,
     target: 'es2022',
-    rollupOptions: { input: [resolve('project/index.html'), resolve('project/demo/index.html')] },
+    rollupOptions: {
+      onwarn,
+      input: [resolve('project/index.html'), resolve('project/demo/index.html')],
+    },
   },
 })
 await cp('../site', dest + '/docs', { recursive: true })

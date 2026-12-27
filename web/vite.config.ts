@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite'
 import { fileURLToPath } from 'node:url'
+import { onwarn } from './tools/rollup'
 export default defineConfig({
   server: {
     host: '127.0.0.1',
@@ -11,5 +12,5 @@ export default defineConfig({
     },
     proxy: { '/api': 'http://127.0.0.1:8787' },
   },
-  build: { target: 'es2022', manifest: true },
+  build: { target: 'es2022', manifest: true, rollupOptions: { onwarn } },
 })
