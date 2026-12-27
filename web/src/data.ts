@@ -126,6 +126,16 @@ const profile = z
         ),
       })
       .optional(),
+    gpu_observation: z
+      .object({
+        status: z.enum(['available', 'retrying', 'unavailable']),
+        last_success_ns: id.optional(),
+        error_count: id,
+        reason: z
+          .enum(['missing_tool', 'permission_denied', 'query_failed', 'timeout', 'invalid_output'])
+          .optional(),
+      })
+      .optional(),
     series: z.array(series),
     sources: rec(z.string()),
     dropped: id,
@@ -144,6 +154,11 @@ const profile = z
     qa: z.object({ examples: z.array(example).nonempty() }).optional(),
   })
   .refine((p) => {
+    if (
+      p.gpu_observation?.last_success_ns !== undefined &&
+      p.gpu_observation.last_success_ns > p.duration_ns
+    )
+      return false
     if (!validParents(p.events) || !validParents(p.tasks ?? [])) return false
     if (p.task_summary) {
       const s = p.task_summary

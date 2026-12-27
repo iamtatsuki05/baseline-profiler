@@ -86,6 +86,30 @@ Each series has a `name`, `unit`, `device`, and `points`. Each point is a two-el
 
 This is a format example, not a prescribed sensor name or measured result. A missing series means there is no recorded series. It is not a zero measurement.
 
+### GPU collection status
+
+Linux system monitoring adds optional `profile.gpu_observation`. Older records,
+non-Linux captures, and captures without system monitoring omit it. It is also
+omitted if no query completed by the profile end or the bounded internal history
+cannot reconstruct the requested window exactly.
+
+- `status`: `available` after valid observations, `retrying` after a transient
+  failure, or `unavailable` when the executable is missing or cannot be executed.
+  This is the state of the last query completed by the inclusive profile end;
+  retries end when capture stops. An already known state from before profile
+  start carries into the window; later query outcomes are excluded.
+- `last_success_ns`: optional timestamp of the latest retained GPU sample,
+  relative to profile origin and no later than `duration_ns`. Omitted when no
+  successful observation is retained. Failures never create zero-valued samples.
+- `error_count`: failed queries completing within the inclusive profile start/end
+  window, including failures before recovery but excluding pre-start failures.
+- `reason`: optional fixed category `missing_tool`, `permission_denied`,
+  `query_failed`, `timeout`, or `invalid_output`; cleared after recovery.
+
+The status contains no raw command output, paths, or hardware identifiers.
+Like the rest of `profile`, it is excluded from public share snapshots.
+
+
 ### Question-answering records
 
 An optional `qa` object holds an `examples` array. Each example contains `id`, `question`, `context`, `gold`, and `windows`.

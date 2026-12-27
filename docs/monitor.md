@@ -7,12 +7,13 @@ process metrics share a timestamp taken after their refresh; NVIDIA metrics use
 the completion time of their separate query. Samples are observations, not
 interpolated values or exact attribution to a traced function.
 
-The monitor waits 250 ms between refreshes. Actual spacing also includes refresh
-cost and, on Linux, the optional NVIDIA query. CPU utilization requires two
-refreshes; a short run can therefore have memory samples but no CPU samples.
-No missing samples are replaced with zeros. `sampling_interval_ns` is the target
-wait interval, not an assertion of exact spacing. At 100,000 points per series,
-recording of that series stops and `point_limit_reached` becomes true.
+The monitor targets a 250 ms cycle including collection time. Slow sensors and
+scheduling can extend it. CPU utilization requires two refreshes; a short run
+can therefore have memory samples but no CPU samples. No missing samples are
+replaced with zeros. `sampling_interval_ns` is the target cycle, not an assertion
+of exact spacing. At 100,000 points per series, points are progressively thinned
+while retaining the first point and latest observation. `point_limit_reached`
+indicates compaction and `sampling_stride` reports the thinning factor.
 
 ## Linux, macOS and Windows
 
@@ -79,27 +80,57 @@ that recording, not across different hosts or driver reconfiguration. Values
 are device-wide, not attributed to the captured PID. MIG-specific attribution
 is not implemented.
 
-Each query has a 200 ms deadline. Missing tools, driver errors, permission
-errors, or timeout disable GPU collection for the rest of that capture. This
-optional capability does not change the CPU tracing backend. Absent GPU series
-mean unavailable evidence, not zero utilization. The monitor does not install
-software, invoke a shell, request privileges, or change driver settings.
+Each query has a 200 ms deadline and a 64 KiB output limit. The first query is
+always attempted, including when GPU device files are inaccessible. A missing
+executable or denied execution permission marks collection unavailable for this
+capture. Driver failures, timeouts, and output without valid numeric samples
+use retry delays of 1, 2, 4, 8, 16, then 30 seconds, plus cycle scheduling.
+A successful query resets the backoff; host sampling continues throughout.
+Shutdown does not wait for the backoff, only an active bounded query or refresh.
+
+The optional `profile.gpu_observation` records the final collection status
+(`available`, `retrying`, or `unavailable`), failed query count within the profile,
+latest successful observation time within the profile, and a fixed failure
+category when applicable. `retrying` describes the final capture state, not an
+ongoing process after capture. `prof system` and the System view display this
+state even if no GPU series was captured. Missing success time means there is
+no retained GPU observation. No raw errors, executable paths, or GPU identifiers
+are added to this status. Non-Linux captures omit it.
+
+Query completion times determine the observation window: both start and end
+are inclusive. The state at the end is the latest completed query at or before
+the end; a known state established before profile start carries into the window,
+but earlier failures do not count toward `error_count`. Queries completing after
+the end cannot change the reported state, count, or reason. No completed query
+by the end means no status is emitted. Native capture signals the monitor to
+stop as soon as the child exits, before waiting for symbol resolution.
+
+Internal status history coalesces consecutive successes and retains at most
+100,000 changed-state/failure checkpoints plus the preceding checkpoint. If an
+older window boundary can no longer be reconstructed exactly, status is omitted
+rather than estimated. Metric series remain available under their own point limit.
+
+This optional capability does not change the CPU tracing backend. Absent GPU
+series mean unavailable evidence, not zero utilization. The monitor does not
+install software, invoke a shell, request privileges, or change driver settings.
 macOS Apple GPU utilization and power are not collected; the monitor does not
 invoke privileged `powermetrics`.
 
 ## Integration and verification
 
 Use `monitor::start(pid, origin)` after spawning the captured process, then call
-`finish()` after it exits. `finish()` stops the thread and returns the series;
-dropping the handle also stops and joins it. Shutdown can wait for an active
+`finish()` after it exits. `finish()` stops the thread and returns `MonitorOutput`
+with series and optional GPU observation status. Dropping the handle also stops
+and joins it. Shutdown can wait for an active
 native refresh or the bounded NVIDIA query. When attaching samples to a completed
 profile, discard points later than its recorded duration; an in-flight refresh
 can complete just after the captured child exits.
 
 Unit tests exercise multiple NVIDIA devices, unavailable fields, malformed
-CSV, nonfinite values, successful query output, and subprocess timeout cleanup. A live-host test checks real CPU, memory and I/O
-series and monotonic timestamps. Linux GPU parsing is fixture-tested; hardware
+CSV, nonfinite values, successful query output, subprocess timeout cleanup,
+backoff, recovery, and timestamp alignment. A live-host test checks real CPU,
+memory and I/O series and monotonic timestamps. Linux GPU parsing is fixture-tested; hardware
 availability must be verified on a Linux NVIDIA machine before claiming live
 GPU validation.
 
-Long recordings keep at most 100,000 points per series. Older points are progressively thinned while preserving the first point and the latest observation. The field `sampling_stride` reports this thinning factor and `point_limit_reached` indicates that compaction occurred. Use the timestamps for actual spacing. The monitor targets a 250 ms cycle including collection time, although slow sensors and scheduling can extend it.
+Use sample timestamps for actual spacing, particularly across GPU retry gaps.

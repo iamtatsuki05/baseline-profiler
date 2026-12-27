@@ -335,6 +335,9 @@ fn execute(dir: &Path, binary: &Path, params: &[OsString]) -> Result<i32> {
         let symbols = scope.spawn(|| symbols::Resolver::new(binary).map_err(|err| err.to_string()));
         let status = child.wait();
         let duration = start.elapsed().as_nanos() as u64;
+        if let Some(monitor) = &monitor {
+            monitor.stop();
+        }
         done.store(true, std::sync::atomic::Ordering::Release);
         reader.thread().unpark();
         (

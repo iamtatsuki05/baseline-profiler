@@ -61,7 +61,10 @@ async fn only_explicit_fields_survive_restart_and_revocation() {
     call(&db, "GET", "runs", "", Value::Null, 401).await;
     call(&db, "GET", "shares", "wrong", Value::Null, 401).await;
     call(&db, "GET", "shared", &admin, Value::Null, 404).await;
-    call(&db, "POST", "runs", &admin, example(), 201).await;
+    let mut payload = example();
+    payload["runs"][0]["profile"] =
+        json!({"gpu_observation":{"status":"retrying","error_count":2,"reason":"timeout"}});
+    call(&db, "POST", "runs", &admin, payload, 201).await;
     let created = call(&db, "POST", "shares", &admin, share(), 201).await;
     let token = created["token"].as_str().unwrap();
     assert_eq!(token.len(), 64);

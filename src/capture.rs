@@ -207,7 +207,7 @@ pub fn run(args: CaptureArgs, trace: bool) -> Result<i32, Box<dyn Error>> {
     if let Some(signals) = signals {
         signals.abort();
     }
-    let mut series = monitor.map(|monitor| monitor.finish()).unwrap_or_default();
+    let mut monitored = monitor.map(|monitor| monitor.finish()).unwrap_or_default();
     let status = waited?;
     #[cfg(unix)]
     let code = {
@@ -239,31 +239,16 @@ pub fn run(args: CaptureArgs, trace: bool) -> Result<i32, Box<dyn Error>> {
         .and_then(|stamp| stamp.checked_sub(clock_origin))
         .filter(|_| clock_origin != 0)
     {
-        for series in &mut series {
-            if let Some(points) = series["points"].as_array_mut() {
-                points.retain_mut(|point| {
-                    let Some(t) = point[0].as_u64().and_then(|t| t.checked_sub(offset)) else {
-                        return false;
-                    };
-                    if t > duration {
-                        return false;
-                    }
-                    point[0] = json!(t);
-                    true
-                });
-            }
-        }
-        series.retain(|series| {
-            series["points"]
-                .as_array()
-                .is_some_and(|points| !points.is_empty())
-        });
+        monitored.align(offset, duration);
     } else if !args.no_system {
-        series.clear();
+        monitored = crate::monitor::MonitorOutput::default();
         eprintln!("prof: system series omitted because the monotonic clocks could not be aligned");
     }
     if let Some(points) = record["profile"]["series"].as_array_mut() {
-        points.extend(series);
+        points.extend(monitored.series);
+    }
+    if let Some(observation) = monitored.gpu_observation {
+        record["profile"]["gpu_observation"] = serde_json::to_value(observation)?;
     }
     if !status.success() {
         record["status"] = json!(if code == 130 || code == 143 {

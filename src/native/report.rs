@@ -34,6 +34,8 @@ struct Profile<'a> {
     sources: BTreeMap<String, String>,
     source_omissions: BTreeSet<String>,
     series: Vec<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    gpu_observation: Option<crate::monitor::GpuObservation>,
 }
 
 #[derive(Serialize)]
@@ -108,7 +110,7 @@ pub fn save(
     resolver: symbols::Resolver,
     opts: &Value,
     duration: u64,
-    mut series: Vec<Value>,
+    mut monitored: crate::monitor::MonitorOutput,
 ) -> Result<()> {
     const MAX_SAFE: u64 = (1 << 53) - 1;
     if capture.last > duration || duration > MAX_SAFE || capture.base == 0 {
@@ -240,13 +242,7 @@ pub fn save(
     if threads > 1 {
         events.sort_unstable_by_key(|e| (e.start_ns, e.id));
     }
-    for s in &mut series {
-        s["points"]
-            .as_array_mut()
-            .unwrap()
-            .retain(|p| p[0].as_u64().is_some_and(|t| t <= duration));
-    }
-    series.retain(|s| s["points"].as_array().is_some_and(|p| !p.is_empty()));
+    monitored.align(0, duration);
     let record = Run {
         name: binary
             .file_stem()
@@ -268,7 +264,8 @@ pub fn save(
             dropped,
             sources,
             source_omissions: omissions,
-            series,
+            series: monitored.series,
+            gpu_observation: monitored.gpu_observation,
         },
     };
     if lost > 0 {
