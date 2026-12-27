@@ -301,12 +301,26 @@ pub fn compare(a: CompareArgs) -> Result<Value> {
             excluded.push(json!({"id":r.id,"reason":"missing_axis"}));
             continue;
         };
-        points.push(json!({"id":r.id,"name":r.run["name"],"x":xv,"y":yv,"color":color.as_deref().and_then(|c| field(r,c))}));
+        points.push(json!({
+            "id": r.id,
+            "name": r.run["name"],
+            "x": xv,
+            "y": yv,
+            "color": color.as_deref().and_then(|c| field(r, c))
+        }));
     }
-    Ok(
-        json!({"schema":1,"verdict":"unverified","reason":"Exploratory points are not confirmation measurements.","x":x,"y":y,"points":points,"excluded":excluded,"where":predicates}),
-    )
+    Ok(json!({
+        "schema": 1,
+        "verdict": "unverified",
+        "reason": "Exploratory points are not confirmation measurements.",
+        "x": x,
+        "y": y,
+        "points": points,
+        "excluded": excluded,
+        "where": predicates
+    }))
 }
+
 pub fn diff(rows: &[Record], ids: &[String]) -> Result<Value> {
     if ids.len() < 2 {
         return Err("diff requires at least two run IDs".into());
@@ -371,15 +385,40 @@ pub fn plan(rows: &[Record], base: &str, grid: Value) -> Result<Value> {
         .as_deref()
         .is_some_and(|p| !p.trim().is_empty())
         && workflow::complete_context(&base.run);
-    let candidates:Vec<_>=combinations.into_iter().map(|args| {
-        let matched:Vec<_>=rows.iter().filter(|r|r.project==base.project && filter::equal(&r.run["args"],&args) && r.run.get("context")==base.run.get("context")).collect();
-        let status=if complete && matched.iter().any(|r|successful(&r.run)) {"succeeded"} else if !matched.is_empty() {"retry_or_unresolved"} else {"unrun"};
-        json!({"args":args,"status":status,"matching_runs":matched.iter().map(|r|&r.id).collect::<Vec<_>>()})
-    }).collect();
-    Ok(
-        json!({"schema":1,"base":base.id,"count":candidates.len(),"candidates":candidates,"execution":"not_started","context_complete":complete}),
-    )
+    let candidates: Vec<_> = combinations
+        .into_iter()
+        .map(|args| {
+            let mut matching_runs = Vec::new();
+            let mut succeeded = false;
+            for row in rows {
+                if row.project == base.project
+                    && filter::equal(&row.run["args"], &args)
+                    && row.run.get("context") == base.run.get("context")
+                {
+                    matching_runs.push(&row.id);
+                    succeeded |= complete && successful(&row.run);
+                }
+            }
+            let status = if succeeded {
+                "succeeded"
+            } else if matching_runs.is_empty() {
+                "unrun"
+            } else {
+                "retry_or_unresolved"
+            };
+            json!({"args": args, "status": status, "matching_runs": matching_runs})
+        })
+        .collect();
+    Ok(json!({
+        "schema": 1,
+        "base": base.id,
+        "count": candidates.len(),
+        "candidates": candidates,
+        "execution": "not_started",
+        "context_complete": complete
+    }))
 }
+
 pub(crate) struct StrictJson(pub(crate) Value);
 impl<'de> Deserialize<'de> for StrictJson {
     fn deserialize<D: serde::Deserializer<'de>>(
