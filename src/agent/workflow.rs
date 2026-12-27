@@ -125,16 +125,30 @@ pub fn verify(handoff_path: &Path, comparison_path: &Path) -> Result<Value> {
     } else {
         missing.push("pre_measurement_policy".to_owned());
     }
-    if prepared && c["plan_id"] != h["handoff_id"] {
-        mismatches.push("plan_id does not match frozen handoff".to_owned());
+    if prepared {
+        check_fixed_evidence(
+            c.get("plan_id"),
+            &h["handoff_id"],
+            "plan_id",
+            &mut missing,
+            &mut mismatches,
+            Value::eq,
+        );
     }
     let definition = if prepared {
         &policy["metric_definition"]
     } else {
         &c["metric_definition"]
     };
-    if prepared && c["metric_definition"] != policy["metric_definition"] {
-        mismatches.push("metric_definition differs from frozen policy".to_owned());
+    if prepared {
+        check_fixed_evidence(
+            c.get("metric_definition"),
+            &policy["metric_definition"],
+            "metric_definition",
+            &mut missing,
+            &mut mismatches,
+            Value::eq,
+        );
     }
     for k in ["unit", "population", "aggregation", "window", "direction"] {
         if definition[k].as_str().is_none_or(str::is_empty) {
@@ -158,42 +172,64 @@ pub fn verify(handoff_path: &Path, comparison_path: &Path) -> Result<Value> {
         for (side, expected) in [("base", &selected[0]), ("candidate", &selected[1])] {
             let row = &pair[side];
             let run = &row["run"];
-            if selected.iter().any(|r| r["id"] == row["id"]) {
-                mismatches.push(format!(
-                    "pairs.{index}.{side}: exploratory ID reused as confirmation"
-                ));
-            }
-            if prepared && row["plan_id"] != h["handoff_id"] {
-                mismatches.push(format!(
-                    "pairs.{index}.{side}: missing or incorrect plan_id"
-                ));
-            }
-            if prepared && row["metric_definition"] != policy["metric_definition"] {
-                mismatches.push(format!("pairs.{index}.{side}: metric definition mismatch"));
-            }
-            if row["project"].as_str().is_none_or(str::is_empty) {
-                missing.push(format!("pairs.{index}.{side}.project"));
-            }
-            if row["id"].as_str().is_none_or(str::is_empty) {
+            if let Some(id) = record_id(&row["id"]) {
+                if selected
+                    .iter()
+                    .any(|r| record_id(&r["id"]).as_ref() == Some(&id))
+                {
+                    mismatches.push(format!(
+                        "pairs.{index}.{side}: exploratory ID reused as confirmation"
+                    ));
+                }
+                if !seen.insert(id) {
+                    mismatches.push(format!("pairs.{index}.{side}: repeated measurement ID"));
+                }
+            } else {
                 missing.push(format!("pairs.{index}.{side}.id"));
             }
-            if !seen.insert(row["id"].to_string()) {
-                mismatches.push(format!("pairs.{index}.{side}: repeated measurement ID"));
+            if prepared {
+                for (field, expected) in [
+                    ("plan_id", &h["handoff_id"]),
+                    ("metric_definition", &policy["metric_definition"]),
+                ] {
+                    check_fixed_evidence(
+                        row.get(field),
+                        expected,
+                        &format!("pairs.{index}.{side}.{field}"),
+                        &mut missing,
+                        &mut mismatches,
+                        Value::eq,
+                    );
+                }
             }
             if !successful(run) {
                 missing.push(format!("pairs.{index}.{side}.succeeded"));
             }
-            if !complete_context(run) {
+            if run.get("context").is_some() && !complete_context(run) {
                 missing.push(format!("pairs.{index}.{side}.context"));
             }
-            if run.get("context") != expected["run"].get("context")
-                || !filter::equal(&run["args"], &expected["run"]["args"])
-                || row.get("project") != expected.get("project")
-            {
-                mismatches.push(format!(
-                    "pairs.{index}.{side}: differs from fixed side conditions"
-                ));
+            for field in ["context", "args"] {
+                check_fixed_evidence(
+                    run.get(field),
+                    &expected["run"][field],
+                    &format!("pairs.{index}.{side}.{field}"),
+                    &mut missing,
+                    &mut mismatches,
+                    if field == "args" {
+                        filter::equal
+                    } else {
+                        Value::eq
+                    },
+                );
             }
+            check_fixed_evidence(
+                row.get("project"),
+                &expected["project"],
+                &format!("pairs.{index}.{side}.project"),
+                &mut missing,
+                &mut mismatches,
+                Value::eq,
+            );
             numbers.push(
                 run["metrics"][key]
                     .as_f64()
@@ -217,9 +253,20 @@ pub fn verify(handoff_path: &Path, comparison_path: &Path) -> Result<Value> {
                 if let Some(threshold) = policy["minimum_improvement"].as_f64() {
                     let signed_threshold = if d == "lower" { -threshold } else { threshold };
                     let boundary = base.mul_add(signed_threshold, base);
-                    // Treat the single representable threshold boundary as equality, not rounding noise.
-                    if gain.is_finite() && candidate != base && candidate == boundary {
-                        gain = threshold;
+                    if gain.is_finite() && candidate != base {
+                        let exceeds = if d == "lower" {
+                            candidate < boundary
+                        } else {
+                            candidate > boundary
+                        };
+                        // Preserve the strict boundary side when the rate rounds onto or across it.
+                        if candidate == boundary {
+                            gain = threshold;
+                        } else if exceeds && gain <= threshold {
+                            gain = threshold.next_up();
+                        } else if !exceeds && gain >= threshold {
+                            gain = threshold.next_down();
+                        }
                     }
                 }
                 if gain.is_finite() {
@@ -267,6 +314,37 @@ pub fn verify(handoff_path: &Path, comparison_path: &Path) -> Result<Value> {
     };
     let output = json!({"schema":1,"kind":"verification","comparison_id":format!("C{}",digest(&c)),"handoff_id":h["handoff_id"],"verdict":verdict,"missing":missing,"mismatches":mismatches,"pair_count":pairs.len(),"observed_relative_improvements":gains,"median_interval":interval.map(|(lo,hi,coverage)|json!({"lower":lo,"upper":hi,"coverage_at_least":coverage,"method":"exact_binomial_order_statistics"})),"minimum_improvement":threshold,"adopted":false,"reason":"Verdict is conditional on authentic independent confirmation records collected under the saved policy. Candidate is evidence for review, not automatic adoption."});
     Ok(output)
+}
+
+fn check_fixed_evidence(
+    actual: Option<&Value>,
+    expected: &Value,
+    path: &str,
+    missing: &mut Vec<String>,
+    mismatches: &mut Vec<String>,
+    equal: fn(&Value, &Value) -> bool,
+) {
+    let Some(actual) = actual else {
+        missing.push(path.to_owned());
+        return;
+    };
+    if let (Some(actual), Some(expected)) = (actual.as_object(), expected.as_object()) {
+        for (key, expected) in expected {
+            check_fixed_evidence(
+                actual.get(key),
+                expected,
+                &format!("{path}.{key}"),
+                missing,
+                mismatches,
+                equal,
+            );
+        }
+        for key in actual.keys().filter(|key| !expected.contains_key(*key)) {
+            mismatches.push(format!("{path}.{key}: differs from fixed conditions"));
+        }
+    } else if !equal(actual, expected) {
+        mismatches.push(format!("{path}: differs from fixed conditions"));
+    }
 }
 
 fn validate_confirmation_selection(selection: &Value) -> Result<()> {

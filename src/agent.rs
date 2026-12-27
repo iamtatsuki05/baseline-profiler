@@ -142,6 +142,14 @@ fn scalar(v: &Value) -> bool {
         || v.as_f64()
             .is_some_and(|n| n.is_finite() && n.abs() <= 9_007_199_254_740_991.0)
 }
+fn record_id(value: &Value) -> Option<String> {
+    match value {
+        Value::String(id) if !id.is_empty() => Some(id.clone()),
+        Value::Number(id) => Some(id.to_string()),
+        _ => None,
+    }
+}
+
 pub fn records(value: Value) -> Result<Vec<Record>> {
     let entries = crate::model::run_entries(value)?;
     let mut ids = BTreeSet::new();
@@ -175,11 +183,7 @@ pub fn records(value: Value) -> Result<Vec<Record>> {
             return Err("invalid_run: args must be scalars and metrics finite numbers".into());
         }
         let id = if wrapped {
-            match &entry["id"] {
-                Value::String(s) if !s.is_empty() => s.clone(),
-                Value::Number(n) => n.to_string(),
-                _ => return Err("invalid_run: server row requires id".into()),
-            }
+            record_id(&entry["id"]).ok_or("invalid_run: server row requires id")?
         } else {
             format!("R{}", digest(&run))
         };
