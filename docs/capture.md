@@ -111,6 +111,8 @@ evaluate()
 finish()
 ```
 
+`configure(name="My capture")` accepts a nonblank name of at most 128 UTF-8 bytes, without control characters. Invalid explicit names raise `ValueError` before capture starts. The CLI clips its generated script name at a UTF-8 boundary to fit this limit. Source filenames remain unchanged.
+
 Without `configure`, the first decorator call, span, or metric starts a standalone
 spans capture in `prof-run.json`, flushed on normal interpreter shutdown. Call
 `finish(status="failed")` yourself when handling an application failure in

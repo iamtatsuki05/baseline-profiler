@@ -6,6 +6,10 @@ After building the web assets and Rust executable, start `prof serve`. Open the 
 
 Choose **Local files** and select one or more Run JSON files. The browser reads them locally. To serve a specific file on an ephemeral port, run `prof view --input trace.json` and open the private URL printed by the CLI. Anyone who can reach that process and possess that URL can read the file. Close it with Ctrl+C.
 
+Saved rows from CLI exports retain their original ID, project, group and starred state in local files and `prof view`. When opening multiple files, the first saved row with each ID keeps it. Raw runs and later rows with a duplicate ID receive unused local IDs; all saved IDs are reserved before those IDs are assigned. Raw runs appear under **Local / Files**. These local IDs do not change server import behavior: importing creates new server IDs in the selected project and group.
+
+Profile extension fields are retained when downloading or importing runs. Unknown fields on the Run object itself are rejected, matching the CLI contract. Event `line` and optional `definition_line` must be positive integers.
+
 ## Filter and compare runs
 
 Search combines case-insensitive free text with typed conditions, for example `training args.batch_size>=32 metrics.loss<0.1`. Values use JSON syntax. `args.chunk=32` and `args.chunk="32"` select different types. Use double quotes for strings containing spaces or comparison symbols. Numeric ordering never converts strings to numbers.

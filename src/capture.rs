@@ -152,11 +152,19 @@ pub fn run(args: CaptureArgs, trace: bool) -> Result<i32, Box<dyn Error>> {
         include_str!("../python/baseline_profiler/_runner.py"),
     )?;
     let raw_output = temporary.0.join("capture.json");
+    let mut name = script
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    while name.len() > 128 {
+        name.pop();
+    }
     let mut config = json!({
         "output":raw_output,"clock_origin":true,"mode":if trace {"trace"} else {"sample"},"root":root,
         "no_source":args.no_source,"include_dependencies":args.include_dependencies,
         "interval_ms":args.interval_ms,"max_events":args.max_events,
-        "name":script.file_name().unwrap_or_default().to_string_lossy(),
+        "name":name,
     });
     if let Some(metadata) = &metadata {
         // Keep opted-in values out of the child environment and avoid platform
