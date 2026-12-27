@@ -1354,3 +1354,125 @@ async fn v2_project_delete_rolls_back_revoked_keys_for_each_reference() {
         }
     }
 }
+
+#[tokio::test]
+async fn v2_get_reads_committed_state_while_writer_is_active() {
+    let (temp, db, admin) = init();
+    let (pid, _) = setup_v2(&db, &admin).await;
+    let reader = v2(
+        &db,
+        "POST",
+        "keys",
+        &admin,
+        json!({"name":"reader","project_id":pid,"scopes":["read"]}),
+        None,
+        201,
+    )
+    .await;
+    let mut writer = rusqlite::Connection::open(temp.path().join("data/workspace.sqlite")).unwrap();
+    let tx = writer
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .unwrap();
+    tx.execute("UPDATE projects SET name='uncommitted' WHERE id=?1", [pid])
+        .unwrap();
+    let project = v2(
+        &db,
+        "GET",
+        "projects",
+        reader["token"].as_str().unwrap(),
+        Value::Null,
+        Some("read-with-writer"),
+        200,
+    )
+    .await;
+    assert_eq!(project[0]["name"], "project");
+    tx.rollback().unwrap();
+    let requests = db
+        .query(|conn, _| {
+            Ok(conn.query_row("SELECT count(*) FROM requests", [], |row| {
+                row.get::<_, i64>(0)
+            })?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(requests, 0);
+}
+
+#[tokio::test]
+async fn v2_run_patch_preserves_write_scope_and_private_payload() {
+    let (_temp, db, admin) = init();
+    let (pid, gid) = setup_v2(&db, &admin).await;
+    let mut original = run();
+    original["profile"] = json!({"qa":{"note":"private"}});
+    v2(
+        &db,
+        "POST",
+        "runs",
+        &admin,
+        json!({"project_id":pid,"group_id":gid,"runs":[original.clone()]}),
+        None,
+        201,
+    )
+    .await;
+    let writer = v2(
+        &db,
+        "POST",
+        "keys",
+        &admin,
+        json!({"name":"writer","project_id":pid,"scopes":["write"]}),
+        None,
+        201,
+    )
+    .await;
+    let token = writer["token"].as_str().unwrap();
+    let patched = v2(
+        &db,
+        "PATCH",
+        "runs/1",
+        token,
+        json!({"starred":true}),
+        Some("star"),
+        200,
+    )
+    .await;
+    assert_eq!(patched["starred"], true);
+    assert_eq!(patched["run"]["args"], json!({}));
+    assert!(patched["run"].get("profile").is_none());
+    assert!(patched["run"].get("context").is_none());
+    let stored = v2(&db, "GET", "runs/1", &admin, Value::Null, None, 200).await;
+    assert_eq!(stored["run"], original);
+    assert_eq!(
+        patched,
+        v2(
+            &db,
+            "PATCH",
+            "runs/1",
+            token,
+            json!({"starred":true}),
+            Some("star"),
+            200
+        )
+        .await
+    );
+    v2(&db, "PATCH", "runs/999", token, json!({}), None, 404).await;
+    let reader = v2(
+        &db,
+        "POST",
+        "keys",
+        &admin,
+        json!({"name":"reader","project_id":pid,"scopes":["read"]}),
+        None,
+        201,
+    )
+    .await;
+    v2(
+        &db,
+        "PATCH",
+        "runs/999",
+        reader["token"].as_str().unwrap(),
+        json!({}),
+        None,
+        403,
+    )
+    .await;
+}
