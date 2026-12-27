@@ -225,6 +225,8 @@ class CaptureTest(unittest.TestCase):
         self.assertGreater(p["sample_summary"]["total_frames"], 5)
         self.assertEqual(p["span_summary"]["total_calls"], 8)
         self.assertEqual(p["span_summary"]["functions"][0]["recorded_count"], 8)
+        retained = sum(1 if event["kind"] == "sample" else 2 for event in p["events"])
+        self.assertEqual(p["dropped"], p["sample_summary"]["total_frames"] + 16 - retained)
         series = next(s for s in p["series"] if s["name"] == "step")
         self.assertEqual(series["points"][-1][1], 7)
         self.assertLessEqual(len(series["points"]), 5)
@@ -584,6 +586,96 @@ for name, value in [('workers', 5), ('x', []), ('x', float('nan')), ('x', 2**53)
         result, run, _ = self.run_script("from baseline_profiler import metric\nmetric('loss', float('nan'))\n", mode="spans")
         self.assertEqual(result.returncode, 1)
         self.assertNotIn("loss", run["metrics"])
+
+    def test_metric_compaction_keeps_uniform_history_and_latest_per_series(self):
+        import baseline_profiler as bp
+        from unittest.mock import patch
+
+        for limit in (1, 2, 3, 8):
+            with self.subTest(limit=limit), tempfile.TemporaryDirectory() as directory:
+                recorder = bp.Recorder(output=Path(directory) / "metrics.json", max_events=limit)
+                with patch.object(bp, "_active", recorder):
+                    for value in range(257):
+                        bp.metric("dense", value)
+                        if value % 64 == 0:
+                            bp.metric("sparse", value // 64)
+                        for name, count in (("dense", value + 1), ("sparse", value // 64 + 1)):
+                            series = recorder.series[name]
+                            points = series["points"]
+                            values = [point[1] for point in points]
+                            self.assertLessEqual(len(points), limit)
+                            self.assertEqual(values[-1], count - 1)
+                            self.assertEqual(recorder.metrics[name], count - 1)
+                            self.assertEqual(values, sorted(set(values)))
+                            self.assertEqual(series.get("point_limit_reached", False), count > limit)
+                            if limit > 1:
+                                stride = series.get("sampling_stride", 1)
+                                expected = list(range(0, count, stride))
+                                if expected[-1] != count - 1:
+                                    expected.append(count - 1)
+                                self.assertEqual(values, expected)
+                    run = recorder.close()
+                self.assertEqual(run["profile"]["dropped"], 0)
+                self.assertEqual(run["profile"]["summary"]["total_calls"], 0)
+
+    def test_metric_compaction_does_not_change_call_loss(self):
+        for mode in ("spans", "sample"):
+            with self.subTest(mode=mode):
+                result, run, _ = self.run_script(
+                    "from baseline_profiler import span, metric\n"
+                    "for i in range(12):\n"
+                    "    with span('work'):\n"
+                    "        for value in range(30): metric('step', value)\n",
+                    mode=mode, interval_ms=60000, max_events=3)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                profile = run["profile"]
+                summary = profile["span_summary" if mode == "sample" else "summary"]
+                self.assertEqual(summary["total_calls"], 12)
+                self.assertEqual(summary["incomplete_calls"], 0)
+                self.assertEqual(summary["lost_transitions"], 0)
+                self.assertEqual(profile["dropped"], 24 - 2 * len(profile["events"]))
+
+    def test_close_freezes_paths_before_reading_sources(self):
+        import baseline_profiler as bp
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            initial = root / "initial.py"
+            late = root / "late.py"
+            initial.write_text("pass\n", encoding="utf-8")
+            late.write_text("pass\n", encoding="utf-8")
+            recorder = bp.Recorder(output=root / "run.json", root=root)
+            self.assertEqual(recorder.path(str(initial)), "initial.py")
+            resolving, resume = threading.Event(), threading.Event()
+            resolve = Path.resolve
+            source_open = bp.tokenize.open
+
+            def delayed_resolve(path, *args, **kwargs):
+                if path == late:
+                    resolving.set()
+                    self.assertTrue(resume.wait(5))
+                return resolve(path, *args, **kwargs)
+
+            def open_source(path):
+                resume.set()
+                worker.result(timeout=5)
+                return source_open(path)
+
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                with patch.object(Path, "resolve", delayed_resolve), \
+                     patch.object(bp.tokenize, "open", open_source):
+                    worker = pool.submit(recorder.path, str(late))
+                    try:
+                        self.assertTrue(resolving.wait(5))
+                        run = recorder.close()
+                    finally:
+                        resume.set()
+                self.assertIsNone(worker.result(timeout=5))
+            self.assertEqual(recorder.paths, {"initial.py": initial.resolve()})
+            self.assertEqual(run["profile"]["sources"], {"initial.py": "pass\n"})
 
     def test_windows_capture_uses_high_resolution_host_clock(self):
         import ctypes

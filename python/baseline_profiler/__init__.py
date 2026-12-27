@@ -73,6 +73,7 @@ class Recorder:
         self.args = {}
         self.metrics = {}
         self.series = {}
+        self.metric_counts = {}
         self.paths = {}
         self.path_cache = {}
         self.stacks = {}
@@ -80,7 +81,6 @@ class Recorder:
         self.thread_lanes = weakref.WeakKeyDictionary()
         self.live_threads = weakref.WeakValueDictionary()
         self.next_thread = 0
-        self.dropped = 0
         self.next_id = 0
         self.total_calls = 0
         self.open_events = {}
@@ -126,6 +126,8 @@ class Recorder:
                             continue
         # A wrapped call can look up a path outside the trace callback's lock.
         with self.lock:
+            if self.closed:
+                return None
             if result is not None:
                 existing = self.paths.setdefault(result, path)
                 if existing != path:
@@ -374,7 +376,7 @@ class Recorder:
                     omitted.append(label)
         profile_data = {"schema": 1, "duration_ns": ended, "mode": self.mode,
                         "events": self.events, "sources": sources,
-                        "series": list(self.series.values()), "dropped": self.dropped,
+                        "series": list(self.series.values()), "dropped": 0,
                         "source_omissions": omitted,
                         "collector": "python-sys.setprofile" if self.mode == "trace" else "python-current-frames" if self.mode == "sample" else "python-explicit-spans"}
         incomplete = len(self.open_events) + self.interrupted
@@ -537,12 +539,17 @@ def metric(name, value, *, unit="", device="application"):
             raise ValueError("metric unit and device cannot change during a capture")
         recorder.metrics[name] = value
         points = series["points"]
-        if len(points) >= recorder.max_events:
-            before = len(points)
+        count = recorder.metric_counts.get(name, 0)
+        stride = series.get("sampling_stride", 1)
+        if points and (count - 1) % stride:
+            points.pop()
+        if len(points) == recorder.max_events:
             points[:] = points[::2] if recorder.max_events > 1 else []
-            recorder.dropped += before - len(points)
+            if recorder.max_events > 1:
+                series["sampling_stride"] = stride * 2
             series["point_limit_reached"] = True
         points.append([recorder.clock() - recorder.origin, value])
+        recorder.metric_counts[name] = count + 1
 
 def finish(status="completed"):
     """Flush a standalone capture. Returns None when already flushed."""
