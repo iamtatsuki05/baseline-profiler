@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'preact/hooks'
 import { z } from 'zod'
 import { Header } from './header'
+import { formatValue } from './console/run-values'
 import './workspace.css'
 
 const snapshot = z.object({
@@ -116,7 +117,7 @@ export function Shared({ token }: { token: string }) {
                           {r.metrics[focus] ?? '—'}
                         </td>
                         {keys.map((k) => (
-                          <td key={k}>{String(r.args[k] ?? '—')}</td>
+                          <td key={k}>{formatValue(r.args[k])}</td>
                         ))}
                         {metrics
                           .filter((k) => k !== focus)

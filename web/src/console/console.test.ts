@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { matchesRun, scatterScale } from './index'
+import { scatterScale } from './index'
+import { compileRunFilter } from './run-values'
 import { replayPrefix } from './qa'
 import type { SavedRun } from '../types'
+const matchesRun = (row: SavedRun, query: string) => compileRunFilter([row], query)(row)
 const row: SavedRun = {
   id: 1,
   project: 'p',
@@ -16,13 +18,13 @@ describe('run filtering', () => {
   it('matches numeric CLI notation and combined comparisons', () => {
     expect(matchesRun(row, '--lr 3e-4 batch_size>=32 f1>0.8')).toBe(true)
     expect(matchesRun(row, 'batch_size>32')).toBe(false)
-    expect(matchesRun(row, 'missing>=0')).toBe(false)
+    expect(() => matchesRun(row, 'missing>=0')).toThrow('Unknown field')
   })
   it('keeps quoted strings together and preserves false values', () => {
     expect(matchesRun(row, '--model "small model" enabled=false')).toBe(true)
     expect(matchesRun(row, '"window study" model!="other model"')).toBe(true)
     expect(matchesRun(row, 'model="other model"')).toBe(false)
-    expect(matchesRun(row, '--unknown value')).toBe(false)
+    expect(() => matchesRun(row, '--unknown 1')).toThrow('Unknown field')
   })
   it('matches unstructured text without interpreting it as a field', () => {
     expect(matchesRun(row, 'WINDOW study')).toBe(true)

@@ -6,6 +6,14 @@ After building the web assets and Rust executable, start `prof serve`. Open the 
 
 Choose **Local files** and select one or more Run JSON files. The browser reads them locally. To serve a specific file on an ephemeral port, run `prof view --input trace.json` and open the private URL printed by the CLI. Anyone who can reach that process and possess that URL can read the file. Close it with Ctrl+C.
 
+## Filter and compare runs
+
+Search combines case-insensitive free text with typed conditions, for example `training args.batch_size>=32 metrics.loss<0.1`. Values use JSON syntax. `args.chunk=32` and `args.chunk="32"` select different types. Use double quotes for strings containing spaces or comparison symbols. Numeric ordering never converts strings to numbers.
+
+`--pool-size 4` means `args.pool_size=4` when that alias is unambiguous. Unqualified keys must resolve uniquely across arguments and metrics in the current project. Use exact `args.KEY` or `metrics.KEY` for collisions. Invalid conditions show an error instead of selecting runs. Missing fields do not match. Equality and inequality skip values of a different type, including with `!=`. Ordering a nonnumeric field reports a type error.
+
+Comparison displays preserve numeric precision and quote string arguments so small values and types remain distinguishable. Tiny numbers use scientific notation. Change annotations show up to six significant digits.
+
 ## Compare recorded answers
 
 Choose **Demo**, select **QA**, then choose the question about the observatory. Increase the retained window count from one to three. The answer changes when the viewer ranks the saved candidates. The run metrics stay fixed.
