@@ -190,6 +190,24 @@ fn location<'a>(event: &'a Value, suffix: &str, source: &str) -> (&'a str, u64) 
 }
 
 #[test]
+fn short_cargo_capture_keeps_events_within_recorded_duration() {
+    let fixture = Fixture::new();
+    fs::write(fixture.root.path().join("src/main.rs"), "fn main() {}\n").unwrap();
+    let output = fixture.prof(&["cargo", "--no-system", "run", "--release"]);
+    success(&output);
+    let record = fixture.record("prof-run.json");
+    let duration = record["profile"]["duration_ns"].as_u64().unwrap();
+    let events = record["profile"]["events"].as_array().unwrap();
+    assert!(!events.is_empty());
+    for event in events {
+        assert!(
+            event["start_ns"].as_u64().unwrap() + event["duration_ns"].as_u64().unwrap()
+                <= duration
+        );
+    }
+}
+
+#[test]
 fn cargo_capture_preserves_program_behavior_and_records_dependency_calls() {
     let fixture = Fixture::new();
     let metadata = serde_json::json!({"args":{"flag":false,"text":"false","tiny":0.00001},"context":{"target":"fixture with spaces","source_id":"revision-1","input_id":"input-1","environment_id":"host-1","measurement_id":"wall-1"}});
