@@ -27,6 +27,55 @@ try {
   assert(url)
   page.setDefaultTimeout(6000)
   page.on('pageerror', (err) => errors.push(err.message))
+  const importRaces: string[] = []
+  for (const outcome of ['success', 'failure', 'latest failure']) {
+    const race = await browser.newPage({ offline: true })
+    race.setDefaultTimeout(6000)
+    race.on('pageerror', (error) => errors.push(error.message))
+    try {
+      await race.goto(new URL('../offline/baseline-profiler.html', import.meta.url).href)
+      await race.getByLabel('Select all_fixed', { exact: true }).waitFor()
+      await race.evaluate(() => {
+        const original = File.prototype.text
+        File.prototype.text = function () {
+          if (this.name !== 'slow.json') return original.call(this)
+          return new Promise<string>((resolve) => {
+            Object.assign(window, { finishImport: resolve })
+          })
+        }
+      })
+      const input = race.locator('input[type=file]')
+      const record = (name: string) => JSON.stringify({ name, args: {}, metrics: { duration: 2 } })
+      await input.setInputFiles({
+        name: 'slow.json', mimeType: 'application/json', buffer: Buffer.from(record('slow')),
+      })
+      await race.waitForFunction(() => 'finishImport' in window)
+      await input.setInputFiles({
+        name: 'fast.json', mimeType: 'application/json', buffer: Buffer.from(record('fast')),
+      })
+      const selected = race.getByLabel('Select fast', { exact: true })
+      await selected.check()
+      if (outcome === 'latest failure') {
+        await input.setInputFiles({
+          name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from('invalid'),
+        })
+        await race.getByRole('alert').waitFor()
+      }
+      await race.evaluate(async (data) => {
+        ;(window as unknown as { finishImport: (data: string) => void }).finishImport(data)
+        await new Promise<void>((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+        })
+      }, outcome === 'failure' ? 'invalid' : record('slow'))
+      if (await selected.count() !== 1 || !await selected.isChecked())
+        importRaces.push(outcome + ': latest selection lost')
+      if (await race.getByRole('alert').count() !== Number(outcome === 'latest failure'))
+        importRaces.push(outcome + ': latest error overwritten')
+    } finally {
+      await race.close()
+    }
+  }
+  assert.deepEqual(importRaces, [])
   await page.goto(url + '/?demo')
   await page.getByRole('heading', { name: 'Run comparison' }).waitFor()
   await page.getByRole('button', { name: /QA/ }).first().click()
