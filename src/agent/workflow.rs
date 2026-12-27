@@ -505,6 +505,183 @@ mod confirmation_tests {
         (hp, cp, comparison)
     }
     #[test]
+    fn confirmation_fixed_conditions_keep_exact_integer_identity() {
+        for pointer in [
+            "/pairs/0/base/run/context/seed",
+            "/pairs/0/base/metric_definition/seed",
+            "/metric_definition/seed",
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let (hp, cp, mut comparison) = fixtures(temp.path(), "lower", 80.);
+            let mut handoff = read_json(&hp).unwrap();
+            for row in handoff["selection"]["runs"].as_array_mut().unwrap() {
+                row["run"]["context"]["seed"] = json!(9_007_199_254_740_992u64);
+                row["digest"] = json!(digest(&row["run"]));
+            }
+            handoff["selection"]["policy"]["metric_definition"]["seed"] =
+                json!(9_007_199_254_740_992u64);
+            handoff["handoff_id"] = json!(format!("H{}", digest(&handoff["selection"])));
+            comparison["handoff_id"] = handoff["handoff_id"].clone();
+            comparison["plan_id"] = handoff["handoff_id"].clone();
+            comparison["metric_definition"] =
+                handoff["selection"]["policy"]["metric_definition"].clone();
+            for pair in comparison["pairs"].as_array_mut().unwrap() {
+                for side in ["base", "candidate"] {
+                    pair[side]["plan_id"] = handoff["handoff_id"].clone();
+                    pair[side]["metric_definition"] =
+                        handoff["selection"]["policy"]["metric_definition"].clone();
+                    pair[side]["run"]["context"]["seed"] = json!(9_007_199_254_740_992u64);
+                }
+            }
+            *comparison.pointer_mut(pointer).unwrap() = json!(9_007_199_254_740_993u64);
+            fs::write(&hp, serde_json::to_vec(&handoff).unwrap()).unwrap();
+            fs::write(&cp, serde_json::to_vec(&comparison).unwrap()).unwrap();
+            let result = verify(&hp, &cp).unwrap();
+            assert_eq!(result["verdict"], "incomparable", "{pointer}: {result}");
+            assert_eq!(result["missing"], json!([]));
+        }
+    }
+
+    #[test]
+    fn confirmation_args_preserve_numeric_equivalence() {
+        let temp = tempfile::tempdir().unwrap();
+        let (hp, cp, mut comparison) = fixtures(temp.path(), "lower", 80.);
+        for pair in comparison["pairs"].as_array_mut().unwrap() {
+            pair["base"]["run"]["args"]["workers"] = json!(1.0);
+            pair["candidate"]["run"]["args"]["workers"] = json!(2.0);
+        }
+        fs::write(&cp, serde_json::to_vec(&comparison).unwrap()).unwrap();
+        assert_eq!(verify(&hp, &cp).unwrap()["verdict"], "candidate");
+    }
+
+    #[test]
+    fn confirmation_missing_evidence_is_not_a_contradiction() {
+        for pointer in [
+            "/pairs/0/base/run",
+            "/pairs/0/base/run/context",
+            "/pairs/0/base/run/args",
+            "/pairs/0/base/metric_definition",
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let (hp, cp, mut comparison) = fixtures(temp.path(), "lower", 80.);
+            *comparison.pointer_mut(pointer).unwrap() = json!({});
+            fs::write(&cp, serde_json::to_vec(&comparison).unwrap()).unwrap();
+            let result = verify(&hp, &cp).unwrap();
+            assert_eq!(result["verdict"], "unverified", "{pointer}: {result}");
+            assert_eq!(result["mismatches"], json!([]));
+            assert_eq!(result["adopted"], false);
+        }
+        for key in ["id", "project", "plan_id", "metric_definition"] {
+            let temp = tempfile::tempdir().unwrap();
+            let (hp, cp, mut comparison) = fixtures(temp.path(), "lower", 80.);
+            for index in 0..2 {
+                comparison["pairs"][index]["base"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove(key);
+            }
+            fs::write(&cp, serde_json::to_vec(&comparison).unwrap()).unwrap();
+            let result = verify(&hp, &cp).unwrap();
+            assert_eq!(result["verdict"], "unverified", "{key}: {result}");
+            assert_eq!(result["mismatches"], json!([]));
+        }
+    }
+
+    #[test]
+    fn confirmation_empty_ids_do_not_form_duplicate_measurements() {
+        for id in [Value::Null, json!(""), json!([]), json!(false)] {
+            let temp = tempfile::tempdir().unwrap();
+            let (hp, cp, mut comparison) = fixtures(temp.path(), "lower", 80.);
+            for index in 0..2 {
+                comparison["pairs"][index]["base"]["id"] = id.clone();
+            }
+            fs::write(&cp, serde_json::to_vec(&comparison).unwrap()).unwrap();
+            let result = verify(&hp, &cp).unwrap();
+            assert_eq!(result["verdict"], "unverified", "{id}: {result}");
+            assert_eq!(result["mismatches"], json!([]));
+        }
+    }
+
+    #[test]
+    fn confirmation_missing_plan_fields_stay_unverified() {
+        for key in ["plan_id", "metric_definition"] {
+            let temp = tempfile::tempdir().unwrap();
+            let (hp, cp, mut comparison) = fixtures(temp.path(), "lower", 80.);
+            comparison.as_object_mut().unwrap().remove(key);
+            fs::write(&cp, serde_json::to_vec(&comparison).unwrap()).unwrap();
+            let result = verify(&hp, &cp).unwrap();
+            assert_eq!(result["verdict"], "unverified", "{key}: {result}");
+            assert_eq!(result["mismatches"], json!([]));
+        }
+    }
+
+    #[test]
+    fn confirmation_ids_share_server_record_identity() {
+        let temp = tempfile::tempdir().unwrap();
+        let (hp, cp, mut comparison) = fixtures(temp.path(), "lower", 80.);
+        for (index, pair) in comparison["pairs"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .enumerate()
+        {
+            pair["base"]["id"] = json!(100 + index * 2);
+            pair["candidate"]["id"] = json!(101 + index * 2);
+        }
+        fs::write(&cp, serde_json::to_vec(&comparison).unwrap()).unwrap();
+        assert_eq!(verify(&hp, &cp).unwrap()["verdict"], "candidate");
+        comparison["pairs"][1]["base"]["id"] = json!("100");
+        fs::write(&cp, serde_json::to_vec(&comparison).unwrap()).unwrap();
+        assert_eq!(verify(&hp, &cp).unwrap()["verdict"], "incomparable");
+        let mut handoff = read_json(&hp).unwrap();
+        handoff["selection"]["runs"][0]["id"] = json!("100");
+        handoff["handoff_id"] = json!(format!("H{}", digest(&handoff["selection"])));
+        comparison["handoff_id"] = handoff["handoff_id"].clone();
+        comparison["plan_id"] = handoff["handoff_id"].clone();
+        comparison["pairs"][1]["base"]["id"] = json!(102);
+        for pair in comparison["pairs"].as_array_mut().unwrap() {
+            for side in ["base", "candidate"] {
+                pair[side]["plan_id"] = handoff["handoff_id"].clone();
+            }
+        }
+        fs::write(&hp, serde_json::to_vec(&handoff).unwrap()).unwrap();
+        fs::write(&cp, serde_json::to_vec(&comparison).unwrap()).unwrap();
+        let result = verify(&hp, &cp).unwrap();
+        assert_eq!(result["verdict"], "incomparable");
+        assert!(
+            result["mismatches"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v.as_str().unwrap().contains("exploratory ID reused"))
+        );
+    }
+
+    #[test]
+    fn confirmation_supplied_contradictions_survive_missing_fields() {
+        for pointer in [
+            "/pairs/0/base/project",
+            "/pairs/0/base/plan_id",
+            "/pairs/0/base/run/context/input_id",
+            "/pairs/0/base/run/args/workers",
+            "/pairs/0/base/metric_definition/unit",
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let (hp, cp, mut comparison) = fixtures(temp.path(), "lower", 80.);
+            comparison["pairs"][0]["base"]["run"]["context"]
+                .as_object_mut()
+                .unwrap()
+                .remove("source_id");
+            *comparison.pointer_mut(pointer).unwrap() = json!("different");
+            fs::write(&cp, serde_json::to_vec(&comparison).unwrap()).unwrap();
+            let result = verify(&hp, &cp).unwrap();
+            assert_eq!(result["verdict"], "incomparable", "{pointer}: {result}");
+            assert!(!result["missing"].as_array().unwrap().is_empty());
+            assert_eq!(result["adopted"], false);
+        }
+    }
+
+    #[test]
     fn exact_median_interval_has_expected_coverage() {
         let (lo, hi, c) = median_interval(&[0., 1., 2., 3., 4., 5.], 0.95).unwrap();
         assert_eq!((lo, hi), (0., 5.));
@@ -517,16 +694,19 @@ mod confirmation_tests {
     }
     #[test]
     fn exact_threshold_and_adjacent_measurements_keep_interval_and_verdict_consistent() {
-        for (direction, base, boundary) in [
-            ("lower", 100.0, 95.0f64),
-            ("higher", 100.0, 105.0f64),
-            ("lower", 1.0, 0.95f64),
-            ("higher", 1.0, 1.05f64),
-            ("lower", 0.1, 0.095f64),
-            ("higher", 0.1, 0.1f64.mul_add(0.05, 0.1)),
+        for (direction, base, threshold, boundary) in [
+            ("lower", 100.0, 0.05, 95.0f64),
+            ("higher", 100.0, 0.05, 105.0f64),
+            ("lower", 1.0, 0.05, 0.95f64),
+            ("higher", 1.0, 0.05, 1.05f64),
+            ("lower", 0.1, 0.05, 0.095f64),
+            ("higher", 0.1, 0.05, 0.1f64.mul_add(0.05, 0.1)),
+            ("lower", 1.0, 0.5, 0.5f64),
+            ("higher", 1.0, 0.5, 1.5f64),
         ] {
             for (value, expected) in [
                 (boundary, "no_gain"),
+                (base, "no_gain"),
                 (
                     boundary.next_down(),
                     if direction == "lower" {
@@ -546,6 +726,17 @@ mod confirmation_tests {
             ] {
                 let temp = tempfile::tempdir().unwrap();
                 let (hp, cp, mut comparison) = fixtures(temp.path(), direction, value);
+                let mut handoff = read_json(&hp).unwrap();
+                handoff["selection"]["policy"]["minimum_improvement"] = json!(threshold);
+                let id = json!(format!("H{}", digest(&handoff["selection"])));
+                handoff["handoff_id"] = id.clone();
+                comparison["handoff_id"] = id.clone();
+                comparison["plan_id"] = id.clone();
+                for pair in comparison["pairs"].as_array_mut().unwrap() {
+                    pair["base"]["plan_id"] = id.clone();
+                    pair["candidate"]["plan_id"] = id.clone();
+                }
+                fs::write(&hp, serde_json::to_vec(&handoff).unwrap()).unwrap();
                 for pair in comparison["pairs"].as_array_mut().unwrap() {
                     pair["base"]["run"]["metrics"]["time"] = json!(base);
                 }
@@ -556,31 +747,80 @@ mod confirmation_tests {
                 let upper = result["median_interval"]["upper"].as_f64().unwrap();
                 assert_eq!(lower, upper);
                 assert_eq!(lower, result["observed_relative_improvements"][0]);
-                assert_eq!(lower > 0.05, expected == "candidate");
+                assert_eq!(lower > threshold, expected == "candidate");
+                if value == base {
+                    assert_eq!(lower, 0.0);
+                } else if value != boundary {
+                    assert_ne!(lower, threshold);
+                }
                 if value == boundary {
-                    assert_eq!(lower, 0.05);
+                    assert_eq!(lower, threshold);
                 }
             }
         }
     }
 
     #[test]
-    fn overflowing_confirmation_rate_stays_unverified() {
-        let temp = tempfile::tempdir().unwrap();
-        let (hp, cp, mut comparison) = fixtures(temp.path(), "higher", f64::MAX);
-        for pair in comparison["pairs"].as_array_mut().unwrap() {
-            pair["base"]["run"]["metrics"]["time"] = json!(f64::MIN_POSITIVE);
+    fn out_of_range_thresholds_keep_finite_rates() {
+        for direction in ["lower", "higher"] {
+            for (base, candidate, threshold) in [
+                (1.0, 0.5, 2.0),
+                (f64::MAX, f64::MAX / 2.0, f64::MAX),
+                (f64::MAX, f64::MAX, f64::MAX),
+                (f64::MIN_POSITIVE, f64::MIN_POSITIVE, 0.0),
+                (f64::MIN_POSITIVE, f64::MIN_POSITIVE, f64::from_bits(1)),
+            ] {
+                let temp = tempfile::tempdir().unwrap();
+                let (hp, cp, mut comparison) = fixtures(temp.path(), direction, candidate);
+                let mut handoff = read_json(&hp).unwrap();
+                handoff["selection"]["policy"]["minimum_improvement"] = json!(threshold);
+                let id = json!(format!("H{}", digest(&handoff["selection"])));
+                handoff["handoff_id"] = id.clone();
+                comparison["handoff_id"] = id.clone();
+                comparison["plan_id"] = id.clone();
+                for pair in comparison["pairs"].as_array_mut().unwrap() {
+                    pair["base"]["plan_id"] = id.clone();
+                    pair["candidate"]["plan_id"] = id.clone();
+                    pair["base"]["run"]["metrics"]["time"] = json!(base);
+                }
+                fs::write(&hp, serde_json::to_vec(&handoff).unwrap()).unwrap();
+                fs::write(&cp, serde_json::to_vec(&comparison).unwrap()).unwrap();
+                let result = verify(&hp, &cp).unwrap();
+                assert_eq!(result["verdict"], "no_gain");
+                let expected = if direction == "lower" {
+                    (base - candidate) / base
+                } else {
+                    (candidate - base) / base
+                };
+                assert_eq!(
+                    result["observed_relative_improvements"],
+                    json!(vec![expected; 6])
+                );
+                assert_eq!(result["median_interval"]["lower"], expected);
+                assert_eq!(result["median_interval"]["upper"], expected);
+            }
         }
-        fs::write(&cp, serde_json::to_vec(&comparison).unwrap()).unwrap();
-        let result = verify(&hp, &cp).unwrap();
-        assert_eq!(result["verdict"], "unverified");
-        assert!(result["median_interval"].is_null());
-        assert_eq!(result["observed_relative_improvements"], json!([]));
-        assert!(result["missing"].as_array().unwrap().iter().all(|v| {
-            v.as_str()
-                .unwrap()
-                .contains("relative improvement overflows")
-        }));
+    }
+
+    #[test]
+    fn overflowing_confirmation_rate_stays_unverified() {
+        for direction in ["lower", "higher"] {
+            let temp = tempfile::tempdir().unwrap();
+            let (hp, cp, mut comparison) = fixtures(temp.path(), direction, f64::MAX);
+            for pair in comparison["pairs"].as_array_mut().unwrap() {
+                pair["base"]["run"]["metrics"]["time"] = json!(f64::MIN_POSITIVE);
+            }
+            fs::write(&cp, serde_json::to_vec(&comparison).unwrap()).unwrap();
+            let result = verify(&hp, &cp).unwrap();
+            assert_eq!(result["verdict"], "unverified");
+            assert!(result["median_interval"].is_null());
+            assert_eq!(result["observed_relative_improvements"], json!([]));
+            assert!(result["missing"].as_array().unwrap().iter().all(|v| {
+                v.as_str()
+                    .unwrap()
+                    .contains("relative improvement overflows")
+            }));
+        }
     }
 
     #[test]
