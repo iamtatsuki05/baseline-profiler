@@ -48,29 +48,40 @@ try {
       const input = race.locator('input[type=file]')
       const record = (name: string) => JSON.stringify({ name, args: {}, metrics: { duration: 2 } })
       await input.setInputFiles({
-        name: 'slow.json', mimeType: 'application/json', buffer: Buffer.from(record('slow')),
+        name: 'slow.json',
+        mimeType: 'application/json',
+        buffer: Buffer.from(record('slow')),
       })
       await race.waitForFunction(() => 'finishImport' in window)
       await input.setInputFiles({
-        name: 'fast.json', mimeType: 'application/json', buffer: Buffer.from(record('fast')),
+        name: 'fast.json',
+        mimeType: 'application/json',
+        buffer: Buffer.from(record('fast')),
       })
       const selected = race.getByLabel('Select fast', { exact: true })
       await selected.check()
       if (outcome === 'latest failure') {
         await input.setInputFiles({
-          name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from('invalid'),
+          name: 'bad.json',
+          mimeType: 'application/json',
+          buffer: Buffer.from('invalid'),
         })
         await race.getByRole('alert').waitFor()
       }
-      await race.evaluate(async (data) => {
-        ;(window as unknown as { finishImport: (data: string) => void }).finishImport(data)
-        await new Promise<void>((resolve) => {
-          requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
-        })
-      }, outcome === 'failure' ? 'invalid' : record('slow'))
-      if (await selected.count() !== 1 || !await selected.isChecked())
+      await race.evaluate(
+        async (data) => {
+          ;(window as unknown as { finishImport: (data: string) => void }).finishImport(data)
+          await new Promise<void>((resolve) => {
+            requestAnimationFrame(() =>
+              requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+            )
+          })
+        },
+        outcome === 'failure' ? 'invalid' : record('slow'),
+      )
+      if ((await selected.count()) !== 1 || !(await selected.isChecked()))
         importRaces.push(outcome + ': latest selection lost')
-      if (await race.getByRole('alert').count() !== Number(outcome === 'latest failure'))
+      if ((await race.getByRole('alert').count()) !== Number(outcome === 'latest failure'))
         importRaces.push(outcome + ': latest error overwritten')
     } finally {
       await race.close()
@@ -167,14 +178,23 @@ try {
   )
   for (const size of [24, 300_000]) {
     const run = {
-      name: `payload-${size}`, args: {}, metrics: { calls: 1 },
+      name: `payload-${size}`,
+      args: {},
+      metrics: { calls: 1 },
       profile: {
-        schema: 1, mode: 'trace', duration_ns: 10, events: [], dropped: 0, series: [],
+        schema: 1,
+        mode: 'trace',
+        duration_ns: 10,
+        events: [],
+        dropped: 0,
+        series: [],
         sources: { 'sample.py': 'x'.repeat(size) },
       },
     }
     await local.locator('input[type=file]').setInputFiles({
-      name: 'payload.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(run)),
+      name: 'payload.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(run)),
     })
     await local.getByRole('button', { name: 'Profile ' + run.name, exact: true }).click()
     await local.getByRole('button', { name: 'Agent JSON', exact: true }).click()
@@ -192,10 +212,13 @@ try {
     }
   }
   const precise = join(temp, 'precise.json')
-  await writeFile(precise, JSON.stringify([
-    { name: 'trial-a', args: { lr: 1e-5, flag: false }, metrics: { delay: 0.123451 } },
-    { name: 'trial-b', args: { lr: 2e-5, flag: 'false' }, metrics: { delay: 0.123452 } },
-  ]))
+  await writeFile(
+    precise,
+    JSON.stringify([
+      { name: 'trial-a', args: { lr: 1e-5, flag: false }, metrics: { delay: 0.123451 } },
+      { name: 'trial-b', args: { lr: 2e-5, flag: 'false' }, metrics: { delay: 0.123452 } },
+    ]),
+  )
   await local.locator('input[type=file]').setInputFiles(precise)
   await local.getByLabel('Select trial-a', { exact: true }).waitFor()
   await local.getByLabel('Select all visible runs').check()
@@ -209,14 +232,36 @@ try {
   await local.getByLabel('Select trial-a', { exact: true }).check()
   await local.getByText('Relative to trial-b', { exact: true }).waitFor()
   assert((await local.locator('.pc-diff').innerText()).includes('-1e-5 (-50%)'))
-  for (const [filter, result] of [['args.flag=false', 'trial-a'], ['args.flag="false"', 'trial-b']] as const) {
+  for (const [filter, result] of [
+    ['args.flag=false', 'trial-a'],
+    ['args.flag="false"', 'trial-b'],
+  ] as const) {
     await local.getByLabel('Search runs').fill(filter)
     await local.getByLabel(`Select ${result}`, { exact: true }).waitFor()
     const other = result === 'trial-a' ? 'trial-b' : 'trial-a'
     await local.getByLabel(`Select ${other}`, { exact: true }).waitFor({ state: 'detached' })
-    const cli = JSON.parse(execFileSync(binary, ['compare', '--input', precise, '--x', 'args.lr',
-      '--y', 'metrics.delay', '--where', filter, '--json'], { encoding: 'utf8' }))
-    assert.deepEqual(cli.points.map((point: { name: string }) => point.name), [result])
+    const cli = JSON.parse(
+      execFileSync(
+        binary,
+        [
+          'compare',
+          '--input',
+          precise,
+          '--x',
+          'args.lr',
+          '--y',
+          'metrics.delay',
+          '--where',
+          filter,
+          '--json',
+        ],
+        { encoding: 'utf8' },
+      ),
+    )
+    assert.deepEqual(
+      cli.points.map((point: { name: string }) => point.name),
+      [result],
+    )
   }
   const manifest = resolve('../crates/baseline-profiler/Cargo.toml')
   const output = execFileSync(
@@ -306,18 +351,42 @@ try {
   await local.getByRole('button', { name: 'Hotspot process', exact: true }).click()
   await local.locator('.pc-source-active').filter({ hasText: 'def process():' }).waitFor()
   for (const sort of ['self', 'inclusive', 'count']) {
-    const expected = JSON.parse(execFileSync(binary, ['hotspots', '--input', loop, '--sort', sort], { encoding: 'utf8' }))
+    const expected = JSON.parse(
+      execFileSync(binary, ['hotspots', '--input', loop, '--sort', sort], { encoding: 'utf8' }),
+    )
     await local.getByLabel('Sort hotspots').selectOption(sort)
-    const names = await local.getByRole('table', { name: 'Whole-run hotspots' })
-      .locator('tbody tr td:first-child button').allTextContents()
-    assert.deepEqual(names, expected.rows.map((r: { name: string }) => r.name))
+    const names = await local
+      .getByRole('table', { name: 'Whole-run hotspots' })
+      .locator('tbody tr td:first-child button')
+      .allTextContents()
+    assert.deepEqual(
+      names,
+      expected.rows.map((r: { name: string }) => r.name),
+    )
   }
-  await writeFile(join(temp, 'wrapped.py'),
-    'from baseline_profiler import profile\n@profile\ndef handle(): return 7\nfor _ in range(100): handle()\n')
-  execFileSync(binary, ['python', '--no-system', '--interval-ms', '60000', '--max-events', '2',
-    '--output', 'wrapped.json', 'wrapped.py'], { cwd: temp })
+  await writeFile(
+    join(temp, 'wrapped.py'),
+    'from baseline_profiler import profile\n@profile\ndef handle(): return 7\nfor _ in range(100): handle()\n',
+  )
+  execFileSync(
+    binary,
+    [
+      'python',
+      '--no-system',
+      '--interval-ms',
+      '60000',
+      '--max-events',
+      '2',
+      '--output',
+      'wrapped.json',
+      'wrapped.py',
+    ],
+    { cwd: temp },
+  )
   const mixed = join(temp, 'wrapped.json')
-  const mixedHotspots = JSON.parse(execFileSync(binary, ['hotspots', '--input', mixed], { encoding: 'utf8' }))
+  const mixedHotspots = JSON.parse(
+    execFileSync(binary, ['hotspots', '--input', mixed], { encoding: 'utf8' }),
+  )
   assert.equal(mixedHotspots.aggregation_source, 'span_summary')
   assert.equal(mixedHotspots.rows[0].recorded_count, 100)
   await local.locator('input[type=file]').setInputFiles(mixed)
@@ -325,7 +394,11 @@ try {
   await local.getByRole('button', { name: 'Hotspots', exact: true }).click()
   const measurement = local.getByLabel('Hotspot measurement')
   assert.equal(await measurement.inputValue(), 'spans')
-  await local.getByRole('row').filter({ hasText: 'handle' }).getByText('100', { exact: true }).waitFor()
+  await local
+    .getByRole('row')
+    .filter({ hasText: 'handle' })
+    .getByText('100', { exact: true })
+    .waitFor()
   await measurement.selectOption('samples')
   await local.getByText('Select a function to view its source.', { exact: true }).waitFor()
   assert.equal(await local.locator('.pc-event-detail h2').count(), 0)
@@ -349,7 +422,9 @@ try {
   compacted.profile.span_summary.lost_transitions = 2
   compacted.profile.dropped = Math.max(compacted.profile.dropped, 2)
   await local.locator('input[type=file]').setInputFiles({
-    name: 'compacted.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(compacted)),
+    name: 'compacted.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(compacted)),
   })
   await local.getByRole('button', { name: 'Profile compacted-spans', exact: true }).click()
   assert((await local.locator('.pc-stats').innerText()).includes('3 measured-span threads'))
@@ -357,17 +432,50 @@ try {
   const longName = 'parser::' + 'nested_type::'.repeat(60) + 'render'
   const denseFile = join(temp, 'system.json')
   const points = Array.from({ length: 50_000 }, (_, i) => [i * 100, i === 25000 ? 99 : 1])
-  await writeFile(denseFile, JSON.stringify({
-    name: 'long-run', args: {}, metrics: { elapsed: 5 },
-    profile: {
-      schema: 1, mode: 'trace', duration_ns: 5_000_000, dropped: 0, sources: {},
-      events: [{ id: 1, name: 'spike', file: 'worker.rs', line: 2, thread: 1,
-        parent: null, start_ns: 2500000, duration_ns: 500, complete: true }],
-      gpu_observation: { status: 'retrying', reason: 'timeout', last_success_ns: 4999900, error_count: 2 },
-      series: [{ name: 'Utilization', device: 'gpu:0', unit: '%', points,
-        sampling_stride: 2, point_limit_reached: true }],
-    },
-  }))
+  await writeFile(
+    denseFile,
+    JSON.stringify({
+      name: 'long-run',
+      args: {},
+      metrics: { elapsed: 5 },
+      profile: {
+        schema: 1,
+        mode: 'trace',
+        duration_ns: 5_000_000,
+        dropped: 0,
+        sources: {},
+        events: [
+          {
+            id: 1,
+            name: 'spike',
+            file: 'worker.rs',
+            line: 2,
+            thread: 1,
+            parent: null,
+            start_ns: 2500000,
+            duration_ns: 500,
+            complete: true,
+          },
+        ],
+        gpu_observation: {
+          status: 'retrying',
+          reason: 'timeout',
+          last_success_ns: 4999900,
+          error_count: 2,
+        },
+        series: [
+          {
+            name: 'Utilization',
+            device: 'gpu:0',
+            unit: '%',
+            points,
+            sampling_stride: 2,
+            point_limit_reached: true,
+          },
+        ],
+      },
+    }),
+  )
   await local.locator('input[type=file]').setInputFiles(denseFile)
   await local.getByLabel('Select long-run', { exact: true }).waitFor()
   const workspace = local.getByRole('navigation', { name: 'Workspace', exact: true })
@@ -392,9 +500,14 @@ try {
   await cursor.scrollIntoViewIfNeeded()
   const bounds = await graph.boundingBox()
   assert(bounds)
-  const spike = { x: bounds.x + bounds.width * 355 / 700, y: bounds.y + bounds.height * 20 / 135 }
+  const spike = {
+    x: bounds.x + (bounds.width * 355) / 700,
+    y: bounds.y + (bounds.height * 20) / 135,
+  }
   await local.mouse.move(spike.x, spike.y)
-  await local.waitForFunction(() => document.querySelector('[role=slider]')?.getAttribute('aria-valuenow') === '25001')
+  await local.waitForFunction(
+    () => document.querySelector('[role=slider]')?.getAttribute('aria-valuenow') === '25001',
+  )
   await cursor.press('Enter')
   await local.getByRole('button', { name: 'Event 1: spike', exact: true }).waitFor()
   const large = JSON.parse(await readFile(loop, 'utf8'))
@@ -413,18 +526,40 @@ try {
   })
   assert(fitsTable)
   const projects = ['invoices', 'orders'].map((project, i) => ({
-    id: 7 + i * 2, project, group: 'workers', starred: true,
+    id: 7 + i * 2,
+    project,
+    group: 'workers',
+    starred: true,
     run: {
-      name: project, metrics: { ms: 1 }, args: {},
+      name: project,
+      metrics: { ms: 1 },
+      args: {},
       profile: {
-        schema: 1, mode: 'trace', duration_ns: 5, dropped: 0,
-        events: [{ id: 1, parent: null, name: project, file: 'api.py', line: 1, start_ns: 0, duration_ns: 5, thread: 1 }],
-        sources: { 'api.py': project + ' source' }, series: [],
+        schema: 1,
+        mode: 'trace',
+        duration_ns: 5,
+        dropped: 0,
+        events: [
+          {
+            id: 1,
+            parent: null,
+            name: project,
+            file: 'api.py',
+            line: 1,
+            start_ns: 0,
+            duration_ns: 5,
+            thread: 1,
+          },
+        ],
+        sources: { 'api.py': project + ' source' },
+        series: [],
       },
     },
   }))
   await local.locator('input[type=file]').setInputFiles({
-    name: 'projects.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(projects)),
+    name: 'projects.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(projects)),
   })
   await local.getByRole('button', { name: 'Profile orders', exact: true }).click()
   const activeRun = local.getByLabel('Active run', { exact: true })

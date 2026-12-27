@@ -142,6 +142,8 @@ it('jumps inside legacy measured intervals without claiming completeness', () =>
   const profile = { ...mixed, mode: 'trace' as const, events: [legacy] }
   expect(observedEvent(profile, 50)?.id).toBe(legacy.id)
   expect(eventDuration(profile, legacy)).toBe('20 ns interval; completeness unknown')
-  expect(observedEvent({ ...profile, events: [{ ...legacy, complete: false }] }, 50)).toBeUndefined()
+  expect(
+    observedEvent({ ...profile, events: [{ ...legacy, complete: false }] }, 50),
+  ).toBeUndefined()
   expect(observedEvent({ ...profile, events: [{ ...legacy, kind: 'sample' }] }, 50)).toBeUndefined()
 })

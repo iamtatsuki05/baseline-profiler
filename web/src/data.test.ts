@@ -77,7 +77,10 @@ it('checks measurement ranges on both decoded runs and JSON files', () => {
   }
   for (const n of [Number.MAX_SAFE_INTEGER + 1, Number.MIN_SAFE_INTEGER - 1]) {
     const { profile, metrics } = withMeasurements(n)
-    for (const run of [{ ...record, profile }, { ...record, metrics }]) {
+    for (const run of [
+      { ...record, profile },
+      { ...record, metrics },
+    ]) {
       const row = { id: 1, project: 'p', group: 'g', run }
       expect(() => parseEntries(run)).toThrow()
       expect(() => parseEntries([row])).toThrow()
@@ -398,7 +401,9 @@ it('opens full CLI exports and run collections without importing partial lists',
 })
 
 it('reads GPU observation without series and rejects invalid timestamps and reasons', () => {
-  const value = structuredClone(record) as typeof record & { profile: { gpu_observation?: unknown } }
+  const value = structuredClone(record) as typeof record & {
+    profile: { gpu_observation?: unknown }
+  }
   value.profile.series = []
   value.profile.gpu_observation = { status: 'retrying', error_count: 2, reason: 'timeout' }
   const parsed = parseFile(JSON.stringify(value))

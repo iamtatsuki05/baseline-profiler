@@ -108,7 +108,10 @@ it.each([
   [-20, -10],
   [-0.01, 0.02],
 ])('uses the observed range %s to %s without imposing zero or one', (min, max) => {
-  const points: Series['points'] = [[0, min], [3, max]]
+  const points: Series['points'] = [
+    [0, min],
+    [3, max],
+  ]
   const plot = pixelSeries(points, 4, 3)
   expect(plot.min).toBe(min)
   expect(plot.max).toBe(max)
@@ -116,7 +119,10 @@ it.each([
 })
 
 it.each([0, 1e-12, -100, 10000])('keeps constant %s as an exact observed range', (value) => {
-  const points: Series['points'] = [[0, value], [3, value]]
+  const points: Series['points'] = [
+    [0, value],
+    [3, value],
+  ]
   const plot = pixelSeries(points, 4, 3)
   expect(plot.min).toBe(value)
   expect(plot.max).toBe(value)

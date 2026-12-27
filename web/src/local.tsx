@@ -96,7 +96,9 @@ export function Local({
           records={rows}
           onImport={() => file.current?.click()}
           initialRun={importId === 0 && query.has('run') ? Number(query.get('run')) : undefined}
-          initialEvent={importId === 0 && query.has('event') ? Number(query.get('event')) : undefined}
+          initialEvent={
+            importId === 0 && query.has('event') ? Number(query.get('event')) : undefined
+          }
         />
       ) : (
         <div class="gate">

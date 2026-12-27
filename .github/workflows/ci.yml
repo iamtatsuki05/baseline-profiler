@@ -44,6 +44,8 @@ jobs:
           version: '0.14.0'
       - name: Install documentation dependencies
         run: make docs-install
+      - name: Check shell scripts
+        run: git ls-files -z '*.sh' | xargs -0 shellcheck
       - name: Check web, Rust, Python, and documentation
         run: make check
       - name: Test clock conversion and interval checks
@@ -136,7 +138,7 @@ jobs:
         working-directory: web
         env:
           PROF_BIN: ../target/release/prof.exe
-        run: bunx playwright install chromium && bun run browser
+        run: bunx playwright install chromium && bun run browser && bun run test:workspace
       - name: Collect the portable Windows build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

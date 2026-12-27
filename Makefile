@@ -2,13 +2,16 @@ PYTHON ?= python3
 RUFF = uvx --from ruff==0.17.8 ruff
 DOCS_PYTHON ?= .venv-docs/bin/python
 
-.PHONY: build build-web web-deps check check-web check-rust check-python docs-install docs docs-serve
+.PHONY: build build-web web-deps docs-install docs docs-serve
+.PHONY: check check-web check-rust check-sdk check-python
+.PHONY: lint lint-web lint-rust lint-sdk lint-python
+.PHONY: format format-web format-rust format-python
 
-check:
-	$(MAKE) check-web
-	$(MAKE) check-rust
-	$(MAKE) check-python
-	$(MAKE) docs
+check: check-web check-rust check-python docs
+
+lint: lint-python lint-web lint-rust
+
+format: format-python format-web format-rust
 
 # Keep the Apple SDK linker ahead of Nix cc, as in serve.sh.
 ifeq ($(shell uname -s),Darwin)
@@ -24,8 +27,15 @@ web-deps:
 build-web: web-deps
 	cd web && bun run build
 
-check-web: build-web
+lint-web: web-deps
+	cd web && bun run lint
 	cd web && bun run typecheck
+	cd web && bun run format:check
+
+format-web: web-deps
+	cd web && bun run format
+
+check-web: lint-web build-web
 	cd web && bun run test
 	cd web && bun run offline
 
@@ -33,26 +43,35 @@ SDK_MANIFEST = crates/baseline-profiler/Cargo.toml
 MACRO_MANIFEST = crates/baseline-profiler-macros/Cargo.toml
 TASKS_MANIFEST = examples/rust-tasks/Cargo.toml
 
-.PHONY: check-sdk
-check-sdk:
-	$(BUILD_ENV) cargo test --locked --all-features --manifest-path $(SDK_MANIFEST)
-	$(BUILD_ENV) cargo clippy --locked --manifest-path $(SDK_MANIFEST) --all-features --all-targets -- -D warnings
+format-rust:
+	$(BUILD_ENV) cargo fmt --all
+	$(BUILD_ENV) cargo fmt --manifest-path $(MACRO_MANIFEST)
+	$(BUILD_ENV) cargo fmt --manifest-path $(TASKS_MANIFEST)
+	$(BUILD_ENV) cargo fmt --manifest-path $(SDK_MANIFEST)
+	find research -name target -prune -o -name '*.rs' -exec rustfmt --edition 2024 {} +
+
+lint-sdk:
 	$(BUILD_ENV) cargo fmt --manifest-path $(MACRO_MANIFEST) --check
-	$(BUILD_ENV) cargo test --locked --manifest-path $(MACRO_MANIFEST)
-	$(BUILD_ENV) cargo clippy --locked --manifest-path $(MACRO_MANIFEST) --all-targets -- -D warnings
 	$(BUILD_ENV) cargo fmt --manifest-path $(TASKS_MANIFEST) --check
-	$(BUILD_ENV) cargo test --locked --manifest-path $(TASKS_MANIFEST)
-	$(BUILD_ENV) cargo clippy --locked --manifest-path $(TASKS_MANIFEST) --all-targets -- -D warnings
 	$(BUILD_ENV) cargo fmt --manifest-path $(SDK_MANIFEST) --check
-	$(BUILD_ENV) cargo test --locked --manifest-path $(SDK_MANIFEST)
+	$(BUILD_ENV) cargo clippy --locked --manifest-path $(MACRO_MANIFEST) --all-targets -- -D warnings
+	$(BUILD_ENV) cargo clippy --locked --manifest-path $(TASKS_MANIFEST) --all-targets -- -D warnings
 	$(BUILD_ENV) cargo clippy --locked --manifest-path $(SDK_MANIFEST) --all-targets -- -D warnings
+	$(BUILD_ENV) cargo clippy --locked --manifest-path $(SDK_MANIFEST) --all-features --all-targets -- -D warnings
 
-check-rust: check-sdk
-	cargo fmt --all --check
-	cargo test --locked
-	cargo clippy --locked --all-targets -- -D warnings
+check-sdk: lint-sdk
+	$(BUILD_ENV) cargo test --locked --manifest-path $(MACRO_MANIFEST)
+	$(BUILD_ENV) cargo test --locked --manifest-path $(TASKS_MANIFEST)
+	$(BUILD_ENV) cargo test --locked --manifest-path $(SDK_MANIFEST)
+	$(BUILD_ENV) cargo test --locked --manifest-path $(SDK_MANIFEST) --all-features
 
-.PHONY: lint-python format-python
+lint-rust: build-web lint-sdk
+	$(BUILD_ENV) cargo fmt --all --check
+	find research -name target -prune -o -name '*.rs' -exec rustfmt --edition 2024 --check {} +
+	$(BUILD_ENV) cargo clippy --locked --all-targets -- -D warnings
+
+check-rust: lint-rust check-sdk
+	$(BUILD_ENV) cargo test --locked
 
 lint-python:
 	$(RUFF) check

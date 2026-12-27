@@ -83,7 +83,9 @@ const example = z
     context: z.string(),
     gold: z.array(z.tuple([id, id])),
     windows: z
-      .array(z.looseObject({ start: id, end: id, answer_start: id, answer_end: id, score: measurement }))
+      .array(
+        z.looseObject({ start: id, end: id, answer_start: id, answer_end: id, score: measurement }),
+      )
       .nonempty(),
   })
   .refine((ex) => {

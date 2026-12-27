@@ -10,13 +10,15 @@ Wait for CI on the current head and resolve review findings before merging throu
 
 ## Build from source
 
-You need Make, Rust with Cargo, Bun 1.5.0, and Python 3 for the Python and documentation checks. Node.js 24 is used by the Vitest test runner. Work from the repository root.
+From the repository root, run `make build` to install locked viewer dependencies and build `target/release/prof`. Use `make build-web` for the viewer alone.
 
-```sh
-make build
-```
+| Task | Tools |
+| --- | --- |
+| Build the CLI | Make, Cargo with Rust 1.100.1, Bun 1.5.0 |
+| Run checks | rustfmt, Clippy, Python 3.13, uv and Node.js 24 for Vitest |
+| Check browser flows | Playwright Chromium |
 
-`make build` installs locked dependencies, builds the viewer with Vite, then compiles the release binary with the viewer embedded. Use `make build-web` for just the web assets. Start a local workspace with `./target/release/prof serve --data-dir .prof`.
+Run `./target/release/prof serve --data-dir .prof` for a local workspace. For Windows, follow the [PowerShell guide](docs/windows.md).
 
 ## Rust SDK
 
@@ -24,30 +26,35 @@ The recorder in `crates/baseline-profiler` and the optional macros in `crates/ba
 
 ## Run checks
 
-Install documentation dependencies into a repository-local virtual environment:
+`make lint` checks the code without rewriting sources. It installs locked web dependencies and builds the viewer for the Rust CLI. `make format` writes formatting changes and sorts Python imports. Review the diff before committing.
 
 ```sh
 make docs-install
-```
-
-Run all repository checks:
-
-```sh
 make check
 ```
 
-During an edit, use the relevant target:
+Install the documentation dependencies once in `.venv-docs`. Repeat `make check` after edits. It includes lint, unit tests, the production and offline viewers, and strict documentation checks.
+
+| Area | Static checks | Tests and checks |
+| --- | --- | --- |
+| Python | `make lint-python` | `make check-python` |
+| Viewer | `make lint-web` | `make check-web` |
+| Rust CLI and SDK | `make lint-rust` | `make check-rust` |
+| Rust SDK only | `make lint-sdk` | `make check-sdk` |
+
+- Python uses pinned Ruff via `uvx` for the package, scripts, demos and research code.
+- Web checks run Oxlint, strict TypeScript and Prettier. Use `make format-web`, `make format-python` or `make format-rust` to format one area.
+- Rust checks run rustfmt and Clippy with warnings denied. Standalone research sources also pass through rustfmt.
+
+CI separately checks shell scripts with ShellCheck, exercises research fixtures, and tests the CLI and browser together on Linux and Windows. To run the browser suites locally after `make check`, build the debug CLI and install Chromium if needed.
 
 ```sh
-make check-web
-make check-rust
-make check-python
-make docs
+cargo build --locked
+cd web
+bunx playwright install chromium
+bun run browser
+bun run test:workspace
 ```
-
-Install uv for Python checks. `make lint-python` uses the pinned Ruff version via `uvx` to check Python source, tests, demos, packaging and research scripts. `make format-python` sorts imports and formats Python files. Review the diff and rerun `make check-python`.
-
-The web checks include type checking, tests, and a production build. Rust checks include formatting, tests, and Clippy. The documentation build treats warnings as errors and checks rendered internal links.
 
 Keep test fixtures small and redistributable. Test missing data, invalid input, and failure paths when they affect the behavior you change. Do not turn an unavailable hardware test into a passing hardware claim.
 
