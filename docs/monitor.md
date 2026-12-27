@@ -133,11 +133,15 @@ Indices are local to this host. Device-wide values can appear in several runs.
 
 ### Timing and limits
 
-Both collectors run in a background thread and request a final reading at
-shutdown. Capture duration includes the last completed reading. Scheduling
-and the Python interpreter lock can delay observations. A blocked native
-runtime can also delay the application. The profiler omits unavailable data
-and writes a warning if no readings arrive.
+Both collectors use a background thread. At shutdown the profiler keeps a
+reading already in progress or requests a final reading if the thread is idle.
+It allows 200 ms for the thread to finish. This limit cannot interrupt a native
+call holding the Python interpreter lock. Capture duration includes the last
+completed reading.
+
+A failed counter does not discard other measurements. Missing values stay
+absent. The collector reports at most one warning per recording, including
+when no readings arrive.
 
 Each recording retains at most 64 accelerator series. `--max-events` limits
 points per series independently of the application metrics and call timeline.

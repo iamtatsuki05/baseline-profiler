@@ -7,7 +7,9 @@ import threading
 from . import _append_metric_point
 
 
-def _mps_readings(warn):
+def _mps_readings(warn, cancelled):
+    if cancelled():
+        return
     torch = sys.modules.get("torch")
     mps = getattr(torch, "mps", None)
     available = getattr(mps, "is_available", None)
@@ -18,6 +20,8 @@ def _mps_readings(warn):
         ("MPS driver memory", "driver_allocated_memory"),
         ("MPS recommended memory", "recommended_max_memory"),
     ):
+        if cancelled():
+            return
         read = getattr(mps, method, None)
         if read is not None:
             try:
@@ -37,17 +41,19 @@ class AcceleratorSampler:
         self.interval = 0.25 if backend == "mps" else 1.0
         self.series = {}
         self.counts = {}
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         self.ready = threading.Event()
         self.stop = threading.Event()
-        self.closed = False
+        self.closed = threading.Event()
         self.warned = False
         self.worker = threading.Thread(target=self.run, name="baseline-accelerator", daemon=True)
 
     def warn(self, message):
-        if not self.warned:
+        with self.lock:
+            if self.warned:
+                return
             self.warned = True
-            print("prof: " + self.backend + " monitoring: " + message, file=sys.stderr)
+        print("prof: " + self.backend + " monitoring: " + message, file=sys.stderr)
 
     def start(self):
         self.worker.start()
@@ -57,22 +63,27 @@ class AcceleratorSampler:
 
     def run(self):
         self.ready.set()
-        self.poll()
-        while not self.stop.wait(self.interval):
+        while True:
             self.poll()
-        self.poll()
+            if self.stop.is_set():
+                return
+            if self.stop.wait(self.interval):
+                self.poll()
+                return
 
     def poll(self):
-        if self.closed:
+        if self.closed.is_set():
             return
         try:
             if self.backend == "mps":
-                readings = _mps_readings(self.warn)
+                readings = _mps_readings(self.warn, self.closed.is_set)
             else:
                 from ._tpu import tpu_readings
 
-                readings = tpu_readings()
+                readings = tpu_readings(self.warn, self.closed.is_set)
             for index, (name, unit, device, value) in enumerate(readings):
+                if self.closed.is_set():
+                    return
                 if index >= 256:
                     self.warn("reading limit reached")
                     break
@@ -86,7 +97,7 @@ class AcceleratorSampler:
                     continue
                 timestamp = self.clock() - self.origin
                 with self.lock:
-                    if self.closed:
+                    if self.closed.is_set():
                         return
                     key = name, device
                     series = self.series.get(key)
@@ -113,9 +124,9 @@ class AcceleratorSampler:
 
     def close(self):
         self.stop.set()
-        self.worker.join(timeout=0.05)
+        self.worker.join(timeout=0.2)
         with self.lock:
-            self.closed = True
+            self.closed.set()
             series = list(self.series.values())
         if self.worker.is_alive():
             self.warn("poll did not stop promptly; unfinished readings omitted")

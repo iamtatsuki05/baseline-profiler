@@ -24,19 +24,20 @@ class AcceleratorTest(unittest.TestCase):
 
     def test_mps_does_not_import_framework(self):
         with patch.dict(sys.modules, {"torch": None}):
-            self.assertEqual(list(_mps_readings(self.fail)), [])
+            self.assertEqual(list(_mps_readings(self.fail, lambda: False)), [])
 
     def test_mps_partial_and_zero_values(self):
         mps = SimpleNamespace(is_available=lambda: True, current_allocated_memory=lambda: 0)
         with patch.dict(sys.modules, {"torch": SimpleNamespace(mps=mps)}):
             self.assertEqual(
-                list(_mps_readings(self.fail)), [("MPS tensor memory", "bytes", "mps:0", 0)]
+                list(_mps_readings(self.fail, lambda: False)),
+                [("MPS tensor memory", "bytes", "mps:0", 0)],
             )
 
     def test_mps_unavailable_does_not_read_memory(self):
         mps = SimpleNamespace(is_available=lambda: False, current_allocated_memory=self.fail)
         with patch.dict(sys.modules, {"torch": SimpleNamespace(mps=mps)}):
-            self.assertEqual(list(_mps_readings(self.fail)), [])
+            self.assertEqual(list(_mps_readings(self.fail, lambda: False)), [])
 
     def test_mps_failed_metric_preserves_others(self):
         def broken():
@@ -51,7 +52,7 @@ class AcceleratorTest(unittest.TestCase):
         )
         with patch.dict(sys.modules, {"torch": SimpleNamespace(mps=mps)}):
             self.assertEqual(
-                list(_mps_readings(errors.append)),
+                list(_mps_readings(errors.append, lambda: False)),
                 [
                     ("MPS driver memory", "bytes", "mps:0", 123),
                     ("MPS recommended memory", "bytes", "mps:0", 456),
@@ -75,7 +76,7 @@ class AcceleratorTest(unittest.TestCase):
 
     def test_tpu_multiple_devices_remain_separate(self):
         readings = [("TPU memory", "bytes", f"tpu:{index}", index) for index in range(2)]
-        provider = SimpleNamespace(tpu_readings=lambda: readings)
+        provider = SimpleNamespace(tpu_readings=lambda warn, cancelled: readings)
         sampler = self.sampler("tpu")
         with patch.dict(sys.modules, {"baseline_profiler._tpu": provider}):
             sampler.poll()
@@ -113,12 +114,20 @@ class AcceleratorTest(unittest.TestCase):
         initial = threading.Event()
         calls = []
 
-        def read(warn):
+        def read(warn, cancelled):
             calls.append(None)
-            initial.set()
             return [] if len(calls) == 1 else [("memory", "bytes", "mps:0", 12)]
 
-        with patch("baseline_profiler._accelerators._mps_readings", side_effect=read):
+        wait = sampler.stop.wait
+
+        def waiting(timeout):
+            initial.set()
+            return wait(timeout)
+
+        with (
+            patch("baseline_profiler._accelerators._mps_readings", side_effect=read),
+            patch.object(sampler.stop, "wait", side_effect=waiting),
+        ):
             sampler.start()
             self.assertTrue(initial.wait(1))
             series = sampler.close()
@@ -131,7 +140,7 @@ class AcceleratorTest(unittest.TestCase):
         entered = threading.Event()
         release = threading.Event()
 
-        def read(warn):
+        def read(warn, cancelled):
             entered.set()
             release.wait(2)
             return [("memory", "bytes", "mps:0", 12)]
@@ -153,6 +162,78 @@ class AcceleratorTest(unittest.TestCase):
         self.assertFalse(sampler.worker.is_alive())
         self.assertEqual(sampler.series, {})
         self.assertIn("unfinished readings omitted", warning.getvalue())
+
+    def test_close_during_poll_keeps_result_without_polling_twice(self):
+        for values in ([], [("memory", "bytes", "mps:0", 12)]):
+            with self.subTest(values=values):
+                self.check_close_during_poll(values)
+
+    def check_close_during_poll(self, values):
+        sampler = self.sampler()
+        entered, release = threading.Event(), threading.Event()
+        calls, result = [], []
+
+        def read(*args):
+            calls.append(None)
+            entered.set()
+            release.wait(2)
+            return values
+
+        with (
+            patch("baseline_profiler._accelerators._mps_readings", side_effect=read),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            sampler.start()
+            self.assertTrue(entered.wait(1))
+            closer = threading.Thread(target=lambda: result.append(sampler.close()))
+            closer.start()
+            try:
+                self.assertTrue(sampler.stop.wait(1))
+            finally:
+                release.set()
+                closer.join(1)
+                sampler.worker.join(1)
+        self.assertFalse(closer.is_alive())
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(result[0]), len(values))
+        if values:
+            self.assertEqual(result[0][0]["points"], [[0, 12]])
+
+    def test_timeout_before_negative_mps_result_stops_subsequent_native_reads(self):
+        sampler = self.sampler()
+        entered, release = threading.Event(), threading.Event()
+        calls = []
+
+        def initial():
+            calls.append("initial")
+            entered.set()
+            release.wait(2)
+            return -1
+
+        def later():
+            calls.append("later")
+            return 10
+
+        mps = SimpleNamespace(
+            is_available=lambda: True,
+            current_allocated_memory=initial,
+            driver_allocated_memory=later,
+        )
+        with (
+            patch.dict(sys.modules, {"torch": SimpleNamespace(mps=mps)}),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            sampler.start()
+            try:
+                self.assertTrue(entered.wait(1))
+                result = sampler.close()
+                self.assertEqual(result, [])
+            finally:
+                release.set()
+                sampler.worker.join(1)
+        self.assertFalse(sampler.worker.is_alive())
+        self.assertEqual(calls, ["initial"])
+        self.assertEqual(sampler.series, {})
 
     def test_no_available_readings_reports_absence(self):
         sampler = self.sampler()

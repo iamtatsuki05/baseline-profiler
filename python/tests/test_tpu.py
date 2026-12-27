@@ -1,9 +1,13 @@
+import contextlib
+import io
 import os
 import sys
+import threading
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from baseline_profiler._accelerators import AcceleratorSampler
 from baseline_profiler._tpu import _has_device, tpu_readings
 
 
@@ -19,7 +23,7 @@ class TpuTest(unittest.TestCase):
             patch.dict(sys.modules, modules),
             patch("baseline_profiler._tpu._has_device", return_value=visible),
         ):
-            return list(tpu_readings())
+            return list(tpu_readings(self.fail, lambda: False))
 
     def test_chip_indices_do_not_shift_after_missing_samples(self):
         result = self.readings(
@@ -56,9 +60,87 @@ class TpuTest(unittest.TestCase):
             patch.dict(os.environ, {"TPU_LIBRARY_PATH": ""}),
             patch("baseline_profiler._tpu._has_device", side_effect=AssertionError()),
         ):
-            self.assertEqual(list(tpu_readings()), [])
+            self.assertEqual(list(tpu_readings(self.fail, lambda: False)), [])
 
     def test_accelerator_and_vfio_nodes_gate_runtime_queries(self):
         for available, expected in [([[], []], False), ([["accel0"]], True), ([[], ["0"]], True)]:
             with patch("pathlib.Path.glob", side_effect=available):
                 self.assertEqual(_has_device(), expected)
+
+    def test_failed_native_metric_keeps_later_metrics_and_warns_once(self):
+        for failure in ("get", "data"):
+            with self.subTest(failure=failure):
+
+                def broken():
+                    raise RuntimeError("private runtime detail")
+
+                def get_metric(name, failure=failure):
+                    if name == "duty_cycle_pct":
+                        if failure == "get":
+                            broken()
+                        return SimpleNamespace(data=broken)
+                    return SimpleNamespace(data=lambda: [23])
+
+                modules = {
+                    "libtpu": object(),
+                    "libtpu.sdk": SimpleNamespace(
+                        tpumonitoring=SimpleNamespace(get_metric=get_metric)
+                    ),
+                }
+                warning = io.StringIO()
+                sampler = AcceleratorSampler("tpu", lambda: 1, 0, 4)
+                with (
+                    patch.dict(sys.modules, modules),
+                    patch("baseline_profiler._tpu._has_device", return_value=True),
+                    contextlib.redirect_stderr(warning),
+                ):
+                    sampler.poll()
+                    sampler.poll()
+                self.assertEqual(len(sampler.series), 3)
+                self.assertEqual(len(warning.getvalue().splitlines()), 1)
+                self.assertIn("RuntimeError", warning.getvalue())
+                self.assertNotIn("private runtime detail", warning.getvalue())
+
+    def test_close_stops_queries_after_blocked_get_or_negative_data(self):
+        for blocked in ("get", "data"):
+            with self.subTest(blocked=blocked):
+                self.check_close_stops_queries(blocked)
+
+    def check_close_stops_queries(self, blocked):
+        sampler = AcceleratorSampler("tpu", lambda: 1, 0, 4)
+        entered, release = threading.Event(), threading.Event()
+        calls = []
+
+        def data():
+            calls.append("data")
+            if blocked == "data":
+                entered.set()
+                release.wait(2)
+            return [-1]
+
+        def get_metric(name):
+            calls.append(name)
+            if blocked == "get":
+                entered.set()
+                release.wait(2)
+            return SimpleNamespace(data=data)
+
+        modules = {
+            "libtpu": object(),
+            "libtpu.sdk": SimpleNamespace(tpumonitoring=SimpleNamespace(get_metric=get_metric)),
+        }
+        with (
+            patch.dict(sys.modules, modules),
+            patch("baseline_profiler._tpu._has_device", return_value=True),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            sampler.start()
+            try:
+                self.assertTrue(entered.wait(1))
+                self.assertEqual(sampler.close(), [])
+            finally:
+                release.set()
+                sampler.worker.join(1)
+        self.assertFalse(sampler.worker.is_alive())
+        self.assertEqual(calls, ["duty_cycle_pct"] + (["data"] if blocked == "data" else []))
+        self.assertEqual(sampler.series, {})
