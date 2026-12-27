@@ -194,6 +194,14 @@ execution segments, including resumptions. They do not count logical tasks.
 Sample mode keeps `profile.sample_summary` with `total_frames` and per-function
 `recorded_count` observations, covering the whole sampling period. These
 counts describe observed stack frames. They are not call counts or durations.
+If `@profile` or `span()` records explicit spans in sample mode, the capture also
+keeps `profile.span_summary` with completed-call counts and measured inclusive
+and self durations, including spans omitted from the timeline. Sampling remains
+independent: zero observed frames does not mean zero measured calls. Open or
+crossing spans count as incomplete and contribute no function durations. Use
+`prof hotspots --input sample.json --kind spans` or the browser's Hotspot
+measurement selector to inspect these totals.
+
 The saved observation timestamps and individual stack frames are bounded
 representatives of the recording. A parent absent from the saved details may
 have been omitted by compaction.

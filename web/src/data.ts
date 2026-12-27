@@ -113,6 +113,7 @@ const profile = z
       .object({ total_tasks: id, completed: id, cancelled: id, panicked: id })
       .optional(),
     summary: summary.optional(),
+    span_summary: summary.optional(),
     sample_summary: z
       .object({
         total_frames: id,
@@ -189,17 +190,25 @@ const profile = z
       )
         return false
     }
-    if (p.summary) {
-      const s = p.summary
+    if (
+      p.span_summary &&
+      (p.mode !== 'sample' || p.collector !== 'python-current-frames' || p.summary)
+    )
+      return false
+    for (const s of [p.summary, p.span_summary]) {
+      if (!s) continue
+      const spans = s === p.span_summary
+      const events = spans ? p.events.filter((e) => e.kind === 'span') : p.events
       if (
-        !(
-          (p.mode === 'trace' &&
-            ['rust-llvm', 'python-sys.setprofile'].includes(p.collector ?? '')) ||
-          (p.mode === 'spans' &&
-            ['python-explicit-spans', 'rust-instrumented', 'rust-explicit-spans'].includes(
-              p.collector ?? '',
-            ))
-        ) ||
+        (!spans &&
+          !(
+            (p.mode === 'trace' &&
+              ['rust-llvm', 'python-sys.setprofile'].includes(p.collector ?? '')) ||
+            (p.mode === 'spans' &&
+              ['python-explicit-spans', 'rust-instrumented', 'rust-explicit-spans'].includes(
+                p.collector ?? '',
+              ))
+          )) ||
         (s.total_calls > 0 && s.threads === 0) ||
         s.threads > s.total_calls ||
         s.incomplete_calls > s.total_calls ||
@@ -221,16 +230,13 @@ const profile = z
         remaining -= f.recorded_count
       }
       if (remaining !== 0) return false
-      const incomplete = p.events.filter((e) => e.complete === false).length
+      const incomplete = events.filter((e) => e.complete === false).length
       if (
         incomplete > s.incomplete_calls ||
-        p.events.length - incomplete > s.total_calls - s.incomplete_calls ||
-        new Set(p.events.map((e) => e.thread)).size > s.threads
+        events.length - incomplete > s.total_calls - s.incomplete_calls ||
+        new Set(events.map((e) => e.thread)).size > s.threads
       )
         return false
-      for (const e of p.events) {
-        if (e.start_ns > p.duration_ns || e.duration_ns > p.duration_ns - e.start_ns) return false
-      }
     }
     const tasks = new Map((p.tasks ?? []).map((t) => [t.id, t]))
     for (const t of tasks.values()) {
@@ -243,6 +249,7 @@ const profile = z
       if (t.polls === 0 && t.busy_ns !== 0) return false
     }
     for (const e of p.events) {
+      if (e.start_ns > p.duration_ns || e.duration_ns > p.duration_ns - e.start_ns) return false
       if (e.task_id === undefined) continue
       const t = tasks.get(e.task_id)
       if (

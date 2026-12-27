@@ -291,13 +291,14 @@ class Recorder:
                         "source_omissions": omitted,
                         "collector": "python-sys.setprofile" if self.mode == "trace" else "python-current-frames" if self.mode == "sample" else "python-explicit-spans"}
         incomplete = len(self.open_events) + self.interrupted
-        if self.mode != "sample":
-            profile_data["summary"] = {
+        if self.mode != "sample" or self.total_calls:
+            profile_data["span_summary" if self.mode == "sample" else "summary"] = {
                 "total_calls": self.total_calls, "incomplete_calls": incomplete,
                 "threads": len(self.seen_threads), "lost_transitions": 0,
                 "functions": [{"name": key[0], "file": key[1], "line": key[2],
                                "recorded_count": val[0], "inclusive_ns": val[1], "self_ns": val[2]}
                               for key, val in self.totals.items()]}
+        if self.mode != "sample":
             profile_data["dropped"] += self.total_calls * 2 - incomplete - sum(
                 1 + int(event["complete"]) for event in self.events)
         else:

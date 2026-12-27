@@ -8,6 +8,10 @@ The [0.1.0 release preview](docs/release-notes.md) describes the first planned d
 
 ### Added
 
+- [Explicit run metadata](docs/capture.md#explicit-experiment-metadata) for Python and Rust, export round trips, workspace summary pages and on-demand run details.
+- [GPU observation status](docs/monitor.md), recovery after transient query failures and keyboard navigation of dense charts.
+- [Measured span totals alongside Python samples](docs/inspect.md) and explicit hotspot sorting in both the viewer and the CLI.
+
 - Whole-run Python and opt-in Rust SDK summaries, separate sample and task outcome counts, and source-linked Hotspots.
 - Cargo preflight checks for configured toolchains and runners, queue wait metrics and retention of slow calls.
 - Adjustable workspace import limits and bounded monitoring through shutdown.
@@ -33,6 +37,9 @@ The [0.1.0 release preview](docs/release-notes.md) describes the first planned d
 
 ### Changed
 
+- Hotspots defaults to self time for complete timed summaries and count for sampled frames. Use `--sort inclusive` for the previous timed ranking. Typed run filters and small values now retain their meaning in the viewer.
+- Confirmation plans check context and interval feasibility before proposing work. A gain exactly on the threshold is no longer a candidate.
+
 - On Apple silicon, Rust capture stores the initial thread ID once and reuses one of the eight queues for that thread. On macOS, the runner now streams all recorded addresses through one `atos` process. See the [boundary measurements](research/native/hardware/README.md) and [symbol checks](research/native/hardware/resolve/README.md).
 - Rust tracing now keeps clock conversion off the normal hook path, separates writers across eight queues and reuses Cargo builds without recompiling the probe. The queue mapping grows from about 1.5 MiB to 6 MiB. See the [native benchmark](research/native/README.md).
 - Bun 1.5.0 manages the Vite frontend and runs its builds and browser checks. Vitest runs on Node.js 24.
@@ -40,3 +47,8 @@ The [0.1.0 release preview](docs/release-notes.md) describes the first planned d
 
 - The Rust server embeds the production Vite build. Build `web/` before compiling the Rust binary.
 - Profile and evidence fields remain private and are excluded from public result snapshots.
+
+### Fixed
+
+- Concurrent Python startup, deferred imports after filename cache eviction and cached decorators preserve measured calls.
+- Rust captures now distinguish sequential workers when the OS reuses an identifier. Rust SDKs retain the correct parents across nested recorders and when the event budget is full.

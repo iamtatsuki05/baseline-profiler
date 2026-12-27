@@ -12,7 +12,7 @@ import type {
 import { QaReplay } from './qa'
 import { SystemChart } from './system-chart'
 import { Tasks } from './tasks'
-import { Hotspots, rankFunctions } from './hotspots'
+import { Hotspots, rankFunctions, type HotspotSort } from './hotspots'
 import { profileIndex, sourceIndex, timelineDetail } from './profile-index'
 import { compileRunFilter, formatDelta, formatNumber as number, formatValue as value } from './run-values'
 import './console.css'
@@ -793,15 +793,33 @@ function Inspector({
   const profile = run.profile
   const derived = useMemo(() => (profile ? profileIndex(profile) : undefined), [profile])
   const [view, setView] = useState<View>(initialView)
+  const [hotspotKind, setHotspotKind] = useState<'samples' | 'spans'>(
+    profile?.sample_summary && (profile.sample_summary.total_frames > 0 || !profile.span_summary)
+      ? 'samples'
+      : 'spans',
+  )
+  const [hotspotSort, setHotspotSort] = useState<HotspotSort>('self')
+  const sampledHotspots = hotspotKind === 'samples'
   const functions = useMemo(
     () =>
       rankFunctions(
-        profile?.summary?.functions ??
-          profile?.sample_summary?.functions.map((f) => ({ ...f, inclusive_ns: 0, self_ns: 0 })) ??
-          [],
-        !!profile?.sample_summary,
+        sampledHotspots
+          ? (profile?.sample_summary?.functions.map((f) => ({
+              ...f,
+              inclusive_ns: 0,
+              self_ns: 0,
+            })) ?? [])
+          : ((profile?.span_summary ?? profile?.summary)?.functions ?? []),
+        sampledHotspots,
+        sampledHotspots ? 'count' : hotspotSort,
       ),
-    [profile?.summary, profile?.sample_summary],
+    [
+      profile?.summary,
+      profile?.sample_summary,
+      profile?.span_summary,
+      sampledHotspots,
+      hotspotSort,
+    ],
   )
   const [selectedFunction, setSelectedFunction] = useState<FunctionSummary>()
   const [selected, setSelected] = useState(initialEvent ?? derived?.firstEvent)
@@ -893,6 +911,7 @@ function Inspector({
   const position = (e: TraceEvent) =>
     native && e.file === '<no line info>' ? 'No line info' : `${e.file}:${e.line}`
   const { chronological, byId, threads, lanes, total, sampleFrames } = derived
+  const retainedSpans = profile.events.length - sampleFrames
   const eventIndex = selected === undefined ? -1 : (derived.positions.get(selected) ?? -1)
   const timelineEvents = timelineDetail(visibleEvents)
   if (event && visibleIds.has(event.id) && !timelineEvents.includes(event))
@@ -931,7 +950,11 @@ function Inspector({
               {profile.summary
                 ? `${number(profile.summary.total_calls - profile.summary.incomplete_calls)} completed · ${number(profile.summary.incomplete_calls)} incomplete`
                 : sampled
-                  ? `${sampleFrames} sampled frames; ${profile.events.length - sampleFrames} spans`
+                  ? `${number(sampleFrames)} retained frames; ${number(retainedSpans)} retained spans${
+                      profile.span_summary && profile.span_summary.total_calls > retainedSpans
+                        ? ` / ${number(profile.span_summary.total_calls)} total spans`
+                        : ''
+                    }`
                   : profile.mode}
             </small>
           </strong>
@@ -983,7 +1006,9 @@ function Inspector({
             {(
               [
                 'Timeline',
-                ...(profile.summary || profile.sample_summary ? ['Hotspots'] : []),
+                ...(profile.summary || profile.sample_summary || profile.span_summary
+                  ? ['Hotspots']
+                  : []),
                 'Calls',
                 ...(profile.tasks?.length ? ['Tasks'] : []),
                 'System',
@@ -1089,12 +1114,37 @@ function Inspector({
           </>
         )}
         {view === 'Hotspots' && (
-          <Hotspots
-            sampled={!!profile.sample_summary}
-            rows={functions}
-            selected={selectedFunction}
-            onSelect={chooseFunction}
-          />
+          <>
+            {profile.sample_summary && profile.span_summary && (
+              <div class="pc-row pc-timeline-tools">
+                <select
+                  aria-label="Hotspot measurement"
+                  value={hotspotKind}
+                  onChange={(e) => {
+                    setHotspotKind(e.currentTarget.value as 'samples' | 'spans')
+                    setSelectedFunction(undefined)
+                  }}
+                >
+                  <option value="samples">
+                    Observed frames ({profile.sample_summary.total_frames})
+                  </option>
+                  <option value="spans">
+                    Measured spans (
+                    {profile.span_summary.total_calls - profile.span_summary.incomplete_calls}{' '}
+                    completed)
+                  </option>
+                </select>
+              </div>
+            )}
+            <Hotspots
+              sampled={sampledHotspots}
+              sort={sampledHotspots ? 'count' : hotspotSort}
+              onSort={setHotspotSort}
+              rows={functions}
+              selected={selectedFunction}
+              onSelect={chooseFunction}
+            />
+          </>
         )}
         {view === 'Calls' && (
           <>
@@ -1227,9 +1277,9 @@ function Inspector({
                 <>
                   <h2>{selectedFunction.name}</h2>
                   <dl>
-                    <dt>{profile.sample_summary ? 'Observed frames' : 'Completed calls'}</dt>
+                    <dt>{sampledHotspots ? 'Observed frames' : 'Completed calls'}</dt>
                     <dd>{number(selectedFunction.recorded_count)}</dd>
-                    {!profile.sample_summary && (
+                    {!sampledHotspots && (
                       <>
                         <dt>Self time</dt>
                         <dd>{duration(selectedFunction.self_ns)}</dd>

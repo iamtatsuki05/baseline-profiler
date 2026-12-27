@@ -224,6 +224,32 @@ try {
   await processRow.getByText('25,001').waitFor()
   await local.getByRole('button', { name: 'Hotspot process', exact: true }).click()
   await local.locator('.pc-source-active').filter({ hasText: 'def process():' }).waitFor()
+  for (const sort of ['self', 'inclusive', 'count']) {
+    const expected = JSON.parse(execFileSync(binary, ['hotspots', '--input', loop, '--sort', sort], { encoding: 'utf8' }))
+    await local.getByLabel('Sort hotspots').selectOption(sort)
+    const names = await local.getByRole('table', { name: 'Whole-run hotspots' })
+      .locator('tbody tr td:first-child button').allTextContents()
+    assert.deepEqual(names, expected.rows.map((r: { name: string }) => r.name))
+  }
+  await writeFile(join(temp, 'wrapped.py'),
+    'from baseline_profiler import profile\n@profile\ndef handle(): return 7\nfor _ in range(100): handle()\n')
+  execFileSync(binary, ['python', '--no-system', '--interval-ms', '60000', '--max-events', '2',
+    '--output', 'wrapped.json', 'wrapped.py'], { cwd: temp })
+  const mixed = join(temp, 'wrapped.json')
+  const mixedHotspots = JSON.parse(execFileSync(binary, ['hotspots', '--input', mixed], { encoding: 'utf8' }))
+  assert.equal(mixedHotspots.aggregation_source, 'span_summary')
+  assert.equal(mixedHotspots.rows[0].recorded_count, 100)
+  await local.locator('input[type=file]').setInputFiles(mixed)
+  await local.getByRole('button', { name: 'Profile wrapped.py', exact: true }).click()
+  await local.getByRole('button', { name: 'Hotspots', exact: true }).click()
+  const measurement = local.getByLabel('Hotspot measurement')
+  assert.equal(await measurement.inputValue(), 'spans')
+  await local.getByRole('row').filter({ hasText: 'handle' }).getByText('100', { exact: true }).waitFor()
+  await measurement.selectOption('samples')
+  assert.equal(await local.getByRole('button', { name: 'Hotspot handle' }).count(), 0)
+  await measurement.selectOption('spans')
+  await local.getByRole('button', { name: 'Hotspot handle', exact: true }).click()
+  await local.locator('.pc-source-active').filter({ hasText: '@profile' }).waitFor()
   const longName = 'parser::' + 'nested_type::'.repeat(60) + 'render'
   const denseFile = join(temp, 'system.json')
   const points = Array.from({ length: 50_000 }, (_, i) => [i * 100, i === 25000 ? 99 : 1])

@@ -23,3 +23,16 @@ it('ranks a large function list without depending on retained timeline details',
   expect(sorted[0].name).toBe('f19999')
   expect(sorted.at(-1)?.name).toBe('f0')
 })
+
+it('supports the CLI self, inclusive, and count ordering with stable location ties', () => {
+  const rows = [f('z', 10, 20), f('a', 5, 100), { ...f('count', 1, 2), recorded_count: 100 }]
+  expect(rankFunctions(rows).map((f) => f.name)).toEqual(['z', 'a', 'count'])
+  expect(rankFunctions(rows, false, 'inclusive').map((f) => f.name)).toEqual(['a', 'z', 'count'])
+  expect(rankFunctions(rows, false, 'count').map((f) => f.name)).toEqual(['count', 'a', 'z'])
+  expect(rankFunctions(rows, true).map((f) => f.name)).toEqual(['count', 'a', 'z'])
+  expect(rankFunctions([f('b', 5, 500), f('a', 5, 10)]).map((f) => f.name)).toEqual(['a', 'b'])
+})
+
+it('orders Unicode ties by code point like Rust rather than locale or UTF-16 order', () => {
+  expect(rankFunctions([f('😀', 1, 1), f('\ue000', 1, 1)]).map((f) => f.name)).toEqual(['\ue000', '😀'])
+})
