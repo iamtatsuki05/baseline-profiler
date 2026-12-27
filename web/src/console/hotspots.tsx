@@ -2,14 +2,28 @@ import { useMemo, useState } from 'preact/hooks'
 import type { FunctionSummary } from '../types'
 import { duration } from './duration'
 
-export function rankFunctions(functions: FunctionSummary[], sampled = false) {
+export type HotspotSort = 'self' | 'inclusive' | 'count'
+export function rankFunctions(
+  functions: FunctionSummary[],
+  sampled = false,
+  sort: HotspotSort = sampled ? 'count' : 'self',
+) {
+  const field =
+    sort === 'self' ? 'self_ns' : sort === 'inclusive' ? 'inclusive_ns' : 'recorded_count'
+  // Match Rust's Unicode scalar ordering without allocating arrays on ties.
+  const compare = (a: string, b: string) => {
+    let i = 0
+    while (i < a.length && i < b.length) {
+      const left = a.codePointAt(i)!
+      const right = b.codePointAt(i)!
+      if (left !== right) return left - right
+      i += left > 0xffff ? 2 : 1
+    }
+    return a.length - b.length
+  }
   return [...functions].sort(
     (a, b) =>
-      (sampled ? b.recorded_count - a.recorded_count : b.self_ns - a.self_ns) ||
-      b.inclusive_ns - a.inclusive_ns ||
-      a.name.localeCompare(b.name) ||
-      a.file.localeCompare(b.file) ||
-      a.line - b.line,
+      b[field] - a[field] || compare(a.name, b.name) || compare(a.file, b.file) || a.line - b.line,
   )
 }
 
@@ -18,8 +32,12 @@ export function Hotspots({
   selected,
   onSelect,
   sampled = false,
+  sort,
+  onSort,
 }: {
   sampled?: boolean
+  sort: HotspotSort
+  onSort: (sort: HotspotSort) => void
   rows: FunctionSummary[]
   selected: FunctionSummary | undefined
   onSelect: (row: FunctionSummary) => void
@@ -45,8 +63,19 @@ export function Hotspots({
         />
         <span class="pc-dim">
           {matches.length.toLocaleString('en-US')} functions ·{' '}
-          {sampled ? 'observations' : 'self time'}
+          {sampled ? 'observations' : sort === 'count' ? 'completed calls' : `${sort} time`}
         </span>
+        {!sampled && (
+          <select
+            aria-label="Sort hotspots"
+            value={sort}
+            onChange={(e) => onSort(e.currentTarget.value as HotspotSort)}
+          >
+            <option value="self">Self time</option>
+            <option value="inclusive">Inclusive time</option>
+            <option value="count">Completed calls</option>
+          </select>
+        )}
         {matches.length > 500 && (
           <>
             <button onClick={() => setPage(current - 1)} disabled={current === 0}>
@@ -86,7 +115,11 @@ export function Hotspots({
                 class={selected === f ? 'pc-selected' : ''}
               >
                 <td>
-                  <button title={f.name} onClick={() => onSelect(f)} aria-label={`Hotspot ${f.name}`}>
+                  <button
+                    title={f.name}
+                    onClick={() => onSelect(f)}
+                    aria-label={`Hotspot ${f.name}`}
+                  >
                     {f.name}
                   </button>
                 </td>

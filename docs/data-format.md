@@ -69,6 +69,19 @@ Cargo, Python trace and explicit spans, and the continuous Rust SDK can attach `
 
 Python `sample_summary.total_frames` counts observed stack frames. Each function row contains `name`, `file`, `line` and `recorded_count`. A recursive frame can occur multiple times in one observation. The sampling timestamp count refers to observation ticks. Neither field measures elapsed function time.
 
+A Python sample capture (`mode: "sample"`, `collector: "python-current-frames"`)
+may additionally contain `span_summary` when explicit spans were entered. Its
+fields have the same contract as `summary`: `total_calls`, `incomplete_calls`,
+`threads`, `lost_transitions`, and `functions` with completed `recorded_count`,
+`inclusive_ns`, and `self_ns`. Function keys use the recorded name, source label,
+and definition line; labels do not authorize reading local paths. Completed
+function counts plus incomplete calls equal total calls. Retained `kind: "span"`
+counts, incomplete counts, and distinct span threads cannot exceed these totals.
+Samples are excluded from these checks and durations. Event timestamps stay
+within `duration_ns`. Both summaries survive timeline compaction independently;
+`summary` and `span_summary` cannot coexist. Older captures without
+`span_summary` remain readable but have no recoverable whole-run span totals.
+
 For continuous Rust SDK runs, `task_summary.total_tasks` equals `completed + cancelled + panicked` across all recorded tasks. The retained task list can be shorter. The function summary counts execution intervals, including individual future polls.
 
 ### System series

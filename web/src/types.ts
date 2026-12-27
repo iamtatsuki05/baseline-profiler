@@ -75,6 +75,7 @@ export interface Profile {
     total_frames: number
     functions: Omit<FunctionSummary, 'inclusive_ns' | 'self_ns'>[]
   }
+  span_summary?: ProfileSummary
   summary?: ProfileSummary
   sources: Record<string, string>
   gpu_observation?: {

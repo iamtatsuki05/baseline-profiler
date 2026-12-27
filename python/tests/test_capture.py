@@ -37,9 +37,34 @@ class CaptureTest(unittest.TestCase):
         self.assertTrue(all(e["parent"] is None or e["parent"] in ids for e in p["events"]))
         self.assertTrue(all(e["start_ns"] <= p["duration_ns"] for e in p["events"]))
         self.assertGreater(p["sample_summary"]["total_frames"], 5)
+        self.assertEqual(p["span_summary"]["total_calls"], 8)
+        self.assertEqual(p["span_summary"]["functions"][0]["recorded_count"], 8)
         series = next(s for s in p["series"] if s["name"] == "step")
         self.assertEqual(series["points"][-1][1], 7)
         self.assertLessEqual(len(series["points"]), 5)
+
+    def test_sample_spans_keep_all_calls_when_timeline_is_compacted(self):
+        result, run, _ = self.run_script(
+            "from baseline_profiler import profile, span\n"
+            "@profile\ndef work():\n    pass\n"
+            "for _ in range(100): work()\n"
+            "unfinished = span('unfinished')\nunfinished.__enter__()\n",
+            mode="sample", interval_ms=60000, max_events=2)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        p = run["profile"]
+        self.assertEqual(p["sample_summary"], {"total_frames": 0, "functions": []})
+        self.assertNotIn("summary", p)
+        self.assertEqual(len(p["events"]), 2)
+        summary = p["span_summary"]
+        self.assertEqual(summary["total_calls"], 101)
+        self.assertEqual(summary["incomplete_calls"], 1)
+        self.assertEqual(summary["threads"], 1)
+        self.assertEqual(summary["lost_transitions"], 0)
+        work, = summary["functions"]
+        self.assertEqual((work["name"], work["file"], work["line"], work["recorded_count"]), ("work", "main.py", 2, 100))
+        self.assertGreater(work["inclusive_ns"], 0)
+        self.assertEqual(work["self_ns"], work["inclusive_ns"])
+        self.assertGreater(p["dropped"], 0)
 
     def test_crossing_spans_never_inflate_parent_self_time(self):
         result, run, _ = self.run_script(

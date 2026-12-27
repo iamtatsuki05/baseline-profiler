@@ -383,3 +383,94 @@ it('reads GPU observation without series and rejects invalid timestamps and reas
   value.profile.gpu_observation = { status: 'retrying', error_count: 1, reason: '/private/path' }
   expect(() => parseFile(JSON.stringify(value))).toThrow()
 })
+
+it('validates measured spans independently of observed frames in mixed captures', () => {
+  const r = {
+    ...continuousRecord,
+    profile: {
+      ...continuousRecord.profile,
+      summary: undefined,
+      mode: 'sample',
+      collector: 'python-current-frames',
+      sample_summary: { total_frames: 0, functions: [] },
+      span_summary: {
+        total_calls: 101,
+        incomplete_calls: 1,
+        threads: 1,
+        lost_transitions: 0,
+        functions: [
+          {
+            name: 'work',
+            file: 'main.py',
+            line: 1,
+            recorded_count: 100,
+            inclusive_ns: 1000,
+            self_ns: 500,
+          },
+        ],
+      },
+      events: [
+        {
+          id: 1,
+          parent: null,
+          kind: 'span',
+          complete: true,
+          name: 'work',
+          file: 'main.py',
+          line: 1,
+          start_ns: 0,
+          duration_ns: 10,
+          thread: 1,
+        },
+      ],
+    },
+  }
+  expect(parseFile(JSON.stringify(r))[0].profile?.span_summary?.functions[0].recorded_count).toBe(
+    100,
+  )
+  const mixed = {
+    ...r,
+    profile: {
+      ...r.profile,
+      sample_summary: {
+        total_frames: 5,
+        functions: [{ name: 'sampled', file: 'main.py', line: 1, recorded_count: 5 }],
+      },
+      events: [
+        ...r.profile.events,
+        { ...r.profile.events[0], id: 2, kind: 'sample', thread: 2, duration_ns: 0 },
+      ],
+    },
+  }
+  expect(parseFile(JSON.stringify(mixed))[0].profile?.sample_summary?.total_frames).toBe(5)
+  for (const mutate of [
+    () => {
+      r.profile.collector = 'python-explicit-spans'
+    },
+    () => {
+      r.profile.span_summary.total_calls = 100
+    },
+    () => {
+      r.profile.span_summary.threads = 0
+    },
+    () => {
+      r.profile.span_summary.functions[0].self_ns = 1001
+    },
+    () => {
+      r.profile.span_summary.functions[0].line = 0
+    },
+    () => {
+      r.profile.events[0].duration_ns = r.profile.duration_ns + 1
+    },
+    () => {
+      r.profile.span_summary.incomplete_calls = 0
+      r.profile.span_summary.total_calls = 100
+      r.profile.events[0].complete = false
+    },
+  ]) {
+    const before = JSON.stringify(r)
+    mutate()
+    expect(() => parseFile(JSON.stringify(r))).toThrow()
+    Object.assign(r, JSON.parse(before))
+  }
+})
