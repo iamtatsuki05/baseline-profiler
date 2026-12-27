@@ -1,8 +1,9 @@
 """Measure JSON serialization and loopback HTTP latency on a fixed workload."""
+
 import argparse
+import json
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, HTTPServer
-import json
 from threading import Thread
 from time import perf_counter_ns
 

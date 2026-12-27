@@ -30,8 +30,7 @@ def execute(command, log, cwd, *, env=None):
 
 def check_close(values, expected, tolerance=1e-4):
     if len(values) != len(expected) or any(
-        not math.isclose(a, b, abs_tol=tolerance, rel_tol=1e-5)
-        for a, b in zip(values, expected)
+        not math.isclose(a, b, abs_tol=tolerance, rel_tol=1e-5) for a, b in zip(values, expected)
     ):
         raise ValueError(f"numerical mismatch: {values} vs {expected}")
 
@@ -137,12 +136,8 @@ def run(args):
                         env=dict(env, CARGO_TARGET_DIR=str(target)),
                     )
                     if b"Compiling " in log.read_bytes():
-                        raise ValueError(
-                            f"cold Cargo build in {stem}, prebuild all three targets"
-                        )
-                    (results / f"{stem}.json").write_text(
-                        json.dumps(data, allow_nan=False)
-                    )
+                        raise ValueError(f"cold Cargo build in {stem}, prebuild all three targets")
+                    (results / f"{stem}.json").write_text(json.dumps(data, allow_nan=False))
                     if (
                         data["mode"],
                         data["batch"],
@@ -152,9 +147,7 @@ def run(args):
                     ) != (mode, 4, 128, 24, 5):
                         raise ValueError("workload changed")
                     check_close([data["loss_before"]], [ref["loss"]])
-                    check_close(
-                        data["reference_logits"], ref["reference_logits"], 0.002
-                    )
+                    check_close(data["reference_logits"], ref["reference_logits"], 0.002)
                     if mode == "inference" and data["next_token_ids"] != ref["tokens"]:
                         raise ValueError("reference predictions changed")
                     if (
@@ -200,8 +193,7 @@ def run(args):
                         steps = sum(
                             fn["recorded_count"]
                             for fn in s["functions"]
-                            if fn["name"].endswith("::step")
-                            and "prof_gpt2" in fn["name"]
+                            if fn["name"].endswith("::step") and "prof_gpt2" in fn["name"]
                         )
                         if (
                             capture["status"] != "completed"

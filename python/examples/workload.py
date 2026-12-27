@@ -1,4 +1,5 @@
 """Small deterministic capture with local imports, nested calls and explicit metrics."""
+
 import time
 
 from baseline_profiler import metric, profile, span

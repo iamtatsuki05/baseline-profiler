@@ -2,9 +2,9 @@
 """Exercise link validation with a temporary site."""
 
 import importlib.util
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 
 spec = importlib.util.spec_from_file_location(
     "check_docs", Path(__file__).with_name("check-docs.py")
@@ -25,7 +25,8 @@ class LinksTest(unittest.TestCase):
             (root / "image.svg").write_text("<svg/>", encoding="utf-8")
             (root / "index.html").write_text(
                 '<a href="guide/#start">Guide</a><img src="/image.svg">'
-                '<a href="https://example.com">External</a>', encoding="utf-8"
+                '<a href="https://example.com">External</a>',
+                encoding="utf-8",
             )
             self.assertEqual(checker.check(root), (2, []))
 
@@ -34,7 +35,8 @@ class LinksTest(unittest.TestCase):
             root = Path(directory)
             (root / "index.html").write_text(
                 '<a href="gone.html">Missing</a><a href="#absent">Anchor</a>'
-                '<a href="../outside.html">Outside</a>', encoding="utf-8"
+                '<a href="../outside.html">Outside</a>',
+                encoding="utf-8",
             )
             count, errors = checker.check(root)
             self.assertEqual(count, 1)

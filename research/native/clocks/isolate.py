@@ -56,9 +56,7 @@ def build(work):
                 check=True,
                 cwd=work,
             )
-            cmd.extend(
-                ["--target", "x86_64-unknown-linux-gnu", *flags, "-Clink-arg=probe.o"]
-            )
+            cmd.extend(["--target", "x86_64-unknown-linux-gnu", *flags, "-Clink-arg=probe.o"])
         subprocess.run(cmd, check=True, cwd=work)
 
 

@@ -67,30 +67,21 @@ def run(root, bins):
                 )
                 if res.returncode:
                     raise RuntimeError(f"{i} {mode}: {res.stderr[-500:]!r}")
-                times = [
-                    tuple(map(int, row.split())) for row in res.stdout.splitlines()
-                ]
+                times = [tuple(map(int, row.split())) for row in res.stdout.splitlines()]
                 record = json.loads(trace.read_bytes())
                 trace.unlink()
                 profile = record["profile"]
-                expected = (
-                    None if mode == "monotonic" else f"rdtscp-{mode.removesuffix('10')}"
-                )
-                if (
-                    record["status"] != "completed"
-                    or record["args"].get("study_clock") != expected
-                ):
+                expected = None if mode == "monotonic" else f"rdtscp-{mode.removesuffix('10')}"
+                if record["status"] != "completed" or record["args"].get("study_clock") != expected:
                     raise ValueError(f"wrong build or status for {mode}")
                 s = profile["summary"]
                 if (
                     s["threads"] != 1
                     or s["total_calls"] != len(profile["events"])
                     or any(
-                        e["id"] != j or not e["complete"]
-                        for j, e in enumerate(profile["events"])
+                        e["id"] != j or not e["complete"] for j, e in enumerate(profile["events"])
                     )
-                    or sum(x["recorded_count"] for x in s["functions"])
-                    != s["total_calls"]
+                    or sum(x["recorded_count"] for x in s["functions"]) != s["total_calls"]
                     or s["lost_transitions"]
                     or s["incomplete_calls"]
                 ):

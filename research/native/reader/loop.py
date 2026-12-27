@@ -26,9 +26,7 @@ def run(args):
     }
     with (work / "loop.csv").open("x") as out:
         writer = csv.writer(out, lineterminator="\n")
-        writer.writerow(
-            ["round", "mode", "body_ns", "wall_ns", "work_calls", "lost", "wait_ns"]
-        )
+        writer.writerow(["round", "mode", "body_ns", "wall_ns", "work_calls", "lost", "wait_ns"])
         for i in range(-1, args.rounds):
             order = list(versions)
             order = order[i % 3 :] + order[: i % 3]
@@ -40,9 +38,7 @@ def run(args):
                 cmd = ["cargo"] if exe is None else [exe, "cargo", "--output", trace]
                 if exe and not args.system:
                     cmd.append("--no-system")
-                cmd.extend(
-                    ["run", "--release", "--locked", "--offline", "--", "1000000"]
-                )
+                cmd.extend(["run", "--release", "--locked", "--offline", "--", "1000000"])
                 # Switching RUSTC_WRAPPER paths in a shared target can invalidate
                 # Cargo's cached compiler information on every mode change.
                 env = dict(os.environ, CARGO_TARGET_DIR=str(work / "target" / name))
@@ -60,13 +56,10 @@ def run(args):
                 if exe:
                     report = json.loads(trace.read_bytes())
                     summary = report["profile"]["summary"]
-                    counts = {
-                        fn["name"]: fn["recorded_count"] for fn in summary["functions"]
-                    }
+                    counts = {fn["name"]: fn["recorded_count"] for fn in summary["functions"]}
                     if (
                         report["status"] != "completed"
-                        or any(s["points"] for s in report["profile"]["series"])
-                        != args.system
+                        or any(s["points"] for s in report["profile"]["series"]) != args.system
                         or counts["continuous::work"] != 1000000
                         or counts["continuous::halfway"] != 1
                         or counts["continuous::finalize"] != 1

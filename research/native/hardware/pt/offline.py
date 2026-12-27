@@ -37,14 +37,10 @@ def perf_file(packets, mapping=None):
     pmu = 11
     config = 1 | (1 << 10) | (1 << (13 if mapping else 12))
     # Sample IDs include thread, time, event ID and CPU to associate AUX data.
-    attrs = u32(pmu, 128) + u64(
-        config, 1, 199, 0, (1 << 5) | (1 << 6) | (1 << 8) | (1 << 18)
-    )
+    attrs = u32(pmu, 128) + u64(config, 1, 199, 0, (1 << 5) | (1 << 6) | (1 << 8) | (1 << 18))
     attrs = attrs.ljust(128, b"\0") + u64(104, 8)
     # PERF_RECORD_AUXTRACE_INFO for Intel PT with a 1:1 synthetic TSC scale.
-    info = u64(
-        pmu, 0, 1, 0, 1, 1 << 10, 1 << 11, 0, 0, 0, 1 << 9, 15 << 14, 1, 1, 2, 30, 0
-    )
+    info = u64(pmu, 0, 1, 0, 1, 1 << 10, 1 << 11, 0, 0, 0, 1 << 9, 15 << 14, 1, 1, 2, 30, 0)
     events = record(70, u32(1, 0) + info)
 
     def sample(time):
@@ -55,13 +51,9 @@ def perf_file(packets, mapping=None):
         events += record(1, u32(tid, tid) + mapping + sample(2), 2)
     events += record(11, u64(0, len(packets), 0) + sample(10_000_001), 2)
     buf = pad(packets)
-    events += (
-        record(71, u64(len(buf), 0, 10_000_000) + u32(0, tid, 0xFFFFFFFF, 0)) + buf
-    )
+    events += record(71, u64(len(buf), 0, 10_000_000) + u32(0, tid, 0xFFFFFFFF, 0)) + buf
     events += record(68, b"")
-    header = b"PERFILE2" + u64(
-        104, 144, 112, len(attrs), 112 + len(attrs), len(events), 0, 0
-    )
+    header = b"PERFILE2" + u64(104, 144, 112, len(attrs), 112 + len(attrs), len(events), 0, 0)
     return header.ljust(104, b"\0") + u64(event) + attrs + events
 
 
@@ -78,9 +70,7 @@ def branch_data(work, env, fixture, symbols, sites, listing):
 
     def calls(name):
         lo, hi = symbols[name]
-        return sorted(
-            ip for ip, (kind, _) in sites.items() if lo <= ip < hi and kind != "return"
-        )
+        return sorted(ip for ip, (kind, _) in sites.items() if lo <= ip < hi and kind != "return")
 
     def tip(ip):
         return b"\xcd" + u64(ip)
@@ -113,9 +103,7 @@ def branch_data(work, env, fixture, symbols, sites, listing):
         raise ValueError("unexpected recursion test")
     resume = sites[entry][1]
     body = SYNC + b"\x99\x01\xdd" + u64(entry) + PSBEND
-    body += (
-        tip(sites[direct][1]) + tip(symbols["pt_indirect"][0]) + tip(sites[indirect][1])
-    )
+    body += tip(sites[direct][1]) + tip(symbols["pt_indirect"][0]) + tip(sites[indirect][1])
     body += b"\x22" + tip(sites[nested][1]) * 3 + tip(sites[recursive][1]) + tip(resume)
     body += b"\xdd" + u64(resume) + b"\xc1" + u64(resume)
 
@@ -146,9 +134,7 @@ def run():
     with tempfile.TemporaryDirectory(prefix="synthetic-pt-") as folder:
         work = Path(folder)
         env = check.environment(work)
-        result["perf_version"] = check.run(
-            ["perf", "version"], work, env
-        ).stdout.strip()
+        result["perf_version"] = check.run(["perf", "version"], work, env).stdout.strip()
         binary, symbols, sites, listing = check.build(work, env)
         trace = work / "perf.data"
         trace.write_bytes(branch_data(work, env, binary, symbols, sites, listing))
@@ -156,11 +142,7 @@ def run():
         path = check.validate(text, symbols, sites)
         result["matched_branches"] = path["matched_events"]
         words, control, _ = stamped.run_control(work, env)
-        stream = (
-            SYNC
-            + PSBEND
-            + b"".join(b"\x02\x32" + u64(x) for pair in words for x in pair)
-        )
+        stream = SYNC + PSBEND + b"".join(b"\x02\x32" + u64(x) for pair in words for x in pair)
         trace.write_bytes(perf_file(stream))
         _, text = check.decode(work, env, markers=True)
         if stamped.parse_payloads(text) != words:

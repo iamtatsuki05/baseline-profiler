@@ -4,166 +4,166 @@
   },
   "metrics": {
     "report_bytes": 607693,
-    "wall_time_s": 0.257473584
+    "wall_time_s": 0.22879675
   },
   "name": "report.py",
   "profile": {
     "collector": "python-sys.setprofile",
     "dropped": 0,
-    "duration_ns": 257473584,
+    "duration_ns": 228796750,
     "events": [
       {
         "complete": true,
         "definition_file": "python/examples/report.py",
         "definition_line": 1,
-        "duration_ns": 254295583,
+        "duration_ns": 225842208,
         "file": "python/examples/report.py",
         "id": 0,
         "kind": "trace",
         "line": 1,
         "name": "<module>",
         "parent": null,
-        "start_ns": 3133584,
+        "start_ns": 2883292,
         "thread": 1
       },
       {
         "complete": true,
         "definition_file": "python/examples/report.py",
-        "definition_line": 55,
-        "duration_ns": 246210792,
+        "definition_line": 56,
+        "duration_ns": 216491458,
         "file": "python/examples/report.py",
         "id": 1,
         "kind": "trace",
-        "line": 63,
+        "line": 64,
         "name": "build_report",
         "parent": 0,
-        "start_ns": 6112750,
+        "start_ns": 6083167,
         "thread": 1
       },
       {
         "complete": true,
         "definition_file": "python/examples/report.py",
-        "definition_line": 21,
-        "duration_ns": 121482791,
+        "definition_line": 22,
+        "duration_ns": 99405625,
         "file": "python/examples/report.py",
         "id": 2,
         "kind": "trace",
-        "line": 56,
+        "line": 57,
         "name": "load_orders",
         "parent": 1,
-        "start_ns": 6118584,
+        "start_ns": 6093458,
         "thread": 1
       },
       {
         "complete": true,
         "definition_file": "python/examples/report.py",
-        "definition_line": 10,
-        "duration_ns": 94324334,
+        "definition_line": 11,
+        "duration_ns": 68878458,
         "file": "python/examples/report.py",
         "id": 3,
         "kind": "trace",
-        "line": 22,
+        "line": 23,
         "name": "make_csv",
         "parent": 2,
-        "start_ns": 6121750,
+        "start_ns": 6098625,
         "thread": 1
       },
       {
         "complete": true,
         "definition_file": "python/examples/report.py",
-        "definition_line": 17,
-        "duration_ns": 26096084,
+        "definition_line": 18,
+        "duration_ns": 28910959,
         "file": "python/examples/report.py",
         "id": 4,
         "kind": "trace",
-        "line": 23,
+        "line": 24,
         "name": "read_rows",
         "parent": 2,
-        "start_ns": 101496125,
+        "start_ns": 76574583,
         "thread": 1
       },
       {
         "complete": true,
         "definition_file": "python/examples/report.py",
-        "definition_line": 37,
-        "duration_ns": 43651417,
+        "definition_line": 38,
+        "duration_ns": 39274625,
         "file": "python/examples/report.py",
         "id": 5,
         "kind": "trace",
-        "line": 57,
+        "line": 58,
         "name": "summarize",
         "parent": 1,
-        "start_ns": 127616500,
+        "start_ns": 105515583,
         "thread": 1
       },
       {
         "complete": true,
         "definition_file": "python/examples/report.py",
-        "definition_line": 26,
-        "duration_ns": 43582042,
+        "definition_line": 27,
+        "duration_ns": 39208625,
         "file": "python/examples/report.py",
         "id": 6,
         "kind": "trace",
-        "line": 38,
+        "line": 39,
         "name": "totals",
         "parent": 5,
-        "start_ns": 127622417,
+        "start_ns": 105524458,
         "thread": 1
       },
       {
         "complete": true,
         "definition_file": "python/examples/report.py",
-        "definition_line": 33,
-        "duration_ns": 27500,
+        "definition_line": 34,
+        "duration_ns": 24500,
         "file": "python/examples/report.py",
         "id": 7,
         "kind": "trace",
-        "line": 39,
+        "line": 40,
         "name": "rank_shops",
         "parent": 5,
-        "start_ns": 171237000,
+        "start_ns": 144762042,
         "thread": 1
       },
       {
         "complete": true,
         "definition_file": "python/examples/report.py",
-        "definition_line": 50,
-        "duration_ns": 81046125,
+        "definition_line": 51,
+        "duration_ns": 77775625,
         "file": "python/examples/report.py",
         "id": 8,
         "kind": "trace",
-        "line": 58,
+        "line": 59,
         "name": "export",
         "parent": 1,
-        "start_ns": 171275125,
+        "start_ns": 144795333,
         "thread": 1
       },
       {
         "complete": true,
         "definition_file": "python/examples/report.py",
-        "definition_line": 42,
-        "duration_ns": 33880750,
+        "definition_line": 43,
+        "duration_ns": 28074584,
         "file": "python/examples/report.py",
         "id": 9,
         "kind": "trace",
-        "line": 51,
+        "line": 52,
         "name": "encode",
         "parent": 8,
-        "start_ns": 171282084,
+        "start_ns": 144799708,
         "thread": 1
       },
       {
         "complete": true,
         "definition_file": "python/examples/report.py",
-        "definition_line": 46,
-        "duration_ns": 47133167,
+        "definition_line": 47,
+        "duration_ns": 49663917,
         "file": "python/examples/report.py",
         "id": 10,
         "kind": "trace",
-        "line": 52,
+        "line": 53,
         "name": "compress",
         "parent": 8,
-        "start_ns": 205181000,
+        "start_ns": 172896125,
         "thread": 1
       }
     ],
@@ -175,7 +175,7 @@
         "name": "report_bytes",
         "points": [
           [
-            257418125,
+            228713292,
             607693
           ]
         ],
@@ -184,7 +184,103 @@
     ],
     "source_omissions": [],
     "sources": {
-      "python/examples/report.py": "\"\"\"Build a compressed report from deterministic order data.\"\"\"\nimport csv\nimport io\nimport json\nimport zlib\n\nfrom baseline_profiler import argument, metric\n\n\ndef make_csv(count):\n    rows = []\n    for i in range(count):\n        rows.append(f\"{i % 32},{i % 197},{i % 89}\\n\")\n    return \"\".join(rows)\n\n\ndef read_rows(data):\n    return list(csv.reader(io.StringIO(data)))\n\n\ndef load_orders(count):\n    data = make_csv(count)\n    return read_rows(data)\n\n\ndef totals(rows):\n    revenue = [0] * 32\n    for shop, units, price in rows:\n        revenue[int(shop)] += int(units) * int(price)\n    return revenue\n\n\ndef rank_shops(revenue):\n    return sorted(range(len(revenue)), key=revenue.__getitem__)\n\n\ndef summarize(rows):\n    revenue = totals(rows)\n    return rank_shops(revenue), revenue\n\n\ndef encode(rows, summary):\n    return json.dumps([summary, rows]).encode()\n\n\ndef compress(data):\n    return zlib.compress(data, level=3)\n\n\ndef export(rows, summary):\n    data = encode(rows, summary)\n    return compress(data)\n\n\ndef build_report(count):\n    rows = load_orders(count)\n    summary = summarize(rows)\n    return export(rows, summary)\n\n\nif __name__ == \"__main__\":\n    argument(\"orders\", 120000)\n    report = build_report(120000)\n    metric(\"report_bytes\", len(report), unit=\"bytes\")\n    print(len(report))\n"
+      "python/examples/report.py": "\"\"\"Build a compressed report from deterministic order data.\"\"\"\n\nimport csv\nimport io\nimport json\nimport zlib\n\nfrom baseline_profiler import argument, metric\n\n\ndef make_csv(count):\n    rows = []\n    for i in range(count):\n        rows.append(f\"{i % 32},{i % 197},{i % 89}\\n\")\n    return \"\".join(rows)\n\n\ndef read_rows(data):\n    return list(csv.reader(io.StringIO(data)))\n\n\ndef load_orders(count):\n    data = make_csv(count)\n    return read_rows(data)\n\n\ndef totals(rows):\n    revenue = [0] * 32\n    for shop, units, price in rows:\n        revenue[int(shop)] += int(units) * int(price)\n    return revenue\n\n\ndef rank_shops(revenue):\n    return sorted(range(len(revenue)), key=revenue.__getitem__)\n\n\ndef summarize(rows):\n    revenue = totals(rows)\n    return rank_shops(revenue), revenue\n\n\ndef encode(rows, summary):\n    return json.dumps([summary, rows]).encode()\n\n\ndef compress(data):\n    return zlib.compress(data, level=3)\n\n\ndef export(rows, summary):\n    data = encode(rows, summary)\n    return compress(data)\n\n\ndef build_report(count):\n    rows = load_orders(count)\n    summary = summarize(rows)\n    return export(rows, summary)\n\n\nif __name__ == \"__main__\":\n    argument(\"orders\", 120000)\n    report = build_report(120000)\n    metric(\"report_bytes\", len(report), unit=\"bytes\")\n    print(len(report))\n"
+    },
+    "summary": {
+      "functions": [
+        {
+          "file": "python/examples/report.py",
+          "inclusive_ns": 68878458,
+          "line": 11,
+          "name": "make_csv",
+          "recorded_count": 1,
+          "self_ns": 68878458
+        },
+        {
+          "file": "python/examples/report.py",
+          "inclusive_ns": 28910959,
+          "line": 18,
+          "name": "read_rows",
+          "recorded_count": 1,
+          "self_ns": 28910959
+        },
+        {
+          "file": "python/examples/report.py",
+          "inclusive_ns": 99405625,
+          "line": 22,
+          "name": "load_orders",
+          "recorded_count": 1,
+          "self_ns": 1616208
+        },
+        {
+          "file": "python/examples/report.py",
+          "inclusive_ns": 39208625,
+          "line": 27,
+          "name": "totals",
+          "recorded_count": 1,
+          "self_ns": 39208625
+        },
+        {
+          "file": "python/examples/report.py",
+          "inclusive_ns": 24500,
+          "line": 34,
+          "name": "rank_shops",
+          "recorded_count": 1,
+          "self_ns": 24500
+        },
+        {
+          "file": "python/examples/report.py",
+          "inclusive_ns": 39274625,
+          "line": 38,
+          "name": "summarize",
+          "recorded_count": 1,
+          "self_ns": 41500
+        },
+        {
+          "file": "python/examples/report.py",
+          "inclusive_ns": 28074584,
+          "line": 43,
+          "name": "encode",
+          "recorded_count": 1,
+          "self_ns": 28074584
+        },
+        {
+          "file": "python/examples/report.py",
+          "inclusive_ns": 49663917,
+          "line": 47,
+          "name": "compress",
+          "recorded_count": 1,
+          "self_ns": 49663917
+        },
+        {
+          "file": "python/examples/report.py",
+          "inclusive_ns": 77775625,
+          "line": 51,
+          "name": "export",
+          "recorded_count": 1,
+          "self_ns": 37124
+        },
+        {
+          "file": "python/examples/report.py",
+          "inclusive_ns": 216491458,
+          "line": 56,
+          "name": "build_report",
+          "recorded_count": 1,
+          "self_ns": 35583
+        },
+        {
+          "file": "python/examples/report.py",
+          "inclusive_ns": 225842208,
+          "line": 1,
+          "name": "<module>",
+          "recorded_count": 1,
+          "self_ns": 9350750
+        }
+      ],
+      "incomplete_calls": 0,
+      "lost_transitions": 0,
+      "threads": 1,
+      "total_calls": 11
     }
   },
   "status": "completed"

@@ -36,9 +36,7 @@ return 1050 => 5005
 class ValidationTests(unittest.TestCase):
     def test_complete_sequence(self):
         result = check.validate(VALID, SYMBOLS, CALLS)
-        self.assertEqual(
-            (result["matched_events"], result["calls"], result["returns"]), (14, 7, 7)
-        )
+        self.assertEqual((result["matched_events"], result["calls"], result["returns"]), (14, 7, 7))
         self.assertEqual(result["call_instruction_kinds"], {"direct": 6, "indirect": 1})
 
     def test_unrelated_runtime_calls(self):
@@ -84,9 +82,7 @@ class ValidationTests(unittest.TestCase):
 
     def test_call_must_target_function_entry(self):
         with self.assertRaises(ValueError):
-            check.validate(
-                VALID.replace("call 1010 => 2000", "call 1010 => 2001"), SYMBOLS, CALLS
-            )
+            check.validate(VALID.replace("call 1010 => 2000", "call 1010 => 2001"), SYMBOLS, CALLS)
 
     def test_missing_disassembly(self):
         with self.assertRaises(ValueError):
@@ -95,15 +91,11 @@ class ValidationTests(unittest.TestCase):
     def test_wrong_return_within_caller_symbol(self):
         for row in ["return 2050 => 1016", "return 2051 => 1015"]:
             with self.subTest(row=row), self.assertRaises(ValueError):
-                check.validate(
-                    VALID.replace("return 2050 => 1015", row), SYMBOLS, CALLS
-                )
+                check.validate(VALID.replace("return 2050 => 1015", row), SYMBOLS, CALLS)
 
     def test_trace_flags_are_scoped(self):
         check.validate(VALID + "  tr end  hw int   5005 => 5005\n", SYMBOLS, CALLS)
-        invalid = VALID.replace(
-            "return 2050", "tr end  hw int 6000 => 6000\nreturn 2050"
-        )
+        invalid = VALID.replace("return 2050", "tr end  hw int 6000 => 6000\nreturn 2050")
         with self.assertRaises(ValueError):
             check.validate(invalid, SYMBOLS, CALLS)
 
@@ -117,8 +109,7 @@ class ValidationTests(unittest.TestCase):
 
     def test_symbol_parser(self):
         text = "\n".join(
-            f"{start:x} {end - start:x} T {name}"
-            for name, (start, end) in SYMBOLS.items()
+            f"{start:x} {end - start:x} T {name}" for name, (start, end) in SYMBOLS.items()
         )
         self.assertEqual(check.read_symbols(text), SYMBOLS)
         for bad in (

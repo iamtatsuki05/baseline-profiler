@@ -49,9 +49,7 @@ def validate(pairs, symbols, output):
         previous = stamp
         pc = tag ^ TAG
         if pc:
-            name = next(
-                (name for name, (lo, hi) in symbols.items() if lo <= pc < hi), "outside"
-            )
+            name = next((name for name, (lo, hi) in symbols.items() if lo <= pc < hi), "outside")
             if name == "pt_timed":
                 if active is not None or completed >= ROUNDS:
                     raise ValueError("unexpected clock witness")
@@ -195,9 +193,7 @@ def diagnostic(transport):
                 env,
             )
             if compiled.returncode:
-                raise ValueError(
-                    f"libipt helper build failed: {compiled.stderr[-400:]}"
-                )
+                raise ValueError(f"libipt helper build failed: {compiled.stderr[-400:]}")
             replay = subprocess.run(
                 [helper],
                 input=raw,
@@ -250,9 +246,7 @@ def diagnostic(transport):
                     "exit_code": record.returncode,
                 }
             raise ValueError(f"recording failed: {record.stderr[-500:]}")
-        if re.search(
-            r"error|failed|lost|truncat|overflow", record.stderr, re.IGNORECASE
-        ):
+        if re.search(r"error|failed|lost|truncat|overflow", record.stderr, re.IGNORECASE):
             raise ValueError("recording reported a possible gap")
         result["trace"], text = decode(work, env, markers=True)
         pairs = parse_payloads(text)
@@ -267,9 +261,7 @@ def diagnostic(transport):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--transport", required=True, choices=("control", "synthetic", "ptwrite")
-    )
+    parser.add_argument("--transport", required=True, choices=("control", "synthetic", "ptwrite"))
     args = parser.parse_args()
     try:
         response = diagnostic(args.transport)

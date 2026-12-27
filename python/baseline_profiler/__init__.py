@@ -1,4 +1,5 @@
 """Local Python capture for Baseline Profiler. No network or environment recording."""
+
 import atexit
 import contextlib
 import functools
@@ -6,13 +7,13 @@ import inspect
 import json
 import math
 import os
-from pathlib import Path
 import re
 import sys
 import threading
 import time
 import tokenize
 import weakref
+from pathlib import Path
 
 __all__ = ["configure", "profile", "span", "argument", "metric", "finish"]
 _active = None
@@ -27,17 +28,32 @@ class _ThreadIdentity:
 
 
 class Recorder:
-    def __init__(self, *, output="prof-run.json", mode="spans", root=None,
-                 no_source=False, include_dependencies=False, interval_ms=10,
-                 max_events=20000, name=None, clock_origin=False):
+    def __init__(
+        self,
+        *,
+        output="prof-run.json",
+        mode="spans",
+        root=None,
+        no_source=False,
+        include_dependencies=False,
+        interval_ms=10,
+        max_events=20000,
+        name=None,
+        clock_origin=False,
+    ):
         if mode not in ("spans", "sample", "trace"):
             raise ValueError("mode must be spans, sample or trace")
         if not 1 <= interval_ms <= 60000 or not 1 <= max_events <= 1000000:
             raise ValueError("interval_ms must be 1..60000; max_events must be 1..1000000")
-        if name is not None and (not isinstance(name, str) or not name.strip()
-                                 or len(name.encode("utf-8")) > 128
-                                 or re.search(r"[\x00-\x1f\x7f-\x9f]", name)):
-            raise ValueError("capture name must be nonblank, at most 128 UTF-8 bytes, and contain no control characters")
+        if name is not None and (
+            not isinstance(name, str)
+            or not name.strip()
+            or len(name.encode("utf-8")) > 128
+            or re.search(r"[\x00-\x1f\x7f-\x9f]", name)
+        ):
+            raise ValueError(
+                "capture name must be nonblank, at most 128 UTF-8 bytes, and contain no control characters"
+            )
         self.output = output
         self.clock_origin = clock_origin
         self.mode = mode
@@ -49,21 +65,30 @@ class Recorder:
         self.name = "Python capture" if name is None else name
         # macOS Python 3.9 reports process-relative monotonic time. Only the
         # origin shared with the parent needs a system-wide clock.
-        self.host_origin = (time.clock_gettime_ns(time.CLOCK_UPTIME_RAW)
-                            if clock_origin and sys.platform == "darwin" else None)
-        self.clock = (time.perf_counter_ns
-                      if sys.platform == "win32" and sys.version_info < (3, 13)
-                      else time.monotonic_ns)
+        self.host_origin = (
+            time.clock_gettime_ns(time.CLOCK_UPTIME_RAW)
+            if clock_origin and sys.platform == "darwin"
+            else None
+        )
+        self.clock = (
+            time.perf_counter_ns
+            if sys.platform == "win32" and sys.version_info < (3, 13)
+            else time.monotonic_ns
+        )
         if clock_origin and sys.platform == "win32" and sys.version_info < (3, 10):
             # Python 3.9's performance clock is process-relative on Windows.
             import ctypes
+
             kernel = ctypes.WinDLL("kernel32")
             frequency = ctypes.c_longlong()
             counter = ctypes.c_longlong()
             for query in (kernel.QueryPerformanceFrequency, kernel.QueryPerformanceCounter):
                 query.argtypes = [ctypes.POINTER(ctypes.c_longlong)]
                 query.restype = ctypes.c_int
-            if not kernel.QueryPerformanceFrequency(ctypes.byref(frequency)) or frequency.value <= 0:
+            if (
+                not kernel.QueryPerformanceFrequency(ctypes.byref(frequency))
+                or frequency.value <= 0
+            ):
                 raise OSError("QueryPerformanceFrequency failed")
             if not kernel.QueryPerformanceCounter(ctypes.byref(counter)) or counter.value < 0:
                 raise OSError("QueryPerformanceCounter failed")
@@ -156,8 +181,14 @@ class Recorder:
             ident = threading.get_ident()
             thread = None
             if self.mode == "sample":
-                thread = next((t for t in threading.enumerate()
-                               if t.ident == ident and not isinstance(t, threading._DummyThread)), None)
+                thread = next(
+                    (
+                        t
+                        for t in threading.enumerate()
+                        if t.ident == ident and not isinstance(t, threading._DummyThread)
+                    ),
+                    None,
+                )
             lane = self.thread_lanes.get(thread) if thread is not None else None
             if lane is None:
                 lane = self.new_thread_id()
@@ -193,10 +224,18 @@ class Recorder:
             if file == "<unavailable>" and definition is not None:
                 file = self.path(definition.co_filename) or file
                 line = definition.co_firstlineno
-            event = {"id": self.next_id, "parent": stack[-1] if stack else None,
-                     "name": str(name)[:256], "file": file, "line": line,
-                     "start_ns": self.clock() - self.origin, "duration_ns": 0,
-                     "thread": thread, "kind": "span", "complete": False}
+            event = {
+                "id": self.next_id,
+                "parent": stack[-1] if stack else None,
+                "name": str(name)[:256],
+                "file": file,
+                "line": line,
+                "start_ns": self.clock() - self.origin,
+                "duration_ns": 0,
+                "thread": thread,
+                "kind": "span",
+                "complete": False,
+            }
             if definition is not None:
                 event["definition_file"] = self.path(definition.co_filename) or "<unavailable>"
                 event["definition_line"] = definition.co_firstlineno
@@ -244,8 +283,11 @@ class Recorder:
             if stack:
                 parent, elapsed = self.open_events[stack[-1]]
                 self.open_events[stack[-1]] = (parent, elapsed + event["duration_ns"])
-            key = (event["name"], event.get("definition_file", event["file"]),
-                   event.get("definition_line", event["line"]))
+            key = (
+                event["name"],
+                event.get("definition_file", event["file"]),
+                event.get("definition_line", event["line"]),
+            )
             stat = self.totals.setdefault(key, [0, 0, 0])
             stat[0] += 1
             stat[1] += event["duration_ns"]
@@ -255,8 +297,11 @@ class Recorder:
         if self.mode == "trace":
             self.previous = sys.getprofile()
             # Python 3.9 has setprofile but no public getter.
-            self.previous_thread = (threading.getprofile() if hasattr(threading, "getprofile")
-                                    else threading._profile_hook)
+            self.previous_thread = (
+                threading.getprofile()
+                if hasattr(threading, "getprofile")
+                else threading._profile_hook
+            )
             if self.previous is not None or self.previous_thread is not None:
                 raise RuntimeError("an existing Python profile hook is active")
             self.frames = {}
@@ -307,8 +352,11 @@ class Recorder:
                         self.time_stride *= 2
                 self.sample_times.append(now)
                 self.samples += 1
-                live = {thread.ident: weakref.ref(thread) for thread in threading.enumerate()
-                        if not isinstance(thread, threading._DummyThread)}
+                live = {
+                    thread.ident: weakref.ref(thread)
+                    for thread in threading.enumerate()
+                    if not isinstance(thread, threading._DummyThread)
+                }
                 for ident, frame in sys._current_frames().items():
                     if ident == own_thread:
                         continue
@@ -317,7 +365,14 @@ class Recorder:
                     while frame is not None:
                         filename = self.path(frame.f_code.co_filename)
                         if filename is not None:
-                            frames.append((frame.f_code.co_name, filename, frame.f_lineno, frame.f_code.co_firstlineno))
+                            frames.append(
+                                (
+                                    frame.f_code.co_name,
+                                    filename,
+                                    frame.f_lineno,
+                                    frame.f_code.co_firstlineno,
+                                )
+                            )
                         frame = frame.f_back
                     parent = None
                     for name, filename, line, definition_line in reversed(frames):
@@ -326,11 +381,22 @@ class Recorder:
                         event_id = self.next_id
                         self.next_id += 1
                         self.total_frames += 1
-                        self.retain({"id": event_id, "parent": parent, "name": name,
-                                            "file": filename, "line": line, "start_ns": now,
-                                            "duration_ns": 0, "thread": thread, "kind": "sample",
-                                            "definition_file": filename, "definition_line": definition_line,
-                                            "complete": True})
+                        self.retain(
+                            {
+                                "id": event_id,
+                                "parent": parent,
+                                "name": name,
+                                "file": filename,
+                                "line": line,
+                                "start_ns": now,
+                                "duration_ns": 0,
+                                "thread": thread,
+                                "kind": "sample",
+                                "definition_file": filename,
+                                "definition_line": definition_line,
+                                "complete": True,
+                            }
+                        )
                         parent = event_id
 
     def close(self, status="completed"):
@@ -342,8 +408,11 @@ class Recorder:
         if self.mode == "trace":
             if sys.getprofile() == self.trace:
                 sys.setprofile(self.previous)
-            thread_profile = (threading.getprofile() if hasattr(threading, "getprofile")
-                              else threading._profile_hook)
+            thread_profile = (
+                threading.getprofile()
+                if hasattr(threading, "getprofile")
+                else threading._profile_hook
+            )
             if thread_profile == self.trace:
                 threading.setprofile(self.previous_thread)
         self.stop.set()
@@ -374,42 +443,83 @@ class Recorder:
                     budget -= size
                 except (OSError, UnicodeError, SyntaxError):
                     omitted.append(label)
-        profile_data = {"schema": 1, "duration_ns": ended, "mode": self.mode,
-                        "events": self.events, "sources": sources,
-                        "series": list(self.series.values()), "dropped": 0,
-                        "source_omissions": omitted,
-                        "collector": "python-sys.setprofile" if self.mode == "trace" else "python-current-frames" if self.mode == "sample" else "python-explicit-spans"}
+        profile_data = {
+            "schema": 1,
+            "duration_ns": ended,
+            "mode": self.mode,
+            "events": self.events,
+            "sources": sources,
+            "series": list(self.series.values()),
+            "dropped": 0,
+            "source_omissions": omitted,
+            "collector": "python-sys.setprofile"
+            if self.mode == "trace"
+            else "python-current-frames"
+            if self.mode == "sample"
+            else "python-explicit-spans",
+        }
         incomplete = len(self.open_events) + self.interrupted
         if self.mode != "sample" or self.total_calls:
             profile_data["span_summary" if self.mode == "sample" else "summary"] = {
-                "total_calls": self.total_calls, "incomplete_calls": incomplete,
-                "threads": len(self.seen_threads), "lost_transitions": 0,
-                "functions": [{"name": key[0], "file": key[1], "line": key[2],
-                               "recorded_count": val[0], "inclusive_ns": val[1], "self_ns": val[2]}
-                              for key, val in self.totals.items()]}
+                "total_calls": self.total_calls,
+                "incomplete_calls": incomplete,
+                "threads": len(self.seen_threads),
+                "lost_transitions": 0,
+                "functions": [
+                    {
+                        "name": key[0],
+                        "file": key[1],
+                        "line": key[2],
+                        "recorded_count": val[0],
+                        "inclusive_ns": val[1],
+                        "self_ns": val[2],
+                    }
+                    for key, val in self.totals.items()
+                ],
+            }
         if self.mode != "sample":
-            profile_data["dropped"] += self.total_calls * 2 - incomplete - sum(
-                1 + int(event["complete"]) for event in self.events)
+            profile_data["dropped"] += (
+                self.total_calls * 2
+                - incomplete
+                - sum(1 + int(event["complete"]) for event in self.events)
+            )
         else:
             total_frames = sum(self.sample_totals.values())
             profile_data["sample_summary"] = {
                 "total_frames": total_frames,
-                "functions": [{"name": key[0], "file": key[1], "line": key[2], "recorded_count": val}
-                              for key, val in self.sample_totals.items()]}
+                "functions": [
+                    {"name": key[0], "file": key[1], "line": key[2], "recorded_count": val}
+                    for key, val in self.sample_totals.items()
+                ],
+            }
             retained_samples = sum(e["kind"] == "sample" for e in self.events)
-            retained_spans = sum(1 + int(e["complete"]) for e in self.events if e["kind"] != "sample")
-            profile_data["dropped"] += total_frames - retained_samples + self.total_calls * 2 - incomplete - retained_spans
+            retained_spans = sum(
+                1 + int(e["complete"]) for e in self.events if e["kind"] != "sample"
+            )
+            profile_data["dropped"] += (
+                total_frames - retained_samples + self.total_calls * 2 - incomplete - retained_spans
+            )
         if self.mode == "sample":
-            profile_data["sampling"] = {"interval_ns": int(self.interval * 1e9),
-                                        "observations": self.samples, "timestamps_ns": self.sample_times,
-                                        "gil_limited": True,
-                                        "semantics": "stack observations, not call counts or measured durations"}
+            profile_data["sampling"] = {
+                "interval_ns": int(self.interval * 1e9),
+                "observations": self.samples,
+                "timestamps_ns": self.sample_times,
+                "gil_limited": True,
+                "semantics": "stack observations, not call counts or measured durations",
+            }
         metrics = dict(self.metrics)
         metrics["wall_time_s"] = ended / 1e9
-        result = {"name": self.name, "args": self.args, "metrics": metrics,
-                  "status": status, "profile": profile_data}
+        result = {
+            "name": self.name,
+            "args": self.args,
+            "metrics": metrics,
+            "status": status,
+            "profile": profile_data,
+        }
         if self.clock_origin:
-            result["_capture_origin_ns"] = self.origin if self.host_origin is None else self.host_origin
+            result["_capture_origin_ns"] = (
+                self.origin if self.host_origin is None else self.host_origin
+            )
         # Exclusive creation prevents a capture from replacing a previous run.
         fd = os.open(self.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
@@ -462,7 +572,11 @@ def profile(function):
     definition = inspect.unwrap(function) if native_wrapper else function
     if not hasattr(definition, "__code__"):
         raise TypeError("@profile requires a Python function or a wrapped Python function")
-    if inspect.iscoroutinefunction(definition) or inspect.isgeneratorfunction(definition) or inspect.isasyncgenfunction(definition):
+    if (
+        inspect.iscoroutinefunction(definition)
+        or inspect.isgeneratorfunction(definition)
+        or inspect.isasyncgenfunction(definition)
+    ):
         raise TypeError("@profile supports synchronous non-generator functions only")
     code = definition.__code__
 
@@ -471,8 +585,11 @@ def profile(function):
         recorder = _recorder()
         if recorder.closed:
             return function(*args, **kwargs)
-        tracing = (recorder.mode == "trace" and sys.getprofile() == recorder.trace
-                   and recorder.path(code.co_filename) is not None)
+        tracing = (
+            recorder.mode == "trace"
+            and sys.getprofile() == recorder.trace
+            and recorder.path(code.co_filename) is not None
+        )
         if tracing and not native_wrapper:
             return function(*args, **kwargs)
         frame = inspect.currentframe().f_back
@@ -494,11 +611,16 @@ def profile(function):
                     if not pending:
                         del recorder.wrapped_frames[thread]
             recorder.end(event_id)
+
     return wrapped
 
 
 def _check_name(name):
-    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.\-/]{0,95}", name) or name in ("constructor", "prototype", "toString", "valueOf", "hasOwnProperty"):
+    if (
+        not isinstance(name, str)
+        or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.\-/]{0,95}", name)
+        or name in ("constructor", "prototype", "toString", "valueOf", "hasOwnProperty")
+    ):
         raise ValueError("name must be a non-reserved ASCII identifier")
 
 
@@ -524,9 +646,21 @@ def metric(name, value, *, unit="", device="application"):
     _check_name(name)
     if name == "wall_time_s":
         raise ValueError("metric name must be a non-reserved ASCII identifier")
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or abs(value) > 9007199254740991:
-        raise ValueError("metric value must be finite and exactly representable in JSON's numeric range")
-    if not isinstance(unit, str) or not isinstance(device, str) or len(unit) > 64 or len(device) > 128:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        or abs(value) > 9007199254740991
+    ):
+        raise ValueError(
+            "metric value must be finite and exactly representable in JSON's numeric range"
+        )
+    if (
+        not isinstance(unit, str)
+        or not isinstance(device, str)
+        or len(unit) > 64
+        or len(device) > 128
+    ):
         raise ValueError("unit and device must be short strings")
     recorder = _recorder()
     with recorder.lock:
@@ -534,7 +668,9 @@ def metric(name, value, *, unit="", device="application"):
             return
         if name not in recorder.metrics and len(recorder.metrics) >= 63:
             raise ValueError("at most 63 explicit metrics are supported")
-        series = recorder.series.setdefault(name, {"name": name, "unit": unit, "device": device, "points": []})
+        series = recorder.series.setdefault(
+            name, {"name": name, "unit": unit, "device": device, "points": []}
+        )
         if series["unit"] != unit or series["device"] != device:
             raise ValueError("metric unit and device cannot change during a capture")
         recorder.metrics[name] = value
@@ -550,6 +686,7 @@ def metric(name, value, *, unit="", device="application"):
             series["point_limit_reached"] = True
         points.append([recorder.clock() - recorder.origin, value])
         recorder.metric_counts[name] = count + 1
+
 
 def finish(status="completed"):
     """Flush a standalone capture. Returns None when already flushed."""

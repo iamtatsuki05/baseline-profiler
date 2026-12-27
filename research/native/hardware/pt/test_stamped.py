@@ -4,9 +4,7 @@ from stamped import ROUNDS, TAG, parse_payloads, validate
 
 SYMBOLS = {
     name: (i * 32, i * 32 + 32)
-    for i, name in enumerate(
-        ["pt_timed", "pt_region", "pt_direct", "pt_indirect", "pt_recurse"], 1
-    )
+    for i, name in enumerate(["pt_timed", "pt_region", "pt_direct", "pt_indirect", "pt_recurse"], 1)
 }
 
 

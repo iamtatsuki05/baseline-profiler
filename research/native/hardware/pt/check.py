@@ -93,25 +93,17 @@ def validate(text, symbols, sites):
             continue
         match = LINE.fullmatch(line)
         if not match:
-            raise ValueError(
-                f"unrecognized event, loss, or decode error at line {number}"
-            )
+            raise ValueError(f"unrecognized event, loss, or decode error at line {number}")
         kind, source, target = match[1], int(match[2], 16), int(match[3], 16)
         source_name, target_name = symbol(source), symbol(target)
-        if (
-            kind == "call"
-            and target_name != "outside"
-            and target != symbols[target_name][0]
-        ):
+        if kind == "call" and target_name != "outside" and target != symbols[target_name][0]:
             raise ValueError("call does not target a fixture function entry")
         if source_name == target_name == "outside":
             if returns:
                 raise ValueError("unexpected event within the fixture")
             continue
         if kind not in {"call", "return"}:
-            raise ValueError(
-                "trace boundary or asynchronous/system event touches fixture"
-            )
+            raise ValueError("trace boundary or asynchronous/system event touches fixture")
         events.append((kind, source_name, target_name))
         if kind == "call":
             if source not in sites or sites[source][0] == "return":
@@ -127,11 +119,7 @@ def validate(text, symbols, sites):
             if call_kind != required:
                 raise ValueError(f"unexpected {call_kind} call to {target_name}")
             kinds[call_kind] += 1
-        elif (
-            sites.get(source) != ("return", None)
-            or not returns
-            or target != returns.pop()
-        ):
+        elif sites.get(source) != ("return", None) or not returns or target != returns.pop():
             raise ValueError("wrong return site or continuation")
     expected = expected_events()
     if events != expected:
@@ -223,9 +211,7 @@ def decode(work, env, *, markers):
     ]
     result = run(cmd, work, env)
     if result.returncode or result.stderr.strip():
-        raise ValueError(
-            f"decoder failure or unexpected diagnostic: {result.stderr[-500:]}"
-        )
+        raise ValueError(f"decoder failure or unexpected diagnostic: {result.stderr[-500:]}")
     return trace, result.stdout
 
 
@@ -245,9 +231,7 @@ def diagnostic():
         if not shutil.which(tool):
             return result | {"reason": f"required tool unavailable: {tool}"}
     paranoid = Path("/proc/sys/kernel/perf_event_paranoid")
-    result["perf_event_paranoid"] = (
-        paranoid.read_text().strip() if paranoid.exists() else None
-    )
+    result["perf_event_paranoid"] = paranoid.read_text().strip() if paranoid.exists() else None
     if not Path("/sys/bus/event_source/devices/intel_pt/type").exists():
         return result | {"reason": "intel_pt PMU unavailable"}
     with tempfile.TemporaryDirectory(prefix="pt-fixture-") as directory:
@@ -278,9 +262,7 @@ def diagnostic():
             )
             return result | {
                 "status": "blocked" if permission else "failed",
-                "reason": "perf recording denied"
-                if permission
-                else "perf record failed",
+                "reason": "perf recording denied" if permission else "perf record failed",
                 "exit_code": recorded.returncode,
                 "diagnostic": "access restricted by perf_event policy"
                 if permission
@@ -291,9 +273,7 @@ def diagnostic():
                 "status": "failed",
                 "reason": "recorded fixture output mismatch",
             }
-        if re.search(
-            r"lost|truncat|overflow|error|failed", recorded.stderr, re.IGNORECASE
-        ):
+        if re.search(r"lost|truncat|overflow|error|failed", recorded.stderr, re.IGNORECASE):
             return result | {
                 "status": "failed",
                 "reason": "recording diagnostic indicates possible loss",

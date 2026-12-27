@@ -63,9 +63,7 @@ def verify(path, crate, counts, system):
         frames = [f for f in fns if f["name"] == f"{crate}::{name}"]
         if sum(f["recorded_count"] for f in frames) != count:
             raise ValueError(f"bad count for {name}")
-        if not frames or any(
-            f["line"] < 1 or f["file"] != "src/main.rs" for f in frames
-        ):
+        if not frames or any(f["line"] < 1 or f["file"] != "src/main.rs" for f in frames):
             raise ValueError(f"missing source for {name}")
     if any(not 0 <= f["self_ns"] <= f["inclusive_ns"] for f in fns):
         raise ValueError("invalid totals")
@@ -91,8 +89,7 @@ def verify(path, crate, counts, system):
             ):
                 raise ValueError("invalid parent interval")
     return [
-        totals[k]
-        for k in ["total_calls", "threads", "lost_transitions", "incomplete_calls"]
+        totals[k] for k in ["total_calls", "threads", "lost_transitions", "incomplete_calls"]
     ] + [
         run["metrics"]["native_queue_wait_ns"],
         len(events),
@@ -142,9 +139,7 @@ def measure(args):
             (work / "Cargo.toml").write_text(
                 f'[package]\nname="{crate}"\nversion="0.1.0"\nedition="2024"\n'
             )
-            subprocess.run(
-                ["cargo", "generate-lockfile", "--offline"], cwd=work, check=True
-            )
+            subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=work, check=True)
             for i in range(-1, args.rounds):
                 order = list(versions)
                 k = i % len(order)
@@ -154,9 +149,7 @@ def measure(args):
                 for name in order:
                     exe = versions[name]
                     report = work / (name + ".json")
-                    command = (
-                        ["cargo"] if not exe else [exe, "cargo", "--output", report]
-                    )
+                    command = ["cargo"] if not exe else [exe, "cargo", "--output", report]
                     if exe and not args.system:
                         command.append("--no-system")
                     command += ["run", "--release", "--offline", "--locked", "--", arg]
@@ -181,9 +174,7 @@ def measure(args):
                         info = verify(report, crate, counts, args.system)
                         report.unlink()
                     if i >= 0:
-                        writer.writerow(
-                            [case, i, name, int(args.system), body, elapsed, *info]
-                        )
+                        writer.writerow([case, i, name, int(args.system), body, elapsed, *info])
                 out.flush()
             print(case, args.rounds, "rounds verified", flush=True)
     pending.rename(root / "times.csv")
@@ -192,9 +183,7 @@ def measure(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", type=Path, required=True)
-    parser.add_argument(
-        "--candidate", action="append", required=True, metavar="NAME=PATH"
-    )
+    parser.add_argument("--candidate", action="append", required=True, metavar="NAME=PATH")
     parser.add_argument("--cases", choices=CASES, nargs="+", default=CASES)
     parser.add_argument("--rounds", type=int, default=24)
     parser.add_argument("--work", type=Path, required=True)

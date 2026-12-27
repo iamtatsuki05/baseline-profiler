@@ -47,9 +47,7 @@ def build(work, name, host, aligned):
 
 
 def loop_offset(program):
-    assembly = subprocess.check_output(
-        ["objdump", "-d", "--demangle", program], text=True
-    )
+    assembly = subprocess.check_output(["objdump", "-d", "--demangle", program], text=True)
     body = assembly.split("<continuous::work>:\n", 1)[1].split("\n\n", 1)[0]
     jumps = re.findall(r"\bjne\s+([0-9a-f]+)\s+<continuous::work\+", body)
     if len(jumps) != 1:
@@ -101,9 +99,7 @@ def main():
             for name in order:
                 answer, body = map(
                     int,
-                    subprocess.check_output(
-                        [work / name, "1000000"], timeout=60
-                    ).split(),
+                    subprocess.check_output([work / name, "1000000"], timeout=60).split(),
                 )
                 if answer != 128032512000085 or body <= 0:
                     raise ValueError("invalid loop output")

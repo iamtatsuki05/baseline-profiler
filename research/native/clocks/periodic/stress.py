@@ -31,9 +31,7 @@ def run(executable, directory):
                 if not ready.wait(10):
                     raise RuntimeError(f"pressure worker failed for CPU {cpu}")
             with (directory / f"load-{i + 1}.csv").open("x") as out:
-                subprocess.run(
-                    [executable, "periodic"], stdout=out, check=True, timeout=180
-                )
+                subprocess.run([executable, "periodic"], stdout=out, check=True, timeout=180)
             if not all(p.is_alive() for p in workers):
                 raise RuntimeError("worker exited early")
         finally:

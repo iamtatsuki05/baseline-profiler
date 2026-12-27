@@ -15,9 +15,7 @@ N = 10_000
 def fixture(work):
     src = work / "src"
     src.mkdir()
-    (work / "Cargo.toml").write_text(
-        '[package]\nname="many"\nversion="0.1.0"\nedition="2024"\n'
-    )
+    (work / "Cargo.toml").write_text('[package]\nname="many"\nversion="0.1.0"\nedition="2024"\n')
     with (src / "main.rs").open("w") as f:
         for i in range(1, N + 1):
             print(
@@ -44,11 +42,7 @@ def verify(file):
     profile = report["profile"]
     totals = profile["summary"]
     funcs = totals["functions"]
-    if (
-        report["status"] != "completed"
-        or totals["lost_transitions"]
-        or totals["incomplete_calls"]
-    ):
+    if report["status"] != "completed" or totals["lost_transitions"] or totals["incomplete_calls"]:
         raise ValueError("incomplete capture")
     if sum(r["recorded_count"] for r in funcs) != totals["total_calls"]:
         raise ValueError("counts do not reconcile")
@@ -59,9 +53,7 @@ def verify(file):
         if f["name"].startswith("many::step")
     ]
     if sorted(actual) != sorted(expected):
-        raise ValueError(
-            f"symbol mismatch: {len(actual)} functions, first rows {actual[:3]}"
-        )
+        raise ValueError(f"symbol mismatch: {len(actual)} functions, first rows {actual[:3]}")
     events = [e for e in profile["events"] if e["name"].startswith("many::step")]
     if len(events) != N or any(
         not e["complete"] or (e["name"], e["file"], e["line"]) != expected[i][:3]
@@ -84,9 +76,7 @@ def main(args):
     tmp = root / "times.partial"
     with tmp.open("x", newline="") as out:
         csvout = csv.writer(out, lineterminator="\n")
-        csvout.writerow(
-            ["round", "mode", "command_ns", "body_ns", "calls", "verified_sites"]
-        )
+        csvout.writerow(["round", "mode", "command_ns", "body_ns", "calls", "verified_sites"])
         for i in range(-1, args.rounds):
             order = list(programs)
             k = i % len(order)
@@ -97,9 +87,7 @@ def main(args):
                 exe = programs[mode]
                 report = root / "profile.json"
                 cmd = (
-                    ["cargo"]
-                    if exe is None
-                    else [exe, "cargo", "--output", report, "--no-system"]
+                    ["cargo"] if exe is None else [exe, "cargo", "--output", report, "--no-system"]
                 )
                 cmd += ["run", "--release", "--offline", "--locked"]
                 env = dict(os.environ, CARGO_TARGET_DIR=str(root / "target" / mode))
@@ -127,12 +115,7 @@ def main(args):
                     times[mode].append(elapsed)
             out.flush()
     tmp.rename(root / "times.csv")
-    print(
-        {
-            key: round(statistics.median(values) / 1e6, 3)
-            for key, values in times.items()
-        }
-    )
+    print({key: round(statistics.median(values) / 1e6, 3) for key, values in times.items()})
 
 
 if __name__ == "__main__":
