@@ -58,6 +58,12 @@ bun run test:workspace
 
 Keep test fixtures small and redistributable. Test missing data, invalid input, and failure paths when they affect the behavior you change. Do not turn an unavailable hardware test into a passing hardware claim.
 
+### Updating Zod
+
+Bun applies [Zod #6729](https://github.com/colinhacks/zod/pull/6729) to two comments in Zod 4.6.7. The embedded viewer, offline viewer and Pages builds fail on invalid Rollup annotations.
+
+When upgrading to a release with the fix, remove the patch and its `patchedDependencies` entry, regenerate `web/bun.lock` and run `make check-web pages`.
+
 ## Write documentation
 
 Use English for code-facing documentation. Keep `README.ja.md` and `docs/quickstart.ja.md` aligned with their English counterparts when changing the introduction or first-run steps.

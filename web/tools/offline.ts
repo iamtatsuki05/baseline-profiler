@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
+import { onwarn } from './rollup'
 
 const result = await build({
   configFile: false,
@@ -12,6 +13,7 @@ const result = await build({
     target: 'es2022',
     cssCodeSplit: false,
     rollupOptions: {
+      onwarn,
       input: resolve('src/offline.tsx'),
       output: { format: 'iife', inlineDynamicImports: true },
     },
