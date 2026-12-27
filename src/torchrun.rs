@@ -67,6 +67,9 @@ fn shutdown_signals() -> Result<[tokio::signal::unix::Signal; 4]> {
 }
 
 pub(crate) fn run(args: Args, trace: bool) -> Result<i32> {
+    if std::env::var_os("PYTHON_EXEC").is_some_and(|value| value.is_empty()) {
+        return Err("PYTHON_EXEC is empty. Unset it or name a Python interpreter.".into());
+    }
     let metadata = base_metadata(&args.options.metadata)?;
     fs::create_dir_all(&args.output_dir)?;
     let temporary = capture::scratch()?;
@@ -153,7 +156,39 @@ fn worker_identity(values: [&str; 4]) -> Result<[u64; 4]> {
     Ok(identity)
 }
 
+pub(crate) struct Worker {
+    pub label: String,
+    #[cfg(unix)]
+    signals: [tokio::signal::unix::Signal; 4],
+}
+
+#[cfg(unix)]
+impl Worker {
+    pub fn pending_shutdown(&mut self) -> Option<i32> {
+        use std::task::{Context, Waker};
+        let mut cx = Context::from_waker(Waker::noop());
+        self.signals
+            .iter_mut()
+            .zip([libc::SIGINT, libc::SIGTERM, libc::SIGHUP, libc::SIGQUIT])
+            .find_map(|(stream, signal)| stream.poll_recv(&mut cx).is_ready().then_some(signal))
+    }
+}
+
 struct Reservation(PathBuf);
+
+impl Reservation {
+    fn acquire(path: PathBuf) -> std::io::Result<Self> {
+        let mut options = fs::OpenOptions::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        options.create_new(true).write(true).open(&path)?;
+        Ok(Self(path))
+    }
+}
+
 impl Drop for Reservation {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
@@ -187,14 +222,15 @@ pub(crate) fn worker(args: WorkerArgs, trace: bool) -> Result<i32> {
     let [rank, _, _, restart] = identity;
     let stem = format!("attempt-{restart}-rank-{rank}");
     let output = config.output_dir.join(format!("{stem}.json"));
-    let reservation = config.output_dir.join(format!(".{stem}.lock"));
-    capture::private_write(&reservation, &json!({}))?;
-    let _reservation = Reservation(reservation);
     config.options.python = args.python;
-    // TorchElastic signals the whole worker process group. Keep the collector
-    // alive to save the result without delivering a second signal to Python.
-    #[cfg(unix)]
-    let _signals = shutdown_signals()?;
+    // TorchElastic signals the whole worker group. Guard the collector before
+    // reserving the output, and let Python receive its own copy of the signal.
+    let mut worker = Worker {
+        label: format!(" [rank {rank}, attempt {restart}]"),
+        #[cfg(unix)]
+        signals: shutdown_signals()?,
+    };
+    let _reservation = Reservation::acquire(config.output_dir.join(format!(".{stem}.lock")))?;
     capture::run_with_metadata(
         capture::CaptureArgs {
             options: config.options,
@@ -203,7 +239,7 @@ pub(crate) fn worker(args: WorkerArgs, trace: bool) -> Result<i32> {
         },
         trace,
         Some(metadata),
-        Some(&format!(" [rank {rank}, attempt {restart}]")),
+        Some(&mut worker),
     )
 }
 

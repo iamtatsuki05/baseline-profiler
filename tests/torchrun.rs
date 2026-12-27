@@ -365,3 +365,25 @@ time.sleep(30)
     assert_eq!(read_run(dir.path(), 0, 0)["status"], "interrupted");
     assert!(!dir.path().join("runs/.attempt-0-rank-0.lock").exists());
 }
+
+#[test]
+fn empty_python_exec_fails_before_starting_a_launcher_or_claiming_an_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_prof"))
+        .env("PYTHON_EXEC", "")
+        .current_dir(dir.path())
+        .args([
+            "torchrun",
+            "--python",
+            "must-not-start",
+            "--output-dir",
+            "runs",
+            "--",
+            "train.py",
+        ])
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("PYTHON_EXEC"));
+    assert!(!dir.path().join("runs").exists());
+}
