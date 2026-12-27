@@ -324,6 +324,47 @@ try {
     await tab.getByRole('button', { name: '＋ Import', exact: true }).click()
     assert.equal(await tab.getByRole('dialog').getByRole('combobox').inputValue(), String(target.id))
   })
+  for (const switchGroup of [false, true]) {
+    await checkImport('saved import survives refresh failure: ' + switchGroup, async (tab) => {
+      if (switchGroup) {
+        await tab.getByRole('button', { name: 'Close', exact: true }).click()
+        await tab.getByLabel('Group', { exact: true }).selectOption(String(g.id))
+        await tab.getByRole('button', { name: '＋ Import', exact: true }).click()
+        await tab.getByRole('dialog').getByRole('combobox').selectOption(String(target.id))
+      }
+      let submitted = 0
+      const name = '保存済み-refresh-failure-' + switchGroup
+      await tab.route('**/api/v2/**', async (route) => {
+        const request = route.request()
+        if (request.method() === 'POST' && request.url().endsWith('/runs')) {
+          submitted++
+          const body = request.postDataJSON()
+          assert.equal(body.project_id, p.id)
+          assert.equal(body.group_id, switchGroup ? target.id : g.id)
+          assert.equal(body.runs[0].name, name)
+          const response = await route.fetch()
+          assert.equal(response.status(), 201)
+          await route.fulfill({ response })
+        } else if (submitted && request.method() === 'GET') {
+          await route.fulfill({ status: 503, json: { error: 'Refresh unavailable' } })
+        } else {
+          await route.continue()
+        }
+      })
+      await tab.getByLabel('Run JSON').fill(JSON.stringify({ ...template, name }))
+      await tab.getByRole('button', { name: 'Register', exact: true }).click()
+      await tab.getByRole('alert').filter({ hasText: 'Request failed (503)' }).waitFor()
+      assert.equal(await tab.getByRole('dialog').count(), 0, 'committed import must close even when refresh fails')
+      assert.match(await tab.getByRole('alert').innerText(), /saved/i)
+      assert.match(await tab.getByRole('alert').innerText(), /reload/i)
+      assert.match(await tab.getByRole('alert').innerText(), /paged/)
+      assert.match(await tab.getByRole('alert').innerText(), switchGroup ? /import-destination/ : /first/)
+      assert.equal(await tab.getByRole('button', { name: 'Register', exact: true }).count(), 0)
+      assert.equal(submitted, 1)
+      assert.equal(await tab.getByLabel('Workspace project').inputValue(), String(p.id))
+      assert.equal(await tab.getByLabel('Group', { exact: true }).inputValue(), switchGroup ? String(g.id) : '0')
+    })
+  }
   await checkImport('resume complete pages around concurrent imports', async (tab) => {
     await tab.getByRole('button', { name: 'Close', exact: true }).click()
     await tab.getByLabel('Workspace project').selectOption(String(p2.id))

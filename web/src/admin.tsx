@@ -3,7 +3,7 @@ import { z } from 'zod'
 import type { ComponentChildren } from 'preact'
 import { Console } from './console'
 import { parseFile, saved } from './data'
-import type { Run, SavedRun } from './types'
+import type { SavedRun } from './types'
 import { Header } from './header'
 import { formatValue } from './console/run-values'
 import './workspace.css'
@@ -29,15 +29,15 @@ async function request(
   key: string,
   path: string,
   method = 'GET',
-  data?: unknown,
+  body?: string,
 ): Promise<unknown> {
   const response = await fetch('/api/v2/' + path, {
     method,
     headers: {
       Authorization: 'Bearer ' + key,
-      ...(data ? { 'Content-Type': 'application/json' } : {}),
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
     },
-    body: data ? JSON.stringify(data) : undefined,
+    body,
     redirect: 'error',
     cache: 'no-store',
   })
@@ -94,7 +94,8 @@ export function Admin() {
   const can = (k: string) => scopes.includes(k)
   const project = projects.find((p) => p.id === pid),
     group = groups.find((g) => g.id === gid)
-  const api = (path: string, method?: string, data?: unknown) => request(key, path, method, data)
+  const api = (path: string, method?: string, data?: unknown) =>
+    request(key, path, method, data ? JSON.stringify(data) : undefined)
   async function perform(job: () => Promise<unknown>) {
     if (busy) return
     setBusy(true)
@@ -352,45 +353,48 @@ export function Admin() {
               perform={perform}
               report={report}
               api={api}
-              registered={async (runs, groupId) => {
+              registered={async (body, groupId) => {
                 const { ids } = z
                   .object({
                     ids: z.array(z.number().int().positive()).nonempty(),
                   })
-                  .parse(
-                    await api('runs', 'POST', {
-                      project_id: pid,
-                      group_id: groupId,
-                      runs,
-                    }),
+                  .parse(await request(key, 'runs', 'POST', body))
+                try {
+                  const visibleGroup = gid ? groupId : 0
+                  const previous = visibleGroup !== gid
+                    ? await reload(key, pid, visibleGroup)
+                    : { runs: records, next_after: nextAfter }
+                  if (!previous) return
+                  const tag = version.current
+                  const after = Math.min(...ids) - 1
+                  const query =
+                    'runs?project_id=' + pid + (visibleGroup ? '&group_id=' + visibleGroup : '')
+                  const page = runPage.parse(
+                    await api(query + '&page_size=100' + (after ? '&after=' + after : '')),
                   )
-                const visibleGroup = gid ? groupId : 0
-                const previous = visibleGroup !== gid
-                  ? await reload(key, pid, visibleGroup)
-                  : { runs: records, next_after: nextAfter }
-                if (!previous) return
-                const tag = version.current
-                const after = Math.min(...ids) - 1
-                const query =
-                  'runs?project_id=' + pid + (visibleGroup ? '&group_id=' + visibleGroup : '')
-                const page = runPage.parse(
-                  await api(query + '&page_size=100' + (after ? '&after=' + after : '')),
-                )
-                if (tag !== version.current) return
-                const added = page.runs.filter((row) => ids.includes(row.id))
-                const merged = [
-                  ...previous.runs,
-                  ...added.filter((r) => !previous.runs.some((old) => old.id === r.id)),
-                ].sort((a, b) => a.id - b.id)
-                setRows(merged)
-                setTotal(page.total)
-                setNextAfter(previous.next_after ?? (
-                  merged.length < page.total ? previous.runs.at(-1)?.id ?? 0 : null
-                ))
-                setQaRunIds((current) => [
-                  ...new Set([...current, ...added.filter((r) => r.has_qa).map((r) => r.id)]),
-                ])
-                show(undefined)
+                  if (tag !== version.current) return
+                  const added = page.runs.filter((row) => ids.includes(row.id))
+                  const merged = [
+                    ...previous.runs,
+                    ...added.filter((r) => !previous.runs.some((old) => old.id === r.id)),
+                  ].sort((a, b) => a.id - b.id)
+                  setRows(merged)
+                  setTotal(page.total)
+                  setNextAfter(previous.next_after ?? (
+                    merged.length < page.total ? previous.runs.at(-1)?.id ?? 0 : null
+                  ))
+                  setQaRunIds((current) => [
+                    ...new Set([...current, ...added.filter((r) => r.has_qa).map((r) => r.id)]),
+                  ])
+                } catch (error) {
+                  const destination = groups.find((g) => g.id === groupId)?.name
+                  throw Error(
+                    `Saved to ${project?.name} / ${destination}. Reload to refresh the list. ` +
+                    `Do not import again. ${describe(error)}`,
+                  )
+                } finally {
+                  show(undefined)
+                }
               }}
             />
           ) : (
@@ -472,7 +476,7 @@ function ImportForm({
   perform: (job: () => Promise<void>) => Promise<void>
   report: (error: string) => void
   api: (path: string, method?: string, data?: unknown) => Promise<unknown>
-  registered: (runs: Run[], groupId: number) => Promise<void>
+  registered: (body: string, groupId: number) => Promise<void>
 }) {
   const [file, setFile] = useState<File>()
   const generation = useRef(0)
@@ -508,9 +512,10 @@ function ImportForm({
             if (run.evidence && bytes(run.evidence) > 4 * 1024 * 1024)
               throw Error('Evidence exceeds 4 MiB.')
           }
-          if (bytes({ project_id: projectId, group_id: group, runs }) > requestLimit)
+          const body = JSON.stringify({ project_id: projectId, group_id: group, runs })
+          if (new Blob([body]).size > requestLimit)
             throw Error('Import exceeds the server request limit of ' + requestLimit + ' bytes.')
-          await registered(runs, group)
+          await registered(body, group)
         })
       }}
     >
