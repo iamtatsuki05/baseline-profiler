@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { parseFile } from './data'
+import { asRows, parseEntries, parseLocalFile, parseFile } from './data'
 const record = {
   name: 'mixed',
   args: {},
@@ -472,5 +472,84 @@ it('validates measured spans independently of observed frames in mixed captures'
     mutate()
     expect(() => parseFile(JSON.stringify(r))).toThrow()
     Object.assign(r, JSON.parse(before))
+  }
+})
+
+it('preserves saved row identity and metadata in local files and view data', () => {
+  const rows = [7, 9].map((id) => ({
+    id,
+    project: 'Research',
+    group: 'Trials',
+    project_id: 3,
+    group_id: 4,
+    starred: true,
+    run: record,
+  }))
+  for (const input of [rows, { runs: rows }, { schema: 1, ok: true, data: rows }]) {
+    expect(asRows(parseEntries(input))).toEqual(rows)
+    expect(asRows(parseLocalFile(JSON.stringify(input)))).toEqual(rows)
+    expect(parseFile(JSON.stringify(input))).toEqual([record, record])
+  }
+})
+
+it('reserves saved IDs before assigning unique IDs to raw runs and duplicate rows', () => {
+  const first = {
+    id: 1,
+    project: 'First',
+    group: 'A',
+    starred: true,
+    run: record,
+  }
+  const duplicate = {
+    ...first,
+    project: 'Second',
+    run: { ...record, name: 'second' },
+  }
+  const last = { ...first, id: 2, project: 'Last' }
+  const entries = [record, first, duplicate, last].flatMap((value) =>
+    parseLocalFile(JSON.stringify(value)),
+  )
+  expect(asRows(entries)).toEqual([
+    { id: 3, project: 'Local', group: 'Files', run: record },
+    first,
+    { ...duplicate, id: 4 },
+    last,
+  ])
+})
+
+it('preserves profile extension fields through import and local download round trips', () => {
+  const extended = {
+    ...record,
+    profile: {
+      ...record.profile,
+      extension: { version: 2 },
+      events: record.profile.events.map((e) => ({
+        ...e,
+        extension: { count: 3 },
+      })),
+      series: record.profile.series.map((s) => ({ ...s, extension: true })),
+      sampling: { ...record.profile.sampling, extension: 'retained' },
+    },
+  }
+  expect(parseFile(JSON.stringify(extended))).toEqual([extended])
+  expect(asRows(parseLocalFile(JSON.stringify(extended)))[0].run).toEqual(extended)
+})
+
+it('rejects unknown top-level Run fields instead of sending them to the server', () => {
+  const unknown = { ...record, private_token: 'synthetic-secret' }
+  expect(() => parseFile(JSON.stringify(unknown))).toThrow()
+  expect(() => parseLocalFile(JSON.stringify(unknown))).toThrow()
+})
+
+it('rejects zero event and definition lines as the CLI does', () => {
+  for (const field of ['line', 'definition_line']) {
+    const invalid = {
+      ...record,
+      profile: {
+        ...record.profile,
+        events: [{ ...record.profile.events[0], [field]: 0 }],
+      },
+    }
+    expect(() => parseFile(JSON.stringify(invalid))).toThrow()
   }
 })
