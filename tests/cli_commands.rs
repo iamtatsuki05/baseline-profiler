@@ -139,6 +139,8 @@ fn preview_dry_run_does_not_check_permissions_or_contact_server() {
         "--json",
     ]);
     assert_eq!(v["data"]["validated"], false);
+    assert_eq!(v["data"]["method"], "POST");
+    assert_eq!(v["data"]["path"], "/api/v2/shares");
     assert_eq!(v["data"]["body"]["include_names"], true);
 }
 

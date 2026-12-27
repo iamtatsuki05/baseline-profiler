@@ -104,6 +104,8 @@ prof share revoke SHARE_ID --json
 
 `share read` uses a share token through `PROF_TOKEN` or `PROF_KEY_FILE`, not an admin key. Unset the other credential variable before changing authentication. The command calls the public snapshot endpoint. Revocation blocks future reads but cannot retract downloaded copies.
 
+`prof share preview --dry-run` prints the proposed share creation request (`POST /api/v2/shares`) without sending it. An ordinary preview only reads the selected runs and, when needed, their permissions. Only `share create` issues a link.
+
 ## Dry runs and retries
 
 All server commands accept `--dry-run`. The result contains the HTTP method, path, body, and `validated:false`. The client does not contact the server or require a credential. A dry run validates local syntax and JSON input only. It does not prove that the operation is authorized, that referenced IDs exist, or that the server accepts the body. Dry-run import output includes the submitted private data.
