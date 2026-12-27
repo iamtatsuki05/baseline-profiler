@@ -273,6 +273,10 @@ fn dispatch(
             who.workspace()?;
             let pid = id(raw)?;
             who.project(db, pid, false)?;
+            db.execute(
+                "DELETE FROM api_keys WHERE project_id=?1 AND revoked=1",
+                [pid],
+            )?;
             db.execute("DELETE FROM projects WHERE id=?1", [pid])?;
             status = 204;
             Value::Null
