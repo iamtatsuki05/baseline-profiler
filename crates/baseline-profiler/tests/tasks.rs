@@ -172,3 +172,120 @@ fn continuous_task_outcomes_cover_omitted_details() -> io::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn interleaved_recorders_preserve_span_parents_and_self_time() -> io::Result<()> {
+    let a = Recorder::continuous("a")?;
+    let b = Recorder::continuous("b")?;
+    {
+        let _outer = a.span("outer")?;
+        b.scope(|| {
+            let _inner = a.span("inner").unwrap();
+            thread::sleep(Duration::from_millis(1));
+        });
+        let _sibling = a.span("sibling")?;
+    }
+    let v = serde_json::to_value(a.finish()?)?;
+    let events = &v["profile"]["events"];
+    assert_eq!(events[1]["parent"], 0);
+    assert_eq!(events[2]["parent"], 0);
+    let outer = v["profile"]["summary"]["functions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["name"] == "outer")
+        .unwrap();
+    assert_eq!(
+        outer["self_ns"].as_u64().unwrap(),
+        events[0]["duration_ns"].as_u64().unwrap()
+            - events[1]["duration_ns"].as_u64().unwrap()
+            - events[2]["duration_ns"].as_u64().unwrap()
+    );
+    assert_eq!(
+        serde_json::to_value(b.finish()?)?["profile"]["summary"]["total_calls"],
+        0
+    );
+    Ok(())
+}
+
+#[test]
+fn interleaved_recorders_preserve_task_and_poll_parents() -> io::Result<()> {
+    let a = Recorder::new("a")?;
+    let b = Recorder::new("b")?;
+    let root = a.task("root", async {
+        b.scope(|| {
+            let _b = b.span("b span").unwrap();
+            let child = a
+                .task("child", async {
+                    track_task("grandchild", async {}).await;
+                })
+                .unwrap();
+            assert!(step(pin!(child)).is_ready());
+            drop(baseline_profiler::__private::enter(
+                "restored", "test.rs", 1,
+            ));
+        });
+        drop(baseline_profiler::__private::enter(
+            "a restored",
+            "test.rs",
+            1,
+        ));
+    })?;
+    assert!(step(pin!(root)).is_ready());
+    let v = serde_json::to_value(a.finish()?)?;
+    assert_eq!(v["profile"]["tasks"][1]["parent"], 0);
+    assert_eq!(v["profile"]["tasks"][2]["parent"], 1);
+    assert_eq!(v["profile"]["events"][1]["parent"], 0);
+    assert_eq!(v["profile"]["events"][2]["parent"], 1);
+    assert_eq!(v["profile"]["events"][3]["task_id"], 0);
+    let v = serde_json::to_value(b.finish()?)?;
+    assert_eq!(v["profile"]["events"][1]["name"], "restored");
+    assert_eq!(v["profile"]["events"][1]["parent"], 0);
+    Ok(())
+}
+
+#[test]
+fn event_limit_preserves_task_context_across_polls() -> io::Result<()> {
+    let r = Recorder::new("event limit")?;
+    for _ in 0..19_999 {
+        drop(r.span("fill")?);
+    }
+    let root = r.task("root", async {
+        track_task("child", async { track_task("grandchild", twice()).await }).await
+    })?;
+    let mut root = pin!(root);
+    assert!(step(root.as_mut()).is_pending());
+    assert!(r.span("over limit").is_err());
+    assert_eq!(step(root.as_mut()), Poll::Ready(42));
+    assert!(baseline_profiler::__private::enter("outside", "test.rs", 1).is_none());
+    let v = serde_json::to_value(r.finish()?)?;
+    assert_eq!(v["profile"]["events"].as_array().unwrap().len(), 20_000);
+    assert_eq!(v["profile"]["dropped"], 6);
+    let tasks = v["profile"]["tasks"].as_array().unwrap();
+    assert_eq!(tasks.len(), 3);
+    assert_eq!(tasks[1]["parent"], 0);
+    assert_eq!(tasks[2]["parent"], 1);
+    for task in tasks {
+        assert_eq!(task["state"], "completed");
+        assert_eq!(task["polls"], 2);
+    }
+    Ok(())
+}
+
+#[test]
+fn context_only_polls_still_reject_out_of_order_guards() -> io::Result<()> {
+    let r = Recorder::new("order at capacity")?;
+    for _ in 0..20_000 {
+        drop(r.span("fill")?);
+    }
+    let other = Recorder::new("other")?;
+    let outer = other.span("outer")?;
+    let root = r.task("root", async {
+        drop(outer);
+        assert!(r.span("invalid order").is_err());
+    })?;
+    assert!(step(pin!(root)).is_ready());
+    assert!(r.finish().is_err());
+    assert!(other.finish().is_err());
+    Ok(())
+}
