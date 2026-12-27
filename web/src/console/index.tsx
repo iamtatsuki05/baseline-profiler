@@ -79,6 +79,38 @@ function download(name: string, data: unknown) {
   a.click()
   URL.revokeObjectURL(url)
 }
+function jsonPreview(run: Run) {
+  const limit = 128 * 1024
+  let remaining = limit
+  const tooLarge = Symbol()
+  try {
+    // Stop during traversal so a large recording never needs a full preview string.
+    const text = JSON.stringify(run, (key, value: unknown) => {
+      remaining -= key.length + (typeof value === 'string' ? value.length : 1)
+      if (remaining < 0 || (Array.isArray(value) && value.length > remaining)) throw tooLarge
+      return value
+    }, 2)
+    if (text.length <= limit) return text
+  } catch (error) {
+    if (error !== tooLarge) throw error
+  }
+}
+
+function AgentJson({ run }: { run: Run }) {
+  const preview = useMemo(() => jsonPreview(run), [run])
+  return (
+    <div class="pc-json">
+      <div class="pc-row">
+        <p class="pc-dim">
+          {preview ? 'Run JSON' : 'Too large to preview'}. Downloads include captured sources.
+        </p>
+        <button onClick={() => download(`${run.name}.json`, run)}>Download JSON</button>
+      </div>
+      {preview && <pre>{preview}</pre>}
+    </div>
+  )
+}
+
 function Empty({ children }: { children: string }) {
   return <div class="pc-empty">{children}</div>
 }
@@ -1255,18 +1287,7 @@ function Inspector({
             {jumpMessage}
           </p>
         )}
-        {view === 'Agent JSON' && (
-          <div class="pc-json">
-            <div class="pc-row">
-              <p class="pc-dim">
-                The saved run, including captured sources. Review before sharing outside your
-                workspace.
-              </p>
-              <button onClick={() => download(`${run.name}.json`, run)}>Download JSON</button>
-            </div>
-            <pre>{JSON.stringify(run, null, 2)}</pre>
-          </div>
-        )}
+        {view === 'Agent JSON' && <AgentJson run={run} />}
       </section>
       {view !== 'Agent JSON' && (
         <div class="pc-detail-grid">
