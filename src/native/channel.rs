@@ -1,4 +1,4 @@
-//! Shared by the host and the standalone no_std probe. One writer owns a
+//! Shared by the host and the standalone probe. One writer owns a
 //! reservation until it publishes the timestamp. Only the runner recycles it.
 use core::sync::atomic::AtomicU64;
 
