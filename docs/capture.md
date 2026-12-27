@@ -132,8 +132,16 @@ per wrapper call, using the wrapped function's definition location.
 
 `metric` accepts a finite numeric scalar in the JSON-safe range, a stable unit,
 and a device label. A name's latest value is saved in `run.metrics` and its
-observations in `profile.series`. There are at most 63 explicit metric names;
-`wall_time_s` is reserved for measured capture duration. Arguments, locals,
+observations in `profile.series`. You can record up to 63 metric names.
+`wall_time_s` is reserved for the capture duration.
+
+Each series has its own point budget. At the limit, the recorder keeps the
+latest value and thins earlier points at a regular stride. With a budget of
+one, only the latest point remains. Check `point_limit_reached` and, when
+present, `sampling_stride` on the series. Thinning metrics leaves the event
+count in `profile.dropped` unchanged.
+
+Arguments, locals,
 environment values, request bodies and input datasets are never recorded
 implicitly. Use `from baseline_profiler import argument` and call, for example,
 `argument("workers", options.workers)` once after parsing. You can save up to
