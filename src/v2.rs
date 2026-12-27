@@ -14,6 +14,17 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
+// Force the covering expressions instead of rowid lookups that parse full payloads.
+pub(crate) const RUN_SUMMARY_QUERY: &str =
+    "SELECT r.id,m.project_id,m.group_id,p.name,g.name,m.starred,r.name,
+     CASE WHEN ?5 THEN json_extract(r.payload,'$.args') ELSE '{}' END,
+     json_extract(r.payload,'$.metrics'),json_extract(r.payload,'$.status'),
+     CASE WHEN ?5 THEN json_type(r.payload,'$.profile.qa')='object' ELSE 0 END
+     FROM run_meta m JOIN runs r INDEXED BY runs_summary ON r.id=m.run_id
+     JOIN projects p ON p.id=m.project_id JOIN groups g ON g.id=m.group_id
+     WHERE (?1 IS NULL OR m.project_id=?1) AND (?2 IS NULL OR m.project_id=?2)
+     AND (?3 IS NULL OR m.group_id=?3) AND m.run_id>?4 ORDER BY m.run_id LIMIT ?6";
+
 #[derive(Clone)]
 struct Principal {
     id: String,
@@ -408,16 +419,7 @@ fn dispatch(
                     "SELECT count(*) FROM run_meta WHERE (?1 IS NULL OR project_id=?1) AND (?2 IS NULL OR project_id=?2) AND (?3 IS NULL OR group_id=?3)",
                     params![who.project, pid, gid], |r| r.get(0),
                 )?;
-                let mut stmt = db.prepare(
-                    "SELECT r.id,m.project_id,m.group_id,p.name,g.name,m.starred,r.name,
-                     CASE WHEN ?5 THEN json_extract(r.payload,'$.args') ELSE '{}' END,
-                     json_extract(r.payload,'$.metrics'),json_extract(r.payload,'$.status'),
-                     CASE WHEN ?5 THEN json_type(r.payload,'$.profile.qa')='object' ELSE 0 END
-                     FROM run_meta m JOIN runs r ON r.id=m.run_id
-                     JOIN projects p ON p.id=m.project_id JOIN groups g ON g.id=m.group_id
-                     WHERE (?1 IS NULL OR m.project_id=?1) AND (?2 IS NULL OR m.project_id=?2)
-                     AND (?3 IS NULL OR m.group_id=?3) AND m.run_id>?4 ORDER BY m.run_id LIMIT ?6",
-                )?;
+                let mut stmt = db.prepare(RUN_SUMMARY_QUERY)?;
                 let rows = stmt
                     .query_map(
                         params![
@@ -458,15 +460,32 @@ fn dispatch(
                 };
                 json!({"runs":runs,"total":total,"next_after":next})
             } else {
-                let mut stmt=db.prepare("SELECT run_id FROM run_meta WHERE (?1 IS NULL OR project_id=?1) AND (?2 IS NULL OR project_id=?2) AND (?3 IS NULL OR group_id=?3) ORDER BY run_id")?;
-                let ids = stmt
-                    .query_map(params![who.project, pid, gid], |r| r.get::<_, i64>(0))?
-                    .collect::<Result<Vec<_>, _>>()?;
-                Value::Array(
-                    ids.into_iter()
-                        .map(|id| run_json(db, who, id))
-                        .collect::<Result<_, _>>()?,
-                )
+                let mut stmt = db.prepare(
+                    "SELECT r.id,m.project_id,m.group_id,p.name,g.name,m.starred,
+                     CASE WHEN ?4 THEN r.payload ELSE
+                     json_set(json_remove(r.payload,'$.context','$.profile','$.evidence'),'$.args',json('{}')) END
+                     FROM run_meta m JOIN runs r ON r.id=m.run_id
+                     JOIN projects p ON p.id=m.project_id JOIN groups g ON g.id=m.group_id
+                     WHERE (?1 IS NULL OR m.project_id=?1) AND (?2 IS NULL OR m.project_id=?2)
+                     AND (?3 IS NULL OR m.group_id=?3) ORDER BY m.run_id",
+                )?;
+                let rows =
+                    stmt.query_map(params![who.project, pid, gid, who.can("private")], |r| {
+                        Ok((
+                            r.get::<_, i64>(0)?,
+                            r.get::<_, i64>(1)?,
+                            r.get::<_, i64>(2)?,
+                            r.get::<_, String>(3)?,
+                            r.get::<_, String>(4)?,
+                            r.get::<_, bool>(5)?,
+                            r.get::<_, String>(6)?,
+                        ))
+                    })?;
+                Value::Array(rows.map(|row| {
+                    let (rid,pid,gid,project,group,starred,payload) = row?;
+                    let run: Value = serde_json::from_str(&payload)?;
+                    Ok(json!({"id":rid,"project_id":pid,"group_id":gid,"project":project,"group":group,"starred":starred,"run":run}))
+                }).collect::<Result<_, Error>>()?)
             }
         }
         ("GET", ["runs", raw]) => {

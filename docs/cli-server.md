@@ -158,6 +158,13 @@ They never include context, profiles or evidence. Arguments and QA availability
 require `private` scope. `GET /api/v2/runs/<id>` returns the authorized full record.
 Without `page_size`, the existing run list and export keep returning full records.
 
+Summary pages use a SQLite expression index containing names, arguments, metrics,
+status, and the QA value's type. They do not read the stored profile payload.
+The first open of an existing v2 workspace builds the index by scanning its runs.
+Later opens reuse it. Imports and payload updates maintain the index, adding write
+cost and storage for those summary fields. Stored records and the schema version
+remain unchanged.
+
 The workspace loads 50 summaries at a time. **Load more runs** adds the next page.
 Search, comparison and sharing operate on loaded runs. Opening Profile, System
 or QA loads that run's authorized details on demand. The viewer reuses only the active run's details
