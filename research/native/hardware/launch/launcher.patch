@@ -1,0 +1,50 @@
+--- a/src/native/mod.rs
++++ b/src/native/mod.rs
+@@ -325,18 +325,35 @@
+     let monitor = (opts["system"] == true).then(|| crate::monitor::start(child.id(), start));
+     let done = std::sync::atomic::AtomicBool::new(false);
+     let (status, duration, recording, resolver) = std::thread::scope(|scope| {
+-        let reader = scope.spawn(|| channel.collect(origin, limit, &done));
+-        let symbols = scope.spawn(|| symbols::Resolver::new(binary).map_err(|err| err.to_string()));
+-        let status = child.wait();
+-        let duration = start.elapsed().as_nanos() as u64;
+-        done.store(true, std::sync::atomic::Ordering::Release);
+-        reader.thread().unpark();
+-        (
+-            status,
+-            duration,
+-            reader.join().unwrap(),
+-            symbols.join().unwrap(),
+-        )
++        let read = || channel.collect(origin, limit, &done);
++        let resolve = || symbols::Resolver::new(binary).map_err(|err| err.to_string());
++        let mut wait = |reader: &std::thread::Thread| {
++            let status = child.wait();
++            let duration = start.elapsed().as_nanos() as u64;
++            done.store(true, std::sync::atomic::Ordering::Release);
++            reader.unpark();
++            (status, duration)
++        };
++        // On small Linux allocations with the monitor running, handing off the
++        // exit wait lets the existing thread drain the hot queue.
++        if cfg!(all(target_os = "linux", target_arch = "x86_64")) && monitor.is_some() {
++            let reader = std::thread::current();
++            let waiter = scope.spawn(move || wait(&reader));
++            let symbols = scope.spawn(resolve);
++            let recording = read();
++            let (status, duration) = waiter.join().unwrap();
++            (status, duration, recording, symbols.join().unwrap())
++        } else {
++            let reader = scope.spawn(read);
++            let symbols = scope.spawn(resolve);
++            let (status, duration) = wait(reader.thread());
++            (
++                status,
++                duration,
++                reader.join().unwrap(),
++                symbols.join().unwrap(),
++            )
++        }
+     });
+     let code = exit(status?);
+     let series = monitor.map(|m| m.finish()).unwrap_or_default();

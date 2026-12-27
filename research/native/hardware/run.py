@@ -50,8 +50,12 @@ def verify(path, crate, counts, system):
         or totals["incomplete_calls"]
     ):
         raise ValueError("lost or incomplete recording")
-    if any(s["points"] for s in profile["series"]) != system:
+    series = profile["series"]
+    if bool(series) != system or any(not s["points"] for s in series):
         raise ValueError("unexpected monitor state")
+    first = [s["points"][0][0] for s in series]
+    if any(not 0 <= t <= profile["duration_ns"] for t in first):
+        raise ValueError("invalid monitor time")
     fns = totals["functions"]
     if sum(f["recorded_count"] for f in fns) != totals["total_calls"]:
         raise ValueError("function counts do not reconcile")
@@ -89,7 +93,13 @@ def verify(path, crate, counts, system):
     return [
         totals[k]
         for k in ["total_calls", "threads", "lost_transitions", "incomplete_calls"]
-    ] + [run["metrics"]["native_queue_wait_ns"], len(events)]
+    ] + [
+        run["metrics"]["native_queue_wait_ns"],
+        len(events),
+        len(series),
+        min(first, default=""),
+        max(first, default=""),
+    ]
 
 
 def measure(args):
@@ -119,6 +129,9 @@ def measure(args):
                 "incomplete",
                 "wait_ns",
                 "visible",
+                "series",
+                "first_ns",
+                "last_first_ns",
             ]
         )
         for case in args.cases:
@@ -163,7 +176,7 @@ def measure(args):
                     value, body = map(int, p.stdout.split())
                     if value != expected or body <= 0:
                         raise ValueError("workload result changed")
-                    info = [""] * 6
+                    info = [""] * 9
                     if exe:
                         info = verify(report, crate, counts, args.system)
                         report.unlink()

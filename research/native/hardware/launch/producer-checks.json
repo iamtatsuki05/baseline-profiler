@@ -1,0 +1,23 @@
+{
+  "objects": {
+    "baseline.o": "725680e80057b55dfe7c05250fd981c0f7fb81222e73f2c78d718e71a60ba463",
+    "revised.o": "725680e80057b55dfe7c05250fd981c0f7fb81222e73f2c78d718e71a60ba463",
+    "one_load.o": "6cdd4edf88a192075efacaa2d2c4acb8d1b318f618cf6385696f4b5116bae90d"
+  },
+  "loop_mod32": {
+    "standard-plain": 0,
+    "standard-baseline": 0,
+    "standard-revised": 0,
+    "standard-one_load": 16,
+    "default-plain": 0,
+    "default-baseline": 0,
+    "default-revised": 0,
+    "default-one_load": 16,
+    "repeated-plain": 0,
+    "repeated-baseline": 0,
+    "repeated-revised": 0,
+    "repeated-one_load": 16
+  },
+  "linux_publication_races": 16384,
+  "mac_publication_races": 16384
+}

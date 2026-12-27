@@ -1,0 +1,22 @@
+--- a/src/native/mod.rs
++++ b/src/native/mod.rs
+@@ -325,8 +325,17 @@
+     let monitor = (opts["system"] == true).then(|| crate::monitor::start(child.id(), start));
+     let done = std::sync::atomic::AtomicBool::new(false);
+     let (status, duration, recording, resolver) = std::thread::scope(|scope| {
+-        let reader = scope.spawn(|| channel.collect(origin, limit, &done));
+-        let symbols = scope.spawn(|| symbols::Resolver::new(binary).map_err(|err| err.to_string()));
++        let read = || channel.collect(origin, limit, &done);
++        let resolve = || symbols::Resolver::new(binary).map_err(|err| err.to_string());
++        // Start the monitor at the same point. Launching the resolver next
++        // shortened monitored runs on a two-core Linux allocation.
++        let (reader, symbols) =
++            if cfg!(all(target_os = "linux", target_arch = "x86_64")) && monitor.is_some() {
++                let symbols = scope.spawn(resolve);
++                (scope.spawn(read), symbols)
++            } else {
++                (scope.spawn(read), scope.spawn(resolve))
++            };
+         let status = child.wait();
+         let duration = start.elapsed().as_nanos() as u64;
+         done.store(true, std::sync::atomic::Ordering::Release);

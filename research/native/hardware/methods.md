@@ -26,6 +26,8 @@ python3 "$lab/summary.py" "$work/release/times.csv"
 python3 "$lab/summary.py" "$work/monitor/times.csv"
 ```
 
+For the direct comparison after both Mac changes, build revision 1b844c5 in place of a171f9a. Use `--candidate "release=$work/1b844c5/target/release/prof" --rounds 30` and `--cases loop` for each monitor setting. Run the monitored comparison first.
+
 ### Linux x86-64
 
 These two [research patches](lab) are alternatives built separately on 4960758. The owners version reserves queues for the first five threads. The timespec version sends seconds and nanoseconds separately and multiplies on the reader. The extra 64-bit word in each of 262,144 slots adds 2 MiB to the mapping (about 6 to 8 MiB) and increases reader and writer traffic. Both builds timestamp every entry and return and have their own queue identifiers.

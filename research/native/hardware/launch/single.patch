@@ -1,0 +1,158 @@
+--- a/src/native/probe.rs
++++ b/src/native/probe.rs
+@@ -3,17 +3,15 @@
+ use core::{
+     ffi::c_void,
+     ptr,
+-    sync::atomic::{AtomicPtr, AtomicU8, Ordering},
++    sync::atomic::{AtomicPtr, Ordering},
+ };
+
+ mod channel;
+ mod scale;
+ use channel::{ACTIVE, BYTES, CAPACITY, FAILED, Log, READY};
+-const OFF: u8 = 0;
+-const INITIALIZING: u8 = 1;
+-const RUNNING: u8 = 2;
+-const STOPPED: u8 = 3;
+-static STATE: AtomicU8 = AtomicU8::new(OFF);
++// Mappings are page-aligned, so these addresses cannot denote a Log.
++const INITIALIZING: *mut Log = ptr::without_provenance_mut(1);
++const STOPPED: *mut Log = ptr::without_provenance_mut(2);
+ static LOG: AtomicPtr<Log> = AtomicPtr::new(ptr::null_mut());
+
+ #[cfg(target_arch = "aarch64")]
+@@ -48,11 +46,15 @@
+
+ #[inline(always)]
+ fn record<const EXIT: bool>(pc: u64) {
+-    if STATE.load(Ordering::Acquire) != RUNNING && !initialize() {
+-        return;
+-    }
+-    // RUNNING publishes the page-aligned mapping, kept until process teardown.
+-    let log = unsafe { &*LOG.load(Ordering::Relaxed) };
++    let mut raw = LOG.load(Ordering::Acquire);
++    if raw.addr() <= STOPPED.addr() {
++        raw = initialize();
++        if raw.is_null() {
++            return;
++        }
++    }
++    // The acquire observes the published mapping, kept until process teardown.
++    let log = unsafe { &*raw };
+     // Timestamp an exit before queue backpressure can extend the function.
+     // Entries are timestamped after waiting, just before returning to user code.
+     let exit_stamp = if EXIT {
+@@ -155,7 +157,7 @@
+
+ #[cold]
+ fn fail(log: &Log) {
+-    STATE.store(STOPPED, Ordering::Release);
++    LOG.store(STOPPED, Ordering::Release);
+     log.state.store(FAILED, Ordering::Release);
+ }
+
+@@ -187,7 +189,7 @@
+     let mut since = start;
+     while index >= previous + CAPACITY as u64 {
+         if log.state.load(Ordering::Acquire) != ACTIVE {
+-            STATE.store(STOPPED, Ordering::Release);
++            LOG.store(STOPPED, Ordering::Release);
+             return false;
+         }
+         platform::yield_cpu();
+@@ -222,25 +224,39 @@
+
+ #[cold]
+ #[cfg_attr(all(target_os = "linux", target_arch = "x86_64"), inline(never))]
+-fn initialize() -> bool {
+-    match STATE.compare_exchange(OFF, INITIALIZING, Ordering::AcqRel, Ordering::Acquire) {
++fn initialize() -> *mut Log {
++    match LOG.compare_exchange(
++        ptr::null_mut(),
++        INITIALIZING,
++        Ordering::AcqRel,
++        Ordering::Acquire,
++    ) {
+         Ok(_) => (),
+-        Err(INITIALIZING) => {
++        Err(raw) if raw == INITIALIZING => {
+             // A reentrant hook cannot wait for itself. Reject a partial start
+             // instead of pairing a missing entry with another function's exit.
+-            return STATE.compare_exchange(
++            return match LOG.compare_exchange(
+                 INITIALIZING,
+                 STOPPED,
+                 Ordering::AcqRel,
+                 Ordering::Acquire,
+-            ) == Err(RUNNING);
+-        }
+-        Err(state) => return state == RUNNING,
++            ) {
++                Err(raw) if raw.addr() > STOPPED.addr() => raw,
++                _ => ptr::null_mut(),
++            };
++        }
++        Err(raw) => {
++            return if raw.addr() > STOPPED.addr() {
++                raw
++            } else {
++                ptr::null_mut()
++            };
++        }
+     }
+     let raw = platform::map();
+     if raw.is_null() {
+-        STATE.store(STOPPED, Ordering::Release);
+-        return false;
++        LOG.store(STOPPED, Ordering::Release);
++        return ptr::null_mut();
+     }
+     let log = unsafe { &*raw };
+     if log
+@@ -248,12 +264,12 @@
+         .compare_exchange(READY, ACTIVE, Ordering::AcqRel, Ordering::Relaxed)
+         .is_err()
+     {
+-        STATE.store(STOPPED, Ordering::Release);
+-        return false;
++        LOG.store(STOPPED, Ordering::Release);
++        return ptr::null_mut();
+     }
+     let Some((numerator, denominator)) = platform::timebase() else {
+         fail(log);
+-        return false;
++        return ptr::null_mut();
+     };
+     log.numerator.store(numerator, Ordering::Relaxed);
+     log.denominator.store(denominator, Ordering::Relaxed);
+@@ -263,15 +279,14 @@
+         all(target_os = "macos", target_arch = "aarch64")
+     ))]
+     log.primary.store(platform::thread(), Ordering::Relaxed);
+-    LOG.store(raw, Ordering::Relaxed);
+-    if STATE
+-        .compare_exchange(INITIALIZING, RUNNING, Ordering::Release, Ordering::Relaxed)
++    if LOG
++        .compare_exchange(INITIALIZING, raw, Ordering::Release, Ordering::Relaxed)
+         .is_err()
+     {
+         fail(log);
+-        return false;
+-    }
+-    true
++        return ptr::null_mut();
++    }
++    raw
+ }
+
+ #[cfg(unix)]
+@@ -308,7 +323,7 @@
+         unsafe { pthread_self() as u64 }
+     }
+     extern "C" fn after_fork() {
+-        STATE.store(STOPPED, Ordering::Relaxed);
++        LOG.store(STOPPED, Ordering::Relaxed);
+     }
+     pub fn map() -> *mut Log {
+         let path = unsafe { getenv(c"PROF_NATIVE_LOG".as_ptr()) };
