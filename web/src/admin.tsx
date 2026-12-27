@@ -3,7 +3,7 @@ import { z } from 'zod'
 import type { ComponentChildren } from 'preact'
 import { Console } from './console'
 import { parseFile, saved } from './data'
-import type { SavedRun } from './types'
+import type { Run, SavedRun } from './types'
 import { Header } from './header'
 import { formatValue } from './console/run-values'
 import './workspace.css'
@@ -95,7 +95,7 @@ export function Admin() {
   const project = projects.find((p) => p.id === pid),
     group = groups.find((g) => g.id === gid)
   const api = (path: string, method?: string, data?: unknown) => request(key, path, method, data)
-  async function perform(job: () => Promise<void>) {
+  async function perform(job: () => Promise<unknown>) {
     if (busy) return
     setBusy(true)
     report('')
@@ -129,17 +129,20 @@ export function Admin() {
     setTotal(page.total)
     setNextAfter(page.next_after)
     setQaRunIds(page.runs.filter((r) => r.has_qa).map((r) => r.id))
+    return page
   }
   async function loadMore() {
     if (nextAfter === null) return
     const tag = version.current
     const query = 'runs?project_id=' + pid + (gid ? '&group_id=' + gid : '')
-    const page = runPage.parse(await api(query + '&page_size=50&after=' + nextAfter))
+    const page = runPage.parse(await api(query + '&page_size=50' + (nextAfter ? '&after=' + nextAfter : '')))
     if (tag !== version.current) return
-    setRows((rows) => [...rows, ...page.runs.filter((r) => !rows.some((old) => old.id === r.id))])
+    setRows((rows) =>
+      [...rows, ...page.runs.filter((r) => !rows.some((old) => old.id === r.id))].sort((a, b) => a.id - b.id),
+    )
     setTotal(page.total)
     setNextAfter(page.next_after)
-    setQaRunIds((ids) => [...ids, ...page.runs.filter((r) => r.has_qa).map((r) => r.id)])
+    setQaRunIds((ids) => [...new Set([...ids, ...page.runs.filter((r) => r.has_qa).map((r) => r.id)])])
   }
   function open(state: DialogState) {
     report('')
@@ -341,60 +344,55 @@ export function Admin() {
               ))}
             </>
           ) : dialog.kind === 'import' ? (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault()
-                const data = new FormData(e.currentTarget)
-                void perform(async () => {
-                  const id = Number(data.get('group'))
-                  const runs = parseFile(String(data.get('json')))
-                  await api('runs', 'POST', { project_id: pid, group_id: id, runs })
-                  show(undefined)
-                  await reload(key, pid, id)
-                })
+            <ImportForm
+              groups={groups}
+              groupId={gid}
+              projectId={pid}
+              busy={busy}
+              perform={perform}
+              report={report}
+              api={api}
+              registered={async (runs, groupId) => {
+                const { ids } = z
+                  .object({
+                    ids: z.array(z.number().int().positive()).nonempty(),
+                  })
+                  .parse(
+                    await api('runs', 'POST', {
+                      project_id: pid,
+                      group_id: groupId,
+                      runs,
+                    }),
+                  )
+                const visibleGroup = gid ? groupId : 0
+                const previous = visibleGroup !== gid
+                  ? await reload(key, pid, visibleGroup)
+                  : { runs: records, next_after: nextAfter }
+                if (!previous) return
+                const tag = version.current
+                const after = Math.min(...ids) - 1
+                const query =
+                  'runs?project_id=' + pid + (visibleGroup ? '&group_id=' + visibleGroup : '')
+                const page = runPage.parse(
+                  await api(query + '&page_size=100' + (after ? '&after=' + after : '')),
+                )
+                if (tag !== version.current) return
+                const added = page.runs.filter((row) => ids.includes(row.id))
+                const merged = [
+                  ...previous.runs,
+                  ...added.filter((r) => !previous.runs.some((old) => old.id === r.id)),
+                ].sort((a, b) => a.id - b.id)
+                setRows(merged)
+                setTotal(page.total)
+                setNextAfter(previous.next_after ?? (
+                  merged.length < page.total ? previous.runs.at(-1)?.id ?? 0 : null
+                ))
+                setQaRunIds((current) => [
+                  ...new Set([...current, ...added.filter((r) => r.has_qa).map((r) => r.id)]),
+                ])
+                show(undefined)
               }}
-            >
-              <h2>Import runs</h2>
-              <label>
-                Group
-                <select name="group" required>
-                  {groups.map((g) => (
-                    <option key={g.id} value={g.id} selected={g.id === gid}>
-                      {g.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <input
-                aria-label="Choose JSON"
-                type="file"
-                accept=".json"
-                onChange={async (e) => {
-                  const input = e.currentTarget,
-                    file = input.files?.[0]
-                  if (!file) return
-                  const box = input.form?.querySelector('textarea')
-                  if (!box) return
-                  box.value = ''
-                  if (file.size > 16 * 1024 * 1024) {
-                    report('File exceeds 16 MiB.')
-                    return
-                  }
-                  box.value = await file.text()
-                }}
-              />
-              <textarea
-                name="json"
-                aria-label="Run JSON"
-                placeholder="Paste Run JSON or select a file"
-                rows={9}
-                required
-              />
-              <p>Files may include source text. Review them before storing them on the server.</p>
-              <button class="primary" disabled={busy}>
-                Register
-              </button>
-            </form>
+            />
           ) : (
             <form
               onSubmit={(e) => {
@@ -457,6 +455,125 @@ export function Admin() {
     </>
   )
 }
+function ImportForm({
+  groups,
+  groupId,
+  projectId,
+  busy,
+  perform,
+  report,
+  api,
+  registered,
+}: {
+  groups: Entity[]
+  groupId: number
+  projectId: number
+  busy: boolean
+  perform: (job: () => Promise<void>) => Promise<void>
+  report: (error: string) => void
+  api: (path: string, method?: string, data?: unknown) => Promise<unknown>
+  registered: (runs: Run[], groupId: number) => Promise<void>
+}) {
+  const [file, setFile] = useState<File>()
+  const generation = useRef(0)
+  const box = useRef<HTMLTextAreaElement>(null)
+  const picker = useRef<HTMLInputElement>(null)
+  useEffect(
+    () => () => {
+      generation.current++
+    },
+    [],
+  )
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault()
+        const data = new FormData(e.currentTarget)
+        const group = Number(data.get('group'))
+        const pasted = String(data.get('json'))
+        generation.current++
+        void perform(async () => {
+          const { max_profile_bytes: profileLimit } = z
+            .object({ max_profile_bytes: z.number().int().positive() })
+            .parse(await api('capabilities'))
+          const requestLimit = Math.max(16 * 1024 * 1024, profileLimit + 1024 * 1024)
+          if (file && file.size > requestLimit)
+            throw Error('File exceeds the server request limit of ' + requestLimit + ' bytes.')
+          const runs = parseFile(file ? await file.text() : pasted)
+          if (runs.length > 100) throw Error('Import accepts at most 100 runs.')
+          const bytes = (value: unknown) => new Blob([JSON.stringify(value)]).size
+          for (const run of runs) {
+            if (run.profile && bytes(run.profile) > profileLimit)
+              throw Error('Profile exceeds the server limit of ' + profileLimit + ' bytes.')
+            if (run.evidence && bytes(run.evidence) > 4 * 1024 * 1024)
+              throw Error('Evidence exceeds 4 MiB.')
+          }
+          if (bytes({ project_id: projectId, group_id: group, runs }) > requestLimit)
+            throw Error('Import exceeds the server request limit of ' + requestLimit + ' bytes.')
+          await registered(runs, group)
+        })
+      }}
+    >
+      <h2>Import runs</h2>
+      <label>
+        Group
+        <select name="group" required disabled={busy}>
+          {groups.map((g) => (
+            <option key={g.id} value={g.id} selected={g.id === groupId}>
+              {g.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <input
+        ref={picker}
+        aria-label="Choose JSON"
+        type="file"
+        accept=".json"
+        disabled={busy}
+        onChange={async (e) => {
+          const selected = e.currentTarget.files?.[0]
+          const tag = ++generation.current
+          setFile(selected)
+          report('')
+          if (box.current) box.current.value = ''
+          if (!selected || selected.size > 256 * 1024) return
+          try {
+            const text = await selected.text()
+            if (tag === generation.current && box.current) box.current.value = text
+          } catch (error) {
+            if (tag === generation.current) report(describe(error))
+          }
+        }}
+      />
+      {file && file.size > 256 * 1024 && (
+        <p>
+          {file.name} ({file.size.toLocaleString()} bytes). Read when registering.
+        </p>
+      )}
+      <textarea
+        ref={box}
+        name="json"
+        aria-label="Run JSON"
+        placeholder="Paste Run JSON or select a file"
+        rows={9}
+        required={!file}
+        disabled={busy}
+        onInput={() => {
+          generation.current++
+          setFile(undefined)
+          if (picker.current) picker.current.value = ''
+          report('')
+        }}
+      />
+      <p>Files may include source text. Review them before storing them on the server.</p>
+      <button class="primary" disabled={busy}>
+        Register
+      </button>
+    </form>
+  )
+}
+
 function Share({
   rows,
   issue,
