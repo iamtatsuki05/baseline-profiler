@@ -46,12 +46,14 @@ Install the documentation dependencies once in `.venv-docs`. Repeat `make check`
 - Web checks run Oxlint, strict TypeScript and Prettier. Use `make format-web`, `make format-python` or `make format-rust` to format one area.
 - Rust checks run rustfmt and Clippy with warnings denied. Standalone research sources also pass through rustfmt.
 
-CI separately checks shell scripts with ShellCheck, exercises research fixtures, and tests the CLI and browser together on Linux and Windows. To run the browser suites locally after `make check`, build the debug CLI and install Chromium if needed.
+CI runs `make lint-ci` with actionlint and ShellCheck. Install both tools to check workflow and shell changes locally. GitHub Actions caches Rust dependencies separately on Linux and Windows. Pull requests can restore these caches. Only successful jobs on pushes to `main` can save them.
+
+CI also exercises the research fixtures and runs browser tests against the CLI on Linux and Windows. To run the browser suites locally after `make check`, build the debug CLI and install the Chromium headless shell if needed.
 
 ```sh
 cargo build --locked
 cd web
-bunx playwright install chromium
+bunx playwright install --only-shell chromium
 bun run browser
 bun run test:workspace
 ```
