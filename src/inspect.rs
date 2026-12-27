@@ -106,6 +106,7 @@ struct Profile {
     task_summary: Option<TaskCounts>,
     sources: BTreeMap<String, String>,
     series: Vec<Series>,
+    gpu_observation: Option<crate::monitor::GpuObservation>,
     dropped: u64,
 }
 
@@ -342,6 +343,14 @@ fn validate(profile: &Profile) -> Result<()> {
                 return Err("event lies outside its task".into());
             }
         }
+    }
+    if let Some(gpu) = &profile.gpu_observation
+        && (gpu.error_count > MAX_SAFE_INTEGER
+            || gpu
+                .last_success_ns
+                .is_some_and(|t| t > profile.duration_ns || t > MAX_SAFE_INTEGER))
+    {
+        return Err("invalid GPU observation timestamp or count".into());
     }
     for series in &profile.series {
         if series.name.len() > 4096
@@ -711,6 +720,9 @@ fn report(command: &InspectCommand, profile: &Profile) -> Result<Value> {
         }
         InspectCommand::System { limit, .. } => {
             let mut out = base(profile, "system");
+            if let Some(observation) = &profile.gpu_observation {
+                out["gpu_observation"] = json!(observation);
+            }
             out["total_series"] = json!(profile.series.len());
             out["truncated"] = json!(profile.series.len() > *limit as usize);
             out["series"] = json!(profile.series.iter().take(*limit as usize).map(|s| {
@@ -1054,6 +1066,27 @@ mod tests {
         assert_eq!(out["rows"][0]["name"], "inner");
         assert_eq!(out["rows"][0]["recorded_count"], 2);
     }
+    #[test]
+    fn system_reports_gpu_failure_without_series_and_rejects_future_success() {
+        let mut value = fixture();
+        value["profile"]["series"] = json!([]);
+        value["profile"]["gpu_observation"] =
+            json!({"status":"retrying", "error_count":2, "reason":"timeout"});
+        let p = profile(value.clone()).unwrap();
+        let out = report(
+            &InspectCommand::System {
+                input: input(),
+                limit: 50,
+            },
+            &p,
+        )
+        .unwrap();
+        assert_eq!(out["gpu_observation"], value["profile"]["gpu_observation"]);
+        assert_eq!(out["total_series"], 0);
+        value["profile"]["gpu_observation"]["last_success_ns"] = json!(101);
+        assert!(profile(value).is_err());
+    }
+
     #[test]
     fn calls_filter_and_system_summary() {
         let p = profile(fixture()).unwrap();

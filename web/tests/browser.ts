@@ -233,6 +233,7 @@ try {
       schema: 1, mode: 'trace', duration_ns: 5_000_000, dropped: 0, sources: {},
       events: [{ id: 1, name: 'spike', file: 'worker.rs', line: 2, thread: 1,
         parent: null, start_ns: 2500000, duration_ns: 500, complete: true }],
+      gpu_observation: { status: 'retrying', reason: 'timeout', last_success_ns: 4999900, error_count: 2 },
       series: [{ name: 'Utilization', device: 'gpu:0', unit: '%', points,
         sampling_stride: 2, point_limit_reached: true }],
     },
@@ -243,6 +244,8 @@ try {
   await workspace.getByRole('button', { name: /System/ }).click()
   const cursor = local.getByRole('slider', { name: 'Utilization sample' })
   await cursor.waitFor()
+  await local.getByRole('status').filter({ hasText: 'GPU · retrying (timeout)' }).waitFor()
+  assert((await local.locator('.pc-gpu-health').innerText()).includes('2 failed queries'))
   assert.equal(await local.locator('.pc-system circle').count(), 1)
   await local.getByText(/stride 2/).waitFor()
   await cursor.press('End')

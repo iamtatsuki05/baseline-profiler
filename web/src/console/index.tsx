@@ -1378,13 +1378,27 @@ function Inspector({
   )
 }
 function System({ profile, onJump }: { profile: Profile; onJump: (time: number) => void }) {
-  if (!profile.series.length)
-    return <Empty>No system samples were captured. This run contains event timing only.</Empty>
+  const gpu = profile.gpu_observation
   return (
     <div class="pc-system">
+      {gpu && (
+        <p class="pc-dim pc-gpu-health" role="status">
+          GPU · {gpu.status}
+          {gpu.reason ? ` (${gpu.reason.replaceAll('_', ' ')})` : ''}
+          {' · '}Last reading {gpu.last_success_ns === undefined ? '—' : duration(gpu.last_success_ns)}
+          {' · '}{gpu.error_count} failed {gpu.error_count === 1 ? 'query' : 'queries'}
+        </p>
+      )}
+      {!profile.series.length && <Empty>No system samples were captured.</Empty>}
       {profile.series.map((series, index) => (
-        <SystemChart key={index} series={series} durationNs={profile.duration_ns}
-          color={colors[index % colors.length]!} onJump={onJump} format={number} />
+        <SystemChart
+          key={index}
+          series={series}
+          durationNs={profile.duration_ns}
+          color={colors[index % colors.length]!}
+          onJump={onJump}
+          format={number}
+        />
       ))}
     </div>
   )

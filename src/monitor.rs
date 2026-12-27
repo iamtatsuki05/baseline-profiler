@@ -1,5 +1,6 @@
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -18,9 +19,226 @@ struct Samples {
 }
 type Series = BTreeMap<(String, String, String), Samples>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GpuStatus {
+    Available,
+    Retrying,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GpuFailure {
+    MissingTool,
+    PermissionDenied,
+    QueryFailed,
+    Timeout,
+    InvalidOutput,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GpuObservation {
+    pub status: GpuStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_success_ns: Option<u64>,
+    pub error_count: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<GpuFailure>,
+}
+
+#[derive(Clone, Copy)]
+struct GpuCheckpoint {
+    time: u64,
+    status: GpuStatus,
+    error_count: u64,
+    reason: Option<GpuFailure>,
+}
+
+#[derive(Default)]
+struct GpuHistory {
+    checkpoints: VecDeque<GpuCheckpoint>,
+    preceding: Option<GpuCheckpoint>,
+}
+
+impl GpuHistory {
+    #[cfg(any(target_os = "linux", test))]
+    fn record(&mut self, time: u64, observation: &GpuObservation) {
+        if self.checkpoints.back().is_some_and(|last| {
+            last.status == observation.status
+                && last.error_count == observation.error_count
+                && last.reason == observation.reason
+        }) {
+            return;
+        }
+        if self.checkpoints.len() == MAX_POINTS {
+            self.preceding = self.checkpoints.pop_front();
+        }
+        self.checkpoints.push_back(GpuCheckpoint {
+            time,
+            status: observation.status,
+            error_count: observation.error_count,
+            reason: observation.reason,
+        });
+    }
+
+    fn within(&self, offset: u64, duration: u64) -> Option<GpuObservation> {
+        let end = offset.checked_add(duration)?;
+        // A discarded boundary cannot be reconstructed from newer observations.
+        if self
+            .preceding
+            .is_some_and(|p| p.time > end || (offset != 0 && p.time >= offset))
+        {
+            return None;
+        }
+        let before = if offset == 0 {
+            0
+        } else {
+            self.checkpoints
+                .iter()
+                .rev()
+                .find(|p| p.time < offset)
+                .copied()
+                .or(self.preceding)
+                .map_or(0, |p| p.error_count)
+        };
+        let last = self
+            .checkpoints
+            .iter()
+            .rev()
+            .find(|p| p.time <= end)
+            .copied()
+            .or(self.preceding)?;
+        Some(GpuObservation {
+            status: last.status,
+            last_success_ns: None,
+            error_count: last.error_count - before,
+            reason: last.reason,
+        })
+    }
+}
+
+#[derive(Default)]
+pub struct MonitorOutput {
+    pub series: Vec<Value>,
+    pub gpu_observation: Option<GpuObservation>,
+    gpu_history: GpuHistory,
+}
+
+impl MonitorOutput {
+    pub fn align(&mut self, offset: u64, duration: u64) {
+        for series in &mut self.series {
+            if let Some(points) = series["points"].as_array_mut() {
+                points.retain_mut(|point| {
+                    let Some(t) = point[0].as_u64().and_then(|t| t.checked_sub(offset)) else {
+                        return false;
+                    };
+                    if t > duration {
+                        return false;
+                    }
+                    point[0] = json!(t);
+                    true
+                });
+            }
+        }
+        self.series
+            .retain(|s| s["points"].as_array().is_some_and(|p| !p.is_empty()));
+        self.gpu_observation = self.gpu_history.within(offset, duration);
+        if let Some(observation) = &mut self.gpu_observation {
+            observation.last_success_ns = self
+                .series
+                .iter()
+                .filter(|s| s["device"].as_str().is_some_and(|d| d.starts_with("gpu:")))
+                .filter_map(|s| s["points"].as_array()?.last()?[0].as_u64())
+                .max();
+        }
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+struct GpuPoll {
+    observation: GpuObservation,
+    next: Duration,
+    failures: u32,
+    history: GpuHistory,
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl GpuPoll {
+    fn new() -> Self {
+        Self {
+            observation: GpuObservation {
+                status: GpuStatus::Retrying,
+                last_success_ns: None,
+                error_count: 0,
+                reason: None,
+            },
+            next: Duration::ZERO,
+            failures: 0,
+            history: GpuHistory::default(),
+        }
+    }
+
+    fn due(&self, elapsed: Duration) -> bool {
+        !matches!(self.observation.status, GpuStatus::Unavailable) && elapsed >= self.next
+    }
+
+    fn observe(
+        &mut self,
+        series: &mut Series,
+        elapsed: Duration,
+        result: Result<String, GpuFailure>,
+    ) {
+        let result = result.and_then(|csv| {
+            let samples = parse_nvidia(&csv);
+            if samples.is_empty() {
+                return Err(GpuFailure::InvalidOutput);
+            }
+            let time = elapsed.as_nanos().min(u64::MAX as u128) as u64;
+            for (name, unit, device, value) in samples {
+                push(series, name, unit, &device, time, value);
+            }
+            Ok(())
+        });
+        self.record(elapsed, result);
+    }
+
+    fn record(&mut self, elapsed: Duration, result: Result<(), GpuFailure>) {
+        match result {
+            Ok(()) => {
+                self.observation.status = GpuStatus::Available;
+                self.observation.reason = None;
+                self.observation.last_success_ns =
+                    Some(elapsed.as_nanos().min(u64::MAX as u128) as u64);
+                self.failures = 0;
+                self.next = elapsed;
+            }
+            Err(reason) => {
+                self.observation.error_count = self.observation.error_count.saturating_add(1);
+                self.observation.reason = Some(reason);
+                self.observation.status = if matches!(
+                    reason,
+                    GpuFailure::MissingTool | GpuFailure::PermissionDenied
+                ) {
+                    GpuStatus::Unavailable
+                } else {
+                    GpuStatus::Retrying
+                };
+                self.failures = self.failures.saturating_add(1);
+                self.next = elapsed
+                    + Duration::from_secs((1u64 << self.failures.min(6).saturating_sub(1)).min(30));
+            }
+        }
+        self.history.record(
+            elapsed.as_nanos().min(u64::MAX as u128) as u64,
+            &self.observation,
+        );
+    }
+}
+
 pub struct MonitorHandle {
     stop: Sender<()>,
-    worker: Option<JoinHandle<Vec<Value>>>,
+    worker: Option<JoinHandle<MonitorOutput>>,
 }
 
 pub fn start(pid: u32, origin: Instant) -> MonitorHandle {
@@ -32,7 +250,11 @@ pub fn start(pid: u32, origin: Instant) -> MonitorHandle {
 }
 
 impl MonitorHandle {
-    pub fn finish(mut self) -> Vec<Value> {
+    pub fn stop(&self) {
+        let _ = self.stop.send(());
+    }
+
+    pub fn finish(mut self) -> MonitorOutput {
         let _ = self.stop.send(());
         self.worker
             .take()
@@ -78,14 +300,14 @@ fn push(series: &mut Series, name: &str, unit: &str, device: &str, time: u64, va
     samples.observations += 1;
 }
 
-fn collect(pid: u32, origin: Instant, stop: Receiver<()>) -> Vec<Value> {
+fn collect(pid: u32, origin: Instant, stop: Receiver<()>) -> MonitorOutput {
     let mut system = System::new();
     let pid = Pid::from_u32(pid);
     let process_device = format!("process:{}", pid.as_u32());
     let mut series = Series::new();
     let mut warmed_up = false;
     #[cfg(target_os = "linux")]
-    let mut gpu_enabled = true;
+    let mut gpu = GpuPoll::new();
     loop {
         let cycle = Instant::now();
         system.refresh_cpu_usage();
@@ -174,16 +396,9 @@ fn collect(pid: u32, origin: Instant, stop: Receiver<()>) -> Vec<Value> {
         #[cfg(target_os = "linux")]
         linux_host_samples(&mut series, origin);
         #[cfg(target_os = "linux")]
-        if gpu_enabled {
-            match nvidia_sample() {
-                Some(csv) => {
-                    let time = origin.elapsed().as_nanos().min(u64::MAX as u128) as u64;
-                    for (name, unit, device, value) in parse_nvidia(&csv) {
-                        push(&mut series, name, unit, &device, time, value);
-                    }
-                }
-                None => gpu_enabled = false,
-            }
+        if gpu.due(origin.elapsed()) {
+            let result = nvidia_sample();
+            gpu.observe(&mut series, origin.elapsed(), result);
         }
         warmed_up = true;
         match stop.recv_timeout(INTERVAL.saturating_sub(cycle.elapsed())) {
@@ -191,7 +406,7 @@ fn collect(pid: u32, origin: Instant, stop: Receiver<()>) -> Vec<Value> {
             _ => break,
         }
     }
-    series
+    let series = series
         .into_iter()
         .map(|((name, unit, device), mut samples)| {
             if let Some(last) = samples.latest
@@ -204,7 +419,18 @@ fn collect(pid: u32, origin: Instant, stop: Receiver<()>) -> Vec<Value> {
             "point_limit_reached": samples.compacted,
             "sampling_stride": samples.stride.max(1)})
         })
-        .collect()
+        .collect();
+    MonitorOutput {
+        series,
+        #[cfg(target_os = "linux")]
+        gpu_observation: Some(gpu.observation),
+        #[cfg(not(target_os = "linux"))]
+        gpu_observation: None,
+        #[cfg(target_os = "linux")]
+        gpu_history: gpu.history,
+        #[cfg(not(target_os = "linux"))]
+        gpu_history: GpuHistory::default(),
+    }
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -352,7 +578,7 @@ fn parse_nvidia(csv: &str) -> Vec<(&'static str, &'static str, String, f64)> {
 }
 
 #[cfg(target_os = "linux")]
-fn nvidia_sample() -> Option<String> {
+fn nvidia_sample() -> Result<String, GpuFailure> {
     let mut command = std::process::Command::new("nvidia-smi");
     command.args([
         "--query-gpu=index,utilization.gpu,memory.used,memory.total,power.draw,temperature.gpu,clocks.current.graphics,clocks.current.memory",
@@ -362,7 +588,7 @@ fn nvidia_sample() -> Option<String> {
 }
 
 #[cfg(any(target_os = "linux", all(test, unix)))]
-fn query_output(mut command: std::process::Command) -> Option<String> {
+fn query_output(mut command: std::process::Command) -> Result<String, GpuFailure> {
     use std::io::Read;
     use std::process::Stdio;
     let mut child = command
@@ -370,16 +596,20 @@ fn query_output(mut command: std::process::Command) -> Option<String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .ok()?;
+        .map_err(|error| match error.kind() {
+            std::io::ErrorKind::NotFound => GpuFailure::MissingTool,
+            std::io::ErrorKind::PermissionDenied => GpuFailure::PermissionDenied,
+            _ => GpuFailure::QueryFailed,
+        })?;
     {
         use std::os::fd::AsRawFd;
-        let mut stdout = child.stdout.take()?;
+        let mut stdout = child.stdout.take().expect("piped stdout");
         let fd = stdout.as_raw_fd();
         // Drain while the command runs; inherited pipe handles must not hold shutdown open.
         if unsafe { libc::fcntl(fd, libc::F_SETFL, libc::O_NONBLOCK) } == -1 {
             let _ = child.kill();
             let _ = child.wait();
-            return None;
+            return Err(GpuFailure::QueryFailed);
         }
         let deadline = Instant::now() + Duration::from_millis(200);
         let mut output = Vec::new();
@@ -387,22 +617,24 @@ fn query_output(mut command: std::process::Command) -> Option<String> {
             let mut buffer = [0u8; 4096];
             match stdout.read(&mut buffer) {
                 Ok(0) => match child.try_wait() {
-                    Ok(Some(status)) if status.success() => break String::from_utf8(output).ok(),
+                    Ok(Some(status)) if status.success() => {
+                        break String::from_utf8(output).map_err(|_| GpuFailure::InvalidOutput);
+                    }
                     Ok(None) => (),
-                    _ => break None,
+                    _ => break Err(GpuFailure::QueryFailed),
                 },
                 Ok(n) => {
                     if output.len() + n > 64 * 1024 {
-                        break None;
+                        break Err(GpuFailure::InvalidOutput);
                     }
                     output.extend_from_slice(&buffer[..n]);
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => (),
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(_) => break None,
+                Err(_) => break Err(GpuFailure::QueryFailed),
             }
             if Instant::now() >= deadline {
-                break None;
+                break Err(GpuFailure::Timeout);
             }
             thread::sleep(Duration::from_millis(1));
         };
@@ -415,6 +647,161 @@ fn query_output(mut command: std::process::Command) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gpu_failures_back_off_recover_and_keep_real_samples() {
+        let mut gpu = GpuPoll::new();
+        let mut series = Series::new();
+        assert!(gpu.due(Duration::ZERO));
+        gpu.observe(
+            &mut series,
+            Duration::ZERO,
+            Ok("0, 54, 1024, 8192, 70.5, 61, 1500, 5000".into()),
+        );
+        assert!(matches!(gpu.observation.status, GpuStatus::Available));
+        gpu.observe(
+            &mut series,
+            Duration::from_secs(1),
+            Err(GpuFailure::Timeout),
+        );
+        assert!(matches!(gpu.observation.status, GpuStatus::Retrying));
+        assert_eq!(gpu.observation.last_success_ns, Some(0));
+        assert!(!gpu.due(Duration::from_millis(1999)));
+        assert!(gpu.due(Duration::from_secs(2)));
+        gpu.observe(&mut series, Duration::from_secs(2), Ok("malformed".into()));
+        assert_eq!(gpu.next, Duration::from_secs(4));
+        assert!(series.values().all(|s| s.points.len() == 1));
+        gpu.observe(
+            &mut series,
+            Duration::from_secs(4),
+            Ok("0, 0, 1024, 8192, [N/A], 61, 1500, 5000".into()),
+        );
+        assert!(matches!(gpu.observation.status, GpuStatus::Available));
+        assert_eq!(gpu.observation.reason, None);
+        assert_eq!(gpu.observation.error_count, 2);
+        assert_eq!(gpu.observation.last_success_ns, Some(4_000_000_000));
+        assert_eq!(
+            series[&("GPU utilization".into(), "%".into(), "gpu:0".into())].points,
+            vec![(0, 54.0), (4_000_000_000, 0.0)]
+        );
+        gpu.record(Duration::from_secs(5), Err(GpuFailure::QueryFailed));
+        assert_eq!(gpu.next, Duration::from_secs(6));
+        for _ in 0..100 {
+            let now = gpu.next;
+            gpu.record(now, Err(GpuFailure::QueryFailed));
+            assert!(gpu.next - now <= Duration::from_secs(30));
+        }
+    }
+
+    #[test]
+    fn gpu_missing_or_unexecutable_tool_is_not_retried() {
+        for reason in [GpuFailure::MissingTool, GpuFailure::PermissionDenied] {
+            let mut gpu = GpuPoll::new();
+            gpu.record(Duration::ZERO, Err(reason));
+            assert!(matches!(gpu.observation.status, GpuStatus::Unavailable));
+            assert!(!gpu.due(Duration::from_secs(1000)));
+            assert_eq!(gpu.observation.last_success_ns, None);
+        }
+    }
+
+    #[test]
+    fn gpu_window_excludes_late_failure_and_late_recovery() {
+        let mut gpu = GpuPoll::new();
+        gpu.record(Duration::from_nanos(5), Ok(()));
+        gpu.record(Duration::from_nanos(15), Err(GpuFailure::Timeout));
+        gpu.record(Duration::from_nanos(25), Ok(()));
+        let before_failure = gpu.history.within(0, 10).unwrap();
+        assert_eq!(before_failure.status, GpuStatus::Available);
+        assert_eq!(before_failure.reason, None);
+        assert_eq!(before_failure.error_count, 0);
+        let before_recovery = gpu.history.within(0, 20).unwrap();
+        assert_eq!(before_recovery.status, GpuStatus::Retrying);
+        assert_eq!(before_recovery.reason, Some(GpuFailure::Timeout));
+        assert_eq!(before_recovery.error_count, 1);
+        let recovered = gpu.history.within(0, 25).unwrap();
+        assert_eq!(recovered.status, GpuStatus::Available);
+        assert_eq!(recovered.error_count, 1);
+        assert!(gpu.history.within(0, 4).is_none());
+    }
+
+    #[test]
+    fn gpu_window_carries_initial_state_but_counts_only_in_window_errors() {
+        let mut gpu = GpuPoll::new();
+        gpu.record(Duration::from_nanos(5), Err(GpuFailure::Timeout));
+        gpu.record(Duration::from_nanos(15), Err(GpuFailure::QueryFailed));
+        let initial = gpu.history.within(10, 4).unwrap();
+        assert_eq!(initial.status, GpuStatus::Retrying);
+        assert_eq!(initial.reason, Some(GpuFailure::Timeout));
+        assert_eq!(initial.error_count, 0);
+        let end = gpu.history.within(10, 5).unwrap();
+        assert_eq!(end.reason, Some(GpuFailure::QueryFailed));
+        assert_eq!(end.error_count, 1);
+        assert_eq!(gpu.history.within(15, 0).unwrap().error_count, 1);
+        let mut unavailable = GpuPoll::new();
+        unavailable.record(Duration::from_nanos(5), Err(GpuFailure::MissingTool));
+        let status = unavailable.history.within(10, 100).unwrap();
+        assert_eq!(status.status, GpuStatus::Unavailable);
+        assert_eq!(status.error_count, 0);
+    }
+
+    #[test]
+    fn gpu_history_coalesces_successes_and_bounds_changed_states() {
+        let mut gpu = GpuPoll::new();
+        for time in 0..MAX_POINTS * 2 {
+            gpu.record(Duration::from_nanos(time as u64), Ok(()));
+        }
+        assert_eq!(gpu.history.checkpoints.len(), 1);
+        let start = (MAX_POINTS * 2) as u64;
+        for time in 0..MAX_POINTS + 3 {
+            gpu.record(
+                Duration::from_nanos(start + time as u64),
+                Err(GpuFailure::Timeout),
+            );
+        }
+        assert_eq!(gpu.history.checkpoints.len(), MAX_POINTS);
+        assert!(gpu.history.within(1, 1).is_none());
+        assert!(gpu.history.within(start + 1, MAX_POINTS as u64).is_none());
+        let whole = gpu
+            .history
+            .within(0, start + MAX_POINTS as u64 + 3)
+            .unwrap();
+        assert_eq!(whole.error_count, MAX_POINTS as u64 + 3);
+        let retained = gpu.history.within(start + 4, 10).unwrap();
+        assert_eq!(retained.error_count, 11);
+    }
+
+    #[test]
+    fn gpu_observation_uses_latest_retained_aligned_sample() {
+        let mut history = GpuHistory::default();
+        history.record(
+            5,
+            &GpuObservation {
+                status: GpuStatus::Available,
+                last_success_ns: Some(5),
+                error_count: 0,
+                reason: None,
+            },
+        );
+        let mut output = MonitorOutput {
+            series: vec![json!({"device":"gpu:0", "points":[[5,1],[15,2],[25,3],[35,4]]})],
+            gpu_history: history,
+            gpu_observation: Some(GpuObservation {
+                status: GpuStatus::Available,
+                last_success_ns: Some(35),
+                error_count: 0,
+                reason: None,
+            }),
+        };
+        output.align(10, 20);
+        assert_eq!(output.series[0]["points"], json!([[5, 2], [15, 3]]));
+        assert_eq!(
+            output.gpu_observation.as_ref().unwrap().last_success_ns,
+            Some(15)
+        );
+        output.align(20, 20);
+        assert!(output.series.is_empty());
+        assert_eq!(output.gpu_observation.unwrap().last_success_ns, None);
+    }
 
     #[test]
     fn long_series_retains_beginning_and_shutdown_with_bounded_storage() {
@@ -483,13 +870,21 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn query_reads_output_and_kills_timed_out_child() {
+        let temp = tempfile::tempdir().unwrap();
+        assert_eq!(
+            query_output(std::process::Command::new(temp.path().join("absent"))),
+            Err(GpuFailure::MissingTool)
+        );
+        let mut failed = std::process::Command::new("/bin/sh");
+        failed.args(["-c", "exit 1"]);
+        assert_eq!(query_output(failed), Err(GpuFailure::QueryFailed));
         let mut success = std::process::Command::new("/bin/sh");
         success.args(["-c", "printf '0, 54, 1024, 8192, 70.5, 61, 1500, 5000\\n'"]);
         assert_eq!(parse_nvidia(&query_output(success).unwrap()).len(), 7);
         let mut inherited = std::process::Command::new("/bin/sh");
         inherited.args(["-c", "sleep 0.4 & printf ok"]);
         let began = Instant::now();
-        assert!(query_output(inherited).is_none());
+        assert!(query_output(inherited) == Err(GpuFailure::Timeout));
         assert!(began.elapsed() < Duration::from_secs(1));
         let mut large = std::process::Command::new("/bin/sh");
         large.args(["-c", "dd if=/dev/zero bs=50000 count=1 2>/dev/null"]);
@@ -497,7 +892,7 @@ mod tests {
         let mut timeout = std::process::Command::new("/bin/sh");
         timeout.args(["-c", "exec sleep 10"]);
         let began = Instant::now();
-        assert!(query_output(timeout).is_none());
+        assert!(query_output(timeout) == Err(GpuFailure::Timeout));
         assert!(began.elapsed() < Duration::from_secs(2));
     }
 
@@ -506,7 +901,7 @@ mod tests {
         let origin = Instant::now();
         let monitor = start(std::process::id(), origin);
         thread::sleep(Duration::from_millis(650));
-        let series = monitor.finish();
+        let series = monitor.finish().series;
         let end = origin.elapsed().as_nanos() as u64;
         for metric in &series {
             let points = metric["points"].as_array().unwrap();

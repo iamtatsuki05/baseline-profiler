@@ -77,6 +77,12 @@ export interface Profile {
   }
   summary?: ProfileSummary
   sources: Record<string, string>
+  gpu_observation?: {
+    status: 'available' | 'retrying' | 'unavailable'
+    last_success_ns?: number
+    error_count: number
+    reason?: 'missing_tool' | 'permission_denied' | 'query_failed' | 'timeout' | 'invalid_output'
+  }
   series: Series[]
   dropped: number
   source_omissions?: string[]

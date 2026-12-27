@@ -371,3 +371,15 @@ it('opens full CLI exports and run collections without importing partial lists',
   ])
     expect(() => parseFile(JSON.stringify(bad))).toThrow()
 })
+
+it('reads GPU observation without series and rejects invalid timestamps and reasons', () => {
+  const value = structuredClone(record) as typeof record & { profile: { gpu_observation?: unknown } }
+  value.profile.series = []
+  value.profile.gpu_observation = { status: 'retrying', error_count: 2, reason: 'timeout' }
+  const parsed = parseFile(JSON.stringify(value))
+  expect(parsed[0]?.profile?.gpu_observation).toEqual(value.profile.gpu_observation)
+  value.profile.gpu_observation = { status: 'available', error_count: 2, last_success_ns: 26 }
+  expect(() => parseFile(JSON.stringify(value))).toThrow()
+  value.profile.gpu_observation = { status: 'retrying', error_count: 1, reason: '/private/path' }
+  expect(() => parseFile(JSON.stringify(value))).toThrow()
+})
