@@ -58,45 +58,97 @@ Unconfirmed delivery exits nonzero. There is no automatic retry, including for H
 
 Before authorizing a new request ID, inspect Slack and follow its retry guidance. Duplicate prevention applies only within one state directory and request ID. Separate directories or IDs can send duplicates. Delivery has no end-to-end exactly-once guarantee.
 
-## W&B and MLflow
+## Export selected metrics
 
-`integrations/export_metrics.py` accepts a single Run JSON object and copies only explicitly selected numeric summary metrics. It never copies arguments, context, profile/source data, evidence, or the original name. Provide an export alias and project name explicitly. Each real export creates a new local run. Re-running creates another run.
+To use Weights & Biases (W&B), select a Run JSON file, a project and a new run name. The CLI creates a local
+offline run. The original recording stays on your machine.
 
-### Preview selected metrics
+### Preview a selection
 
-The standard-library dry run needs neither SDK nor credentials.
+Run this example from the checkout with `prof` on your path. The dry run needs
+only Python. It does not create a directory or start the W&B SDK.
 
 ```sh
-python3 integrations/export_metrics.py wandb --input run.json \
-  --metric latency_ms --output-dir ./exports/wandb \
-  --name candidate --project demo --dry-run
+prof python --output example.json python/examples/workload.py
+prof system --input example.json --json
+prof export wandb --input example.json --name candidate --project demo \
+  --metric score --series completed_batches application \
+  --output-dir ./exports --dry-run --json
 ```
 
-The result reports `mode: "dry_run"` and the selected metric names and values. It creates no output directory.
+- Repeat `--metric KEY` for numeric summaries. Repeat `--series NAME DEVICE`
+  for time series. Use either selector alone or combine them.
+- Copy the exact name and device from `prof system`. For example, select
+  `--series "CPU utilization" host` if the recording contains that series.
+- Check the selected values, units, device labels, point counts and first and
+  last timestamps. Missing or ambiguous selections fail before SDK startup.
 
-### Write a local export
+### Create an offline run
 
-Install your chosen SDK in a virtual environment with `pip install wandb` or `pip install mlflow`. Remove `--dry-run` to create local output.
-
-- W&B uses `mode='offline'` with code and Git collection disabled.
-- MLflow uses an explicit local `file:` store and ignores any ambient tracking-server URI.
-- The script provides no account access, cloud upload, synchronization, or automatic import back into Baseline Profiler.
-
-A later manual W&B sync is a separate external action. It may send SDK metadata in addition to the selected metrics.
+Install `wandb` in a virtual environment and select its interpreter. The CLI
+uses isolated Python mode and ignores user-site packages and `PYTHONPATH`.
 
 ```sh
-python3 integrations/export_metrics.py mlflow --input run.json \
-  --metric latency_ms --metric accuracy --output-dir ./exports/mlflow \
+prof export wandb --python .venv/bin/python --input example.json \
+  --name candidate --project demo --metric score \
+  --series completed_batches application --output-dir ./exports --json
+```
+
+The result includes the new run ID and directory. A second export creates
+another run. Summary values appear in the first step and the run summary.
+Time series use `elapsed_ns` as the horizontal axis. It measures time since
+capture started. Separate steps preserve repeated observations with the same
+timestamp. Compacted recordings export only retained points.
+
+The CLI isolates local W&B settings, inherited `WANDB_*` variables and the
+working directory. It excludes arguments, source code, unselected profile
+data, evidence and the original run name. The SDK may still save runtime
+metadata and local logs. Review the offline run before using
+[wandb sync](https://docs.coreweave.com/products/wandb/ref/cli/wandb-sync) to upload it.
+
+Use `prof export` without `wandb` for a [workspace export](cli-server.md).
+Server filters and credentials do not apply to local metric exports.
+
+### Append to an existing run
+
+With the Python SDK installed, call `log_wandb` after the last training step
+has been committed and before finishing your W&B run.
+
+```python
+from baseline_profiler.export import log_wandb
+
+log_wandb(
+    run, "example.json",
+    metrics=["score"],
+    series=[("completed_batches", "application")],
+)
+```
+
+The helper writes under `profiler/`, advances the run's history and leaves
+the run open. **An online run can send the selected data to W&B immediately.**
+Use the offline CLI to inspect the selection first.
+
+## Local MLflow and checkout commands
+
+The checkout command `python3 integrations/export_metrics.py wandb` accepts
+the same selection options. For local MLflow tracking, install `mlflow` in
+the selected Python environment and choose summary metrics.
+
+```sh
+python3 integrations/export_metrics.py mlflow --input example.json \
+  --metric score --metric wall_time_s --output-dir ./exports/mlflow \
   --name candidate --project demo
 ```
 
+MLflow uses an explicit local `file:` store. It ignores the ambient
+tracking-server URI. Add `--dry-run` to preview without installing the SDK.
+
 ## Offline checks
 
-Tests use SDK doubles and never contact Slack, W&B, or MLflow services.
+The following tests use local fixtures or SDK doubles.
 
 ```sh
 python3 -m unittest discover -s integrations -p 'test_*.py'
+cargo test --test export_wandb
 cargo test notify::tests
 ```
-
-Optional SDK installations and live service delivery are not part of the offline test suite.

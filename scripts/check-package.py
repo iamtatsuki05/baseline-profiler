@@ -189,6 +189,41 @@ def smoke(wheel=None, version=None, interpreter=None):
         if "helper.py" not in capture["profile"]["sources"]:
             raise ValueError("capture omitted the imported local source")
         json.loads(run([str(binary), "hotspots", "--input", "run.json", "--json"], root, env))
+        preview = json.loads(
+            run(
+                [
+                    str(binary),
+                    "export",
+                    "wandb",
+                    "--python",
+                    str(python),
+                    "--input",
+                    "run.json",
+                    "--name",
+                    "smoke",
+                    "--project",
+                    "offline",
+                    "--metric",
+                    "score",
+                    "--series",
+                    "score",
+                    "application",
+                    "--output-dir",
+                    "exports",
+                    "--dry-run",
+                    "--json",
+                ],
+                root,
+                env,
+            )
+        )
+        if (
+            preview["data"]["metrics"] != {"score": 4950}
+            or preview["data"]["series"][0]["point_count"] != 1
+            or (root / "exports").exists()
+        ):
+            raise ValueError("installed W&B preview did not preserve the selected readings")
+        run([str(python), "-I", "-c", "from baseline_profiler.export import log_wandb"], root, env)
         run([str(python), "app.py"], root, env)
         if not (root / "prof-run.json").is_file():
             raise ValueError("standalone SDK failed to save its run")

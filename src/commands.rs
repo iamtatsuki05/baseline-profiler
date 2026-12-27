@@ -1,3 +1,5 @@
+mod export;
+
 use clap::{Args, Subcommand};
 use reqwest::{Client, Method, Url};
 use serde_json::{Value, json};
@@ -88,8 +90,10 @@ pub enum ServerCommand {
         #[command(flatten)]
         connection: Connection,
     },
-    /// Export authorized runs as JSON, potentially including private sources/evidence.
+    /// Export private workspace JSON or send selected local metrics to an offline run.
     Export {
+        #[command(subcommand)]
+        target: Option<export::Target>,
         #[command(flatten)]
         connection: Connection,
         /// Emit only the Run objects, without workspace IDs, grouping or stars.
@@ -473,6 +477,26 @@ pub async fn run(command: ServerCommand) -> Result<()> {
     }
 }
 async fn execute(command: ServerCommand, c: &Connection) -> Result<Value> {
+    if let ServerCommand::Export {
+        target: Some(target),
+        runs_only,
+        project,
+        group,
+        ..
+    } = &command
+    {
+        if *runs_only
+            || project.is_some()
+            || group.is_some()
+            || c.server.is_some()
+            || c.request_id.is_some()
+        {
+            return Err(invalid(
+                "workspace options cannot be combined with a local metrics export",
+            ));
+        }
+        return target.run(c.dry_run);
+    }
     let origin = origin(c)?;
     if let Some(id) = &c.request_id
         && (id.is_empty() || id.len() > 128 || !id.bytes().all(|b| (33..=126).contains(&b)))
