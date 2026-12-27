@@ -209,6 +209,7 @@ pub struct ShareSelection {
 }
 #[derive(Subcommand, Debug)]
 pub enum ShareCommand {
+    /// Read selected runs without issuing a link. With --dry-run, show the proposed creation request.
     Preview(ShareSelection),
     Create(ShareSelection),
     List,
@@ -488,7 +489,6 @@ async fn execute(command: ServerCommand, c: &Connection) -> Result<Value> {
         }
     );
     let mut project_show = None;
-    let mut preview = None;
     let request = match command {
         ServerCommand::Project { command, .. } => match command {
             ProjectCommand::List => Request::get("/api/v2/projects"),
@@ -603,13 +603,11 @@ async fn execute(command: ServerCommand, c: &Connection) -> Result<Value> {
         ServerCommand::Share { command, .. } => match command {
             ShareCommand::List => Request::get("/api/v2/shares"),
             ShareCommand::Read => Request::get("/api/v1/shared"),
-            ShareCommand::Create(s) => {
-                Request::new(Method::POST, "/api/v2/shares", Some(selection_body(&s)))
+            ShareCommand::Preview(s) if !c.dry_run => {
+                return preview_share(&Http::new(origin)?, s).await;
             }
-            ShareCommand::Preview(s) => {
-                let body = selection_body(&s);
-                preview = Some(s);
-                Request::new(Method::POST, "/api/v2/shares", Some(body))
+            ShareCommand::Create(s) | ShareCommand::Preview(s) => {
+                Request::new(Method::POST, "/api/v2/shares", Some(selection_body(&s)))
             }
             ShareCommand::Revoke { id } => {
                 if id.is_empty()
@@ -627,14 +625,17 @@ async fn execute(command: ServerCommand, c: &Connection) -> Result<Value> {
         ServerCommand::Export { project, group, .. } => Request::get(runs_path(project, group)),
     };
     if c.dry_run {
-        return Ok(
-            json!({"dry_run":true,"validated":false,"server":origin.as_str(),"method":request.method.as_str(),"path":request.path,"body":request.body,"request_id":c.request_id}),
-        );
+        return Ok(json!({
+            "dry_run": true,
+            "validated": false,
+            "server": origin.as_str(),
+            "method": request.method.as_str(),
+            "path": request.path,
+            "body": request.body,
+            "request_id": c.request_id
+        }));
     }
     let http = Http::new(origin)?;
-    if let Some(s) = preview {
-        return preview_share(&http, s).await;
-    }
     let mut value = http.send(request, c.request_id.as_deref()).await?;
     if runs_only {
         for row in value.as_array_mut().ok_or("expected server run array")? {
@@ -736,7 +737,11 @@ async fn preview_share(http: &Http, s: ShareSelection) -> Result<Value> {
             )));
         }
     }
-    Ok(
-        json!({"preview":true,"permission_validated":false,"title":s.title,"ttl_hours":s.ttl_hours,"snapshot":{"schema":1,"title":s.title,"runs":runs}}),
-    )
+    Ok(json!({
+        "preview": true,
+        "permission_validated": false,
+        "title": s.title,
+        "ttl_hours": s.ttl_hours,
+        "snapshot": {"schema": 1, "title": s.title, "runs": runs}
+    }))
 }
