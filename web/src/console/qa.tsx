@@ -12,6 +12,42 @@ type Window = {
 }
 type Example = { id: string; question: string; context: string; gold: Span[]; windows: Window[] }
 
+export function replayTimeline(example: Example) {
+  const chars = Array.from(example.context)
+  const states: { winner: Window; index: number; annotation: boolean }[] = []
+  const changes: number[] = []
+  let winner: Window | undefined
+  let index = -1
+  let answer = ''
+  let annotation = false
+  let firstGold = 0
+  example.windows.forEach((window, i) => {
+    if (!winner || window.score > winner.score) {
+      const nextAnswer = chars.slice(window.answer_start, window.answer_end).join('')
+      if (i > 0 && nextAnswer !== answer) changes.push(i + 1)
+      winner = window
+      index = i
+      answer = nextAnswer
+    }
+    if (!annotation && example.gold.some(([a, b]) => window.start <= a && b <= window.end)) {
+      annotation = true
+      firstGold = i + 1
+    }
+    states.push({ winner, index, annotation })
+  })
+  const final = states.at(-1)?.winner
+  const firstFinal =
+    states.findIndex(
+      (s) =>
+        s.winner.answer_start === final?.answer_start && s.winner.answer_end === final?.answer_end,
+    ) + 1
+  return { chars, states, changes, firstGold, firstFinal }
+}
+
+function replayCoverage(length: number, windows: Window[]) {
+  return Array.from({ length }, (_, i) => windows.some((w) => w.start <= i && i < w.end))
+}
+
 export function replayPrefix(example: Example, count: number) {
   const windows = example.windows.slice(0, count)
   let winner: Window | undefined
@@ -23,7 +59,7 @@ export function replayPrefix(example: Example, count: number) {
     }
   })
   const chars = Array.from(example.context)
-  const covered = chars.map((_, i) => windows.some((w) => w.start <= i && i < w.end))
+  const covered = replayCoverage(chars.length, windows)
   return {
     winner,
     index,
@@ -63,11 +99,13 @@ export function QaReplay({ run, onSource }: { run: Run; onSource: (eventId: numb
     )
     return () => window.clearInterval(timer)
   }, [playing, example])
-  const states = useMemo(
-    () => (example ? example.windows.map((_, i) => replayPrefix(example, i + 1)) : []),
-    [example],
+  const timeline = useMemo(() => (example ? replayTimeline(example) : undefined), [example])
+  const covered = useMemo(
+    () =>
+      example && timeline ? replayCoverage(timeline.chars.length, example.windows.slice(0, count)) : [],
+    [example, timeline, count],
   )
-  if (!example || !example.windows.length)
+  if (!example || !example.windows.length || !timeline)
     return (
       <section class="qa-empty">
         <span class="qa-eyebrow">INPUT AUDIT</span>
@@ -78,19 +116,10 @@ export function QaReplay({ run, onSource }: { run: Run; onSource: (eventId: numb
         </p>
       </section>
     )
+  const { chars, states, firstGold, firstFinal, changes } = timeline
   const state = states[count - 1]
-  const final = states[states.length - 1]
-  const firstGold = states.findIndex((s) => s.annotation) + 1
-  const firstFinal =
-    states.findIndex(
-      (s) =>
-        s.winner?.answer_start === final.winner?.answer_start &&
-        s.winner?.answer_end === final.winner?.answer_end,
-    ) + 1
-  const changes = states.flatMap((s, i) =>
-    i > 0 && s.answer !== states[i - 1].answer ? [i + 1] : [],
-  )
-  const chars = Array.from(example.context)
+  const answer = chars.slice(state.winner.answer_start, state.winner.answer_end).join('')
+  const coveredCount = covered.filter(Boolean).length
   const boundaries = new Set([0, chars.length])
   for (const [a, b] of example.gold) {
     boundaries.add(a)
@@ -213,7 +242,7 @@ export function QaReplay({ run, onSource }: { run: Run; onSource: (eventId: numb
         </div>
         <div>
           <span class="qa-eyebrow">REPLAYED PREDICTION</span>
-          <strong>{state.answer || 'Empty prediction'}</strong>
+          <strong>{answer || 'Empty prediction'}</strong>
           <span>
             Window {state.index + 1} · score {state.winner?.score.toFixed(4)} · [
             {state.winner?.answer_start}, {state.winner?.answer_end})
@@ -222,11 +251,11 @@ export function QaReplay({ run, onSource }: { run: Run; onSource: (eventId: numb
         <div>
           <span class="qa-eyebrow">INPUT COVERAGE</span>
           <strong>
-            {Math.round((state.covered.filter(Boolean).length / Math.max(chars.length, 1)) * 100)}
+            {Math.round((coveredCount / Math.max(chars.length, 1)) * 100)}
             <small>%</small>
           </strong>
           <span>
-            {state.covered.filter(Boolean).length} / {chars.length} code points
+            {coveredCount} / {chars.length} code points
           </span>
         </div>
       </div>
@@ -271,7 +300,7 @@ export function QaReplay({ run, onSource }: { run: Run; onSource: (eventId: numb
           return (
             <span
               key={a}
-              class={`${state.covered[a] ? 'qa-covered' : 'qa-uncovered'} ${gold ? 'qa-gold' : ''} ${prediction ? 'qa-prediction' : ''}`}
+              class={`${covered[a] ? 'qa-covered' : 'qa-uncovered'} ${gold ? 'qa-gold' : ''} ${prediction ? 'qa-prediction' : ''}`}
               title={`[${a}, ${b})${gold ? ' · annotation' : ''}${prediction ? ' · prediction' : ''}`}
             >
               {chars.slice(a, b).join('')}

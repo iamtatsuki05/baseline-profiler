@@ -164,6 +164,32 @@ try {
       .innerText(),
     'Mira Chen',
   )
+  for (const size of [24, 300_000]) {
+    const run = {
+      name: `payload-${size}`, args: {}, metrics: { calls: 1 },
+      profile: {
+        schema: 1, mode: 'trace', duration_ns: 10, events: [], dropped: 0, series: [],
+        sources: { 'sample.py': 'x'.repeat(size) },
+      },
+    }
+    await local.locator('input[type=file]').setInputFiles({
+      name: 'payload.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(run)),
+    })
+    await local.getByRole('button', { name: 'Profile ' + run.name, exact: true }).click()
+    await local.getByRole('button', { name: 'Agent JSON', exact: true }).click()
+    const preview = local.locator('.pc-json pre')
+    if (size === 24) {
+      assert.deepEqual(JSON.parse(await preview.innerText()), run)
+    } else {
+      assert.equal(await preview.count(), 0, 'large payload must stay out of the rendered document')
+      const file = local.waitForEvent('download')
+      await local.getByRole('button', { name: 'Download JSON', exact: true }).click()
+      const download = await file
+      const destination = join(temp, 'large.json')
+      await download.saveAs(destination)
+      assert.deepEqual(JSON.parse(await readFile(destination, 'utf8')), run)
+    }
+  }
   const precise = join(temp, 'precise.json')
   await writeFile(precise, JSON.stringify([
     { name: 'trial-a', args: { lr: 1e-5, flag: false }, metrics: { delay: 0.123451 } },
