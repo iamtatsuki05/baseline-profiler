@@ -21,8 +21,8 @@ export function nearestSample(points: Series['points'], time: number): number {
 export function pixelSeries(points: Series['points'], duration: number, width: number) {
   const columns = Math.max(1, Math.floor(width))
   const buckets: number[][] = Array.from({ length: columns }, () => [])
-  let min = 0
-  let max = 1
+  let min = points[0]?.[1] ?? 0
+  let max = points[0]?.[1] ?? 1
   points.forEach(([time, value], i) => {
     const column = Math.max(
       0,

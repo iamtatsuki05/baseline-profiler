@@ -100,3 +100,31 @@ it('selects peaks on either side of a fractional pixel boundary', () => {
   expect(pointerSample(points, plot, 49.99999, 1, 100)).toBe(0)
   expect(pointerSample(points, plot, 50.00001, 1, 100)).toBe(2)
 })
+
+it.each([
+  [0.01, 0.02],
+  [1e-12, 2e-12],
+  [10000, 10001],
+  [-20, -10],
+  [-0.01, 0.02],
+])('uses the observed range %s to %s without imposing zero or one', (min, max) => {
+  const points: Series['points'] = [[0, min], [3, max]]
+  const plot = pixelSeries(points, 4, 3)
+  expect(plot.min).toBe(min)
+  expect(plot.max).toBe(max)
+  expect(pointerSample(points, plot, 3, max, 4)).toBe(1)
+})
+
+it.each([0, 1e-12, -100, 10000])('keeps constant %s as an exact observed range', (value) => {
+  const points: Series['points'] = [[0, value], [3, value]]
+  const plot = pixelSeries(points, 4, 3)
+  expect(plot.min).toBe(value)
+  expect(plot.max).toBe(value)
+  expect(pointerSample(points, plot, 3, value, 4)).toBe(1)
+})
+
+it('keeps a finite empty range', () => {
+  const plot = pixelSeries([], 0, 0)
+  expect(plot.min).toBe(0)
+  expect(plot.max).toBe(1)
+})
