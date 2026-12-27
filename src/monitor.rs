@@ -923,6 +923,26 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
+    fn query_bounds_output_and_waits_for_exit_after_eof() {
+        for (script, expected) in [
+            ("dd if=/dev/zero bs=65536 count=1 2>/dev/null", Ok(65536)),
+            (
+                "dd if=/dev/zero bs=65537 count=1 2>/dev/null",
+                Err(GpuFailure::InvalidOutput),
+            ),
+            ("printf '\\377'", Err(GpuFailure::InvalidOutput)),
+            ("exec 1>&-; exec sleep 10", Err(GpuFailure::Timeout)),
+        ] {
+            let mut command = std::process::Command::new("/bin/sh");
+            command.args(["-c", script]);
+            let began = Instant::now();
+            assert_eq!(query_output(command).map(|output| output.len()), expected);
+            assert!(began.elapsed() < Duration::from_secs(2));
+        }
+    }
+
+    #[test]
     fn real_host_collects_aligned_memory_cpu_and_io() {
         let origin = crate::capture::monotonic_ns().unwrap();
         thread::sleep(Duration::from_millis(20));
