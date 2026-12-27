@@ -4,6 +4,7 @@ mod assets;
 mod capture;
 mod commands;
 mod inspect;
+mod metadata;
 mod model;
 mod monitor;
 mod native;

@@ -192,8 +192,16 @@ fn location<'a>(event: &'a Value, suffix: &str, source: &str) -> (&'a str, u64) 
 #[test]
 fn cargo_capture_preserves_program_behavior_and_records_dependency_calls() {
     let fixture = Fixture::new();
+    let metadata = serde_json::json!({"args":{"flag":false,"text":"false","tiny":0.00001},"context":{"target":"fixture with spaces","source_id":"revision-1","input_id":"input-1","environment_id":"host-1","measurement_id":"wall-1"}});
+    fs::write(
+        fixture.root.path().join("metadata.json"),
+        metadata.to_string(),
+    )
+    .unwrap();
     let output = fixture.prof(&[
         "cargo",
+        "--metadata",
+        "metadata.json",
         "run",
         "--release",
         "--",
@@ -208,6 +216,8 @@ fn cargo_capture_preserves_program_behavior_and_records_dependency_calls() {
     fixture.assert_sources_unchanged();
 
     let run = fixture.record("prof-run.json");
+    assert_eq!(run["args"], metadata["args"]);
+    assert_eq!(run["context"], metadata["context"]);
     assert_eq!(run["status"], "completed");
     assert_eq!(run["profile"]["mode"], "trace");
     assert_eq!(run["profile"]["dropped"], 0);

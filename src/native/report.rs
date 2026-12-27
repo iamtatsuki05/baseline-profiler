@@ -16,6 +16,8 @@ struct Run<'a> {
     name: &'a str,
     status: &'a Value,
     args: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context: Option<&'a Value>,
     metrics: Value,
     profile: Profile<'a>,
 }
@@ -251,7 +253,10 @@ pub fn save(
             .and_then(|s| s.to_str())
             .ok_or("no executable name")?,
         status: &opts["status"],
-        args: json!({}),
+        args: opts
+            .get("metadata")
+            .map_or_else(|| json!({}), |m| m["args"].clone()),
+        context: opts.get("metadata").and_then(|m| m.get("context")),
         metrics: json!({"wall_time_s":duration as f64/1e9, "native_queue_waits":waits, "native_queue_wait_ns":wait_ns}),
         profile: Profile {
             schema: 1,

@@ -50,6 +50,43 @@ collection; existing third-party profiler integration is not provided.
 
 The default [server profile limit](cli-server.md#import-sizes) is 4 MiB. Use a local viewer for larger recordings or configure a trusted server with an appropriate limit. Reducing timeline details leaves function summaries intact.
 
+## Explicit experiment metadata
+
+Use `prof python --metadata experiment.json --output run.json app.py` to attach
+opt-in arguments and comparison context without changing the workload. Put
+`--metadata` before the script. Later options belong to the script.
+
+```json
+{
+  "args": {"batch_size": 32, "cache": false, "label": "trial one"},
+  "context": {
+    "target": "evaluate", "source_id": "revision-1", "input_id": "fixture-1",
+    "environment_id": "host-1", "measurement_id": "wall-time-v1"
+  }
+}
+```
+
+Either `args` or `context` may be omitted. Arguments retain their JSON number,
+boolean or string types. At most 64 arguments are accepted, including SDK
+`argument()` calls. Names must start with an ASCII letter and follow the public
+Run identifier rules. Strings are limited to 1024 UTF-8 bytes and cannot contain
+control characters. Numbers must be finite with absolute value at most
+9,007,199,254,740,991. Nulls, arrays and objects are not scalar arguments.
+
+Context accepts only the five fields above, each a nonempty string of at most
+1024 UTF-8 bytes, without control characters or surrounding whitespace. Partial
+context is allowed, but comparison confirmation requires all five fields.
+Files are limited to 128 KiB. Unknown fields, duplicate JSON keys and invalid
+values fail before starting Python. Metadata arguments are registered before
+the script. A colliding `argument()` call raises an error and keeps the original
+value. The resulting capture is failed unless the application catches that
+exception. The recorder cannot verify the declared experiment labels.
+
+No raw command-line arguments or environment variables are captured implicitly.
+Review private metadata before importing or sharing the recording.
+For [agent comparisons](agent.md#compare-and-filter), import the run into a project
+and keep the project field when you export it.
+
 ## Explicit spans and metrics
 
 The embedded SDK is available inside a script launched by `prof`. For standalone
