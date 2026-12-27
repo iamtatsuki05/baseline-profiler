@@ -10,6 +10,7 @@ import type {
   FunctionSummary,
 } from '../types'
 import { QaReplay } from './qa'
+import { SystemChart } from './system-chart'
 import { Tasks } from './tasks'
 import { Hotspots, rankFunctions } from './hotspots'
 import { profileIndex, sourceIndex, timelineDetail } from './profile-index'
@@ -1381,63 +1382,10 @@ function System({ profile, onJump }: { profile: Profile; onJump: (time: number) 
     return <Empty>No system samples were captured. This run contains event timing only.</Empty>
   return (
     <div class="pc-system">
-      {profile.series.map((series, index) => {
-        const points = series.points
-        const max = points.reduce((n, p) => Math.max(n, p[1]), 1),
-          min = points.reduce((n, p) => Math.min(n, p[1]), 0)
-        return (
-          <section key={index}>
-            <div class="pc-row">
-              <h2>{series.name}</h2>
-              <span class="pc-dim">{series.device}</span>
-              <span class="pc-push pc-numeric">
-                {points.length ? number(points[points.length - 1]![1]) : '—'} {series.unit}
-              </span>
-            </div>
-            <svg viewBox="0 0 700 135" role="img" aria-label={`${series.name} over time`}>
-              <line x1="30" x2="680" y1="112" y2="112" class="pc-axis" />
-              <polyline
-                fill="none"
-                stroke={colors[index % colors.length]}
-                stroke-width="2"
-                points={points
-                  .map(
-                    ([t, v]) =>
-                      `${30 + (t / (profile.duration_ns || 1)) * 650},${110 - ((v - min) / (max - min || 1)) * 90}`,
-                  )
-                  .join(' ')}
-              />
-              {points.map(([t, v], i) => (
-                <circle
-                  key={i}
-                  cx={30 + (t / (profile.duration_ns || 1)) * 650}
-                  cy={110 - ((v - min) / (max - min || 1)) * 90}
-                  r="5"
-                  fill={colors[index % colors.length]}
-                  role="button"
-                  tabIndex={0}
-                  aria-label={`Jump to ${series.name} sample at ${duration(t)}`}
-                  onClick={() => onJump(t)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') onJump(t)
-                  }}
-                >
-                  <title>
-                    {duration(t)} · {number(v)} {series.unit} · Click to inspect event
-                  </title>
-                </circle>
-              ))}
-              <text x="30" y="130">
-                0
-              </text>
-              <text x="630" y="130">
-                {duration(profile.duration_ns)}
-              </text>
-            </svg>
-            <p class="pc-dim">Select a system sample to inspect recorded execution at that time.</p>
-          </section>
-        )
-      })}
+      {profile.series.map((series, index) => (
+        <SystemChart key={index} series={series} durationNs={profile.duration_ns}
+          color={colors[index % colors.length]!} onJump={onJump} format={number} />
+      ))}
     </div>
   )
 }
