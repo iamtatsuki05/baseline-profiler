@@ -2,7 +2,7 @@
 
 The original million-call loop still exceeds **10% overhead**. On an Apple M1 Max, dedicating one of the existing queues to the initial thread reduced overhead with system monitoring from **19.12% to 15.82%**. On the Linux Xeon Gold 6226R the recorder still added about **46%** with monitoring off. Reading the Linux clock at both boundaries already exceeded the budget in a separate control.
 
-[Hardware tracing](pt/README.md) · [How to reproduce](methods.md) · [Linux runs](data/linux.csv) · [Mac runs](data/apple.csv) · [Search runs](data/search.csv) · [Clock controls](data/hooks.csv)
+[Hardware tracing](pt/README.md) · [Mac symbol resolution](resolve/README.md) · [How to reproduce](methods.md) · [Linux runs](data/linux.csv) · [Mac runs](data/apple.csv) · [Search runs](data/search.csv) · [Clock controls](data/hooks.csv)
 
 ## Same workload, two timers
 

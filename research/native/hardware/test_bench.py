@@ -144,20 +144,43 @@ class PublishedMeasurements(unittest.TestCase):
 
     def test_search_output_and_call_counts(self):
         digests = {}
-        with (self.data / "search.csv").open() as f:
-            for row in csv.DictReader(f):
-                tree = "deps" if row["case"] == "deps4" else "tokio"
-                self.assertEqual(len(row["digest"]), 64)
-                self.assertEqual(digests.setdefault(tree, row["digest"]), row["digest"])
-                if row["mode"] == "plain":
-                    continue
-                self.assertEqual(
-                    int(row["anchor"]), 1698970 if tree == "deps" else 7581
-                )
-                self.assertEqual((row["lost"], row["incomplete"]), ("0", "0"))
-                self.assertGreater(int(row["calls"]), int(row["anchor"]))
-                self.assertLessEqual(int(row["main_ns"]), int(row["wall_ns"]))
+        for directory in (self.data, self.data.parent / "resolve"):
+            with (directory / "search.csv").open() as f:
+                for row in csv.DictReader(f):
+                    tree = "deps" if row["case"] == "deps4" else "tokio"
+                    self.assertEqual(len(row["digest"]), 64)
+                    self.assertEqual(
+                        digests.setdefault(tree, row["digest"]), row["digest"]
+                    )
+                    if row["mode"] == "plain":
+                        continue
+                    self.assertEqual(
+                        int(row["anchor"]), 1698970 if tree == "deps" else 7581
+                    )
+                    self.assertEqual((row["lost"], row["incomplete"]), ("0", "0"))
+                    self.assertGreater(int(row["calls"]), int(row["anchor"]))
+                    self.assertLessEqual(int(row["main_ns"]), int(row["wall_ns"]))
         self.assertEqual(set(digests), {"deps", "tokio"})
+
+    def test_mac_symbol_runs(self):
+        directory = self.data.parent / "resolve"
+        with (directory / "commands.csv").open() as f:
+            results = summarize(csv.DictReader(f))
+        self.assertEqual(
+            {r["pass"] for r in results}, {"pilot", "stream", "repeat", "order"}
+        )
+        with (directory / "many.csv").open() as f:
+            rows = list(csv.DictReader(f))
+        expected = {
+            (i, mode) for i in range(18) for mode in ("plain", "before", "after")
+        }
+        self.assertEqual(len(rows), len(expected))
+        for row in rows:
+            expected.remove((int(row["round"]), row["mode"]))
+            self.assertTrue(0 < int(row["body_ns"]) <= int(row["command_ns"]))
+            if row["mode"] != "plain":
+                self.assertEqual(int(row["verified_sites"]), 10_000)
+                self.assertGreaterEqual(int(row["calls"]), 10_000)
 
     def test_control_rounds_and_alignment(self):
         modes = {"plain", "entry", "identity", "stamp", "both"}
