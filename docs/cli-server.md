@@ -67,7 +67,7 @@ printf '%s\n' '{"name":"trial","args":{"batch":2},"metrics":{"ms":10}}' |
 
 ### Reuse an export
 
-Both `prof export` and `prof export --json` produce input for `compare`, `diff`, `hotspots`, `qa replay`, the local viewer and `import`. The regular export keeps the project and server-issued IDs for comparison. With `--runs-only` the CLI writes a portable array without workspace IDs, projects, groups or stars. Add `--json` for the versioned response envelope. Only authorized fields are exported. A private export can contain captured source and evidence.
+Both `prof export` and `prof export --json` produce input for `compare`, `diff`, `hotspots`, `qa replay`, the local viewer and `import`. The regular export keeps the project and server-issued IDs for comparison. With `--runs-only` the CLI writes a portable array without workspace IDs, projects, groups or stars. Add `--json` for the versioned response envelope. Only authorized fields are exported. Without `private` permission, exports retain run names and metrics, replace `args` with `{}`, and omit `context`, `profile`, and `evidence`. A private export can contain captured source and evidence.
 
 ```sh
 prof export --project 1 --json > workspace.json
@@ -100,7 +100,7 @@ prof share list --json
 prof share revoke SHARE_ID --json
 ```
 
-`preview` reads the selected runs and returns the projected snapshot without issuing a token. It reports `permission_validated:false`; the server checks issuance permission when `create` is called. A scoped key requires `share` permission. Including arguments or names also requires `private` permission.
+`preview` reads the selected runs and returns the projected snapshot without issuing a token. When arguments or names are requested, it first checks `private` permission through the server capabilities. Metric-only preview does not make that extra request. Preview still reports `permission_validated:false`; the server checks issuance permission when `create` is called. Creating a share with a scoped key requires `share` permission. Including arguments or names also requires `private` permission. `--dry-run` does not contact the server or check permissions.
 
 `share read` uses a share token through `PROF_TOKEN` or `PROF_KEY_FILE`, not an admin key. Unset the other credential variable before changing authentication. The command calls the public snapshot endpoint. Revocation blocks future reads but cannot retract downloaded copies.
 
@@ -113,7 +113,7 @@ prof run move 1 --group 2 --dry-run --json
 prof import run.json --project 1 --group 2 --dry-run --json
 ```
 
-`--request-id` attaches an `Idempotency-Key` to a request. Mutation retries with the same principal, method, path, key, and body return the prior result. A different body conflicts. Token-issuing retries conflict after issuance because secrets are not shown again. Recover by listing keys or shares, revoking the issued entry if needed, and creating a replacement with a new request ID.
+`--request-id` attaches an `Idempotency-Key` to a request. The ID must contain 1 to 128 printable ASCII characters without spaces. Mutation retries with the same principal, method, path, key, and body return the prior result. A different body conflicts. Token-issuing retries conflict after issuance because secrets are not shown again. Recover by listing keys or shares, revoking the issued entry if needed, and creating a replacement with a new request ID.
 
 ## Verification
 

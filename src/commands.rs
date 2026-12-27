@@ -474,10 +474,10 @@ pub async fn run(command: ServerCommand) -> Result<()> {
 async fn execute(command: ServerCommand, c: &Connection) -> Result<Value> {
     let origin = origin(c)?;
     if let Some(id) = &c.request_id
-        && (id.is_empty() || id.len() > 128 || !id.bytes().all(|b| (32..=126).contains(&b)))
+        && (id.is_empty() || id.len() > 128 || !id.bytes().all(|b| (33..=126).contains(&b)))
     {
         return Err(invalid(
-            "request-id must contain 1 to 128 printable ASCII characters",
+            "request-id must contain 1 to 128 printable ASCII characters without spaces",
         ));
     }
     let runs_only = matches!(
@@ -671,6 +671,16 @@ async fn preview_share(http: &Http, s: ShareSelection) -> Result<Value> {
     {
         return Err(invalid("share requires 1 to 32 unique run IDs"));
     }
+    if !s.args.is_empty() || s.include_names {
+        let capabilities = http
+            .send(Request::get("/api/v2/capabilities"), None)
+            .await?;
+        if capabilities["private"].as_bool() != Some(true) {
+            return Err(invalid(
+                "argument or name preview requires private permission",
+            ));
+        }
+    }
     let mut project = None;
     let mut runs = Vec::new();
     for (i, id) in s.runs.iter().enumerate() {
@@ -701,9 +711,6 @@ async fn preview_share(http: &Http, s: ShareSelection) -> Result<Value> {
             if let Some(v) = run["args"].get(key) {
                 args.insert(key.clone(), v.clone());
             }
-        }
-        if !s.args.is_empty() && run.get("args").is_none() {
-            return Err(invalid("argument preview requires private permission"));
         }
         let name = if s.include_names {
             run["name"]
