@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { Console } from './console'
 import { asRows, parseRuns, parseFile } from './data'
 import type { SavedRun } from './types'
@@ -18,8 +18,9 @@ export function Local({
   const [importId, setImportId] = useState(0)
   const [message, setMessage] = useState('')
   const file = useRef<HTMLInputElement>(null)
-  useEffect(() => {
-    let active = true
+  const generation = useRef(0)
+  useLayoutEffect(() => {
+    const current = ++generation.current
     async function load() {
       if (token) {
         const response = await fetch('/view-data', {
@@ -28,27 +29,40 @@ export function Local({
           cache: 'no-store',
         })
         if (!response.ok) throw Error('View not available')
-        if (active) setRows(asRows(parseRuns(await response.json())))
+        if (current !== generation.current) return
+        const data = await response.json()
+        if (current === generation.current) setRows(asRows(parseRuns(data)))
       } else if (demo) {
         const data = await import('../../research/qa/demo.json')
-        if (active) setRows(asRows(parseRuns(data.default), 'Extractive QA', 'Synthetic passages'))
+        if (current === generation.current)
+          setRows(asRows(parseRuns(data.default), 'Extractive QA', 'Synthetic passages'))
       }
     }
-    load().catch(() => setMessage('Unable to load runs. Check the data and view link.'))
+    load().catch(() => {
+      if (current === generation.current)
+        setMessage('Unable to load runs. Check the data and view link.')
+    })
     return () => {
-      active = false
+      generation.current++
     }
   }, [demo, token])
   async function read(files: FileList | null) {
     if (!files?.length) return
+    const current = ++generation.current
     try {
-      const all = await Promise.all(Array.from(files, async (f) => parseFile(await f.text())))
+      const all = await Promise.all(
+        Array.from(files, async (f) => {
+          const text = await f.text()
+          return current === generation.current ? parseFile(text) : []
+        }),
+      )
+      if (current !== generation.current) return
       setRows(asRows(all.flat()))
       // Local IDs start at one in each file set. Never reuse the previous selection.
       setImportId((id) => id + 1)
       setMessage('')
     } catch {
-      setMessage('Cannot load file. Use Run JSON from prof.')
+      if (current === generation.current) setMessage('Cannot load file. Use Run JSON from prof.')
     }
   }
   return (
