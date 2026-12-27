@@ -177,6 +177,11 @@ try {
   for (const text of ['1e-5', '2e-5', '+1e-5 (100%)', '"false"', '0.123451', '0.123452', '+1e-6']) {
     assert(diff.includes(text), diff)
   }
+  await local.getByLabel('Select all visible runs').uncheck()
+  await local.getByLabel('Select trial-b', { exact: true }).check()
+  await local.getByLabel('Select trial-a', { exact: true }).check()
+  await local.getByText('Relative to trial-b', { exact: true }).waitFor()
+  assert((await local.locator('.pc-diff').innerText()).includes('-1e-5 (-50%)'))
   for (const [filter, result] of [['args.flag=false', 'trial-a'], ['args.flag="false"', 'trial-b']] as const) {
     await local.getByLabel('Search runs').fill(filter)
     await local.getByLabel(`Select ${result}`, { exact: true }).waitFor()

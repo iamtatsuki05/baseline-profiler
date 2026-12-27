@@ -126,3 +126,13 @@ it('distinguishes typed argument categories and scales numeric settings', () => 
   expect(scatterScale([0, 100, 1]).position(1)).toBeCloseTo(136.8)
   expect(scatterScale([1, 1]).position(1)).toBe(470)
 })
+
+it('uses the first selected run as the base even when rows have a different order', () => {
+  const second = { ...row, id: 2 }
+  expect(shareRows('Runs', [row, second], [2, 9, 1])).toEqual([second, row])
+})
+
+it('derives the numeric axis extent without passing one argument per experiment', () => {
+  const points = Array.from({ length: 180_000 }, (_, i) => i - 10)
+  expect(scatterScale(points).ticks).toEqual([-10, 179_989])
+})
