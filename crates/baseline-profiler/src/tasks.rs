@@ -206,8 +206,9 @@ impl Recorder {
             name,
             location.file(),
             location.line(),
-        )?;
-        Ok(track(Some(task), future))
+        )
+        .map_err(|(_, error)| error)?;
+        Ok(track(Some(Ok(task)), future))
     }
 }
 
@@ -232,7 +233,13 @@ pub fn instrument<F: Future>(
     line: u32,
     future: F,
 ) -> impl Future<Output = F::Output> {
-    let task = current().and_then(|ctx| Life::new(ctx, Cow::Borrowed(name), file, line).ok());
+    let task = current().map(|ctx| {
+        Life::new(ctx, Cow::Borrowed(name), file, line).map_err(|(mut ctx, _)| {
+            ctx.task = None;
+            ctx.event = None;
+            ctx
+        })
+    });
     track(task, future)
 }
 
@@ -253,22 +260,29 @@ impl Life {
         name: Cow<'static, str>,
         file: &'static str,
         line: u32,
-    ) -> io::Result<Self> {
+    ) -> Result<Self, (Context, io::Error)> {
         let mut state = ctx.state.lock().expect("recorder lock poisoned");
         let continuous = state.continuous.is_some();
         let profile = &mut state.run.profile;
         let id = profile.tasks.len();
         if id >= MAX_EVENTS && !continuous {
             profile.dropped += 1;
-            return Err(invalid("recording task limit reached"));
+            drop(state);
+            return Err((ctx, invalid("recording task limit reached")));
         }
         if line == 0 || check_name(&name, 4096).is_err() {
             profile.dropped += 1;
-            return Err(invalid("invalid task location or name"));
+            drop(state);
+            return Err((ctx, invalid("invalid task location or name")));
         }
-        let label = state
-            .register_file(file)
-            .inspect_err(|_| state.run.profile.dropped += 1)?;
+        let label = match state.register_file(file) {
+            Ok(label) => label,
+            Err(error) => {
+                state.run.profile.dropped += 1;
+                drop(state);
+                return Err((ctx, error));
+            }
+        };
         let id = if let Some(c) = &mut state.continuous {
             let id = c.task_counts[0] as usize;
             c.task_counts[0] += 1;
@@ -357,9 +371,22 @@ impl Drop for PollGuard<'_> {
     }
 }
 
-async fn track<F: Future>(mut life: Option<Life>, future: F) -> F::Output {
+async fn track<F: Future>(mut life: Option<Result<Life, Context>>, future: F) -> F::Output {
     let Some(life) = life.as_mut() else {
         return future.await;
+    };
+    let life = match life {
+        Ok(life) => life,
+        Err(ctx) => {
+            let mut future = pin!(future);
+            return poll_fn(|cx| {
+                let mut ctx = ctx.clone();
+                ctx.event = current_for(&ctx.state).and_then(|parent| parent.event);
+                let _frame = ctx.push(false);
+                future.as_mut().poll(cx)
+            })
+            .await;
+        }
     };
     let mut future = pin!(future);
     let out = poll_fn(|cx| {
