@@ -14,6 +14,15 @@ Search combines case-insensitive free text with typed conditions, for example `t
 
 Comparison displays preserve numeric precision and quote string arguments so small values and types remain distinguishable. Tiny numbers use scientific notation. Change annotations show up to six significant digits.
 
+## Inspect a dense system chart
+
+A long series keeps all saved samples. To draw it, the viewer uses the first, last,
+lowest and highest readings in each screen column. Move the pointer to inspect a
+reading or focus the chart and use the arrow keys to step through the original
+samples. Home and End go to the first and last samples. Enter or Space jumps to
+the recorded call at that time when one is available. The compacted-capture label
+indicates that the recorder already thinned the series before saving it.
+
 ## Compare recorded answers
 
 Choose **Demo**, select **QA**, then choose the question about the observatory. Increase the retained window count from one to three. The answer changes when the viewer ranks the saved candidates. The run metrics stay fixed.

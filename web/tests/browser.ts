@@ -225,6 +225,45 @@ try {
   await local.getByRole('button', { name: 'Hotspot process', exact: true }).click()
   await local.locator('.pc-source-active').filter({ hasText: 'def process():' }).waitFor()
   const longName = 'parser::' + 'nested_type::'.repeat(60) + 'render'
+  const denseFile = join(temp, 'system.json')
+  const points = Array.from({ length: 50_000 }, (_, i) => [i * 100, i === 25000 ? 99 : 1])
+  await writeFile(denseFile, JSON.stringify({
+    name: 'long-run', args: {}, metrics: { elapsed: 5 },
+    profile: {
+      schema: 1, mode: 'trace', duration_ns: 5_000_000, dropped: 0, sources: {},
+      events: [{ id: 1, name: 'spike', file: 'worker.rs', line: 2, thread: 1,
+        parent: null, start_ns: 2500000, duration_ns: 500, complete: true }],
+      series: [{ name: 'Utilization', device: 'gpu:0', unit: '%', points,
+        sampling_stride: 2, point_limit_reached: true }],
+    },
+  }))
+  await local.locator('input[type=file]').setInputFiles(denseFile)
+  await local.getByLabel('Select long-run', { exact: true }).waitFor()
+  const workspace = local.getByRole('navigation', { name: 'Workspace', exact: true })
+  await workspace.getByRole('button', { name: /System/ }).click()
+  const cursor = local.getByRole('slider', { name: 'Utilization sample' })
+  await cursor.waitFor()
+  assert.equal(await local.locator('.pc-system circle').count(), 1)
+  await local.getByText(/stride 2/).waitFor()
+  await cursor.press('End')
+  assert.equal(await cursor.getAttribute('aria-valuenow'), '50000')
+  await cursor.press('ArrowLeft')
+  assert.equal(await cursor.getAttribute('aria-valuenow'), '49999')
+  await cursor.press('Home')
+  assert.equal(await cursor.getAttribute('aria-valuenow'), '1')
+  const graph = local.locator('.pc-system svg')
+  await local.waitForFunction(() => {
+    const graph = document.querySelector('.pc-system svg')!
+    return graph.querySelector('polyline')!.points.length <= graph.getBoundingClientRect().width * 4
+  })
+  await cursor.scrollIntoViewIfNeeded()
+  const bounds = await graph.boundingBox()
+  assert(bounds)
+  const spike = { x: bounds.x + bounds.width * 355 / 700, y: bounds.y + bounds.height * 20 / 135 }
+  await local.mouse.move(spike.x, spike.y)
+  await local.waitForFunction(() => document.querySelector('[role=slider]')?.getAttribute('aria-valuenow') === '25001')
+  await cursor.press('Enter')
+  await local.getByRole('button', { name: 'Event 1: spike', exact: true }).waitFor()
   const large = JSON.parse(await readFile(loop, 'utf8'))
   large.name = 'long-symbols'
   large.profile.summary.functions[0].name = longName
