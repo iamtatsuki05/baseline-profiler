@@ -12,12 +12,18 @@ import sys
 import threading
 import time
 import tokenize
+import weakref
 
 __all__ = ["configure", "profile", "span", "argument", "metric", "finish"]
 _active = None
 _active_lock = threading.RLock()
 _PATH_MISS = object()
 _INTERNAL = str(Path(__file__).resolve().parent)
+
+
+class _ThreadIdentity:
+    def __init__(self, lane):
+        self.lane = lane
 
 
 class Recorder:
@@ -49,6 +55,10 @@ class Recorder:
         self.paths = {}
         self.path_cache = {}
         self.stacks = {}
+        self.thread_local = threading.local()
+        self.thread_lanes = weakref.WeakKeyDictionary()
+        self.live_threads = weakref.WeakValueDictionary()
+        self.next_thread = 0
         self.dropped = 0
         self.next_id = 0
         self.total_calls = 0
@@ -112,11 +122,49 @@ class Recorder:
             frame = frame.f_back
         return "<unavailable>", 1
 
+    def new_thread_id(self):
+        lane = self.next_thread
+        self.next_thread += 1
+        return lane
+
+    def thread_id(self):
+        identity = getattr(self.thread_local, "identity", None)
+        if identity is None:
+            ident = threading.get_ident()
+            thread = None
+            if self.mode == "sample":
+                thread = next((t for t in threading.enumerate()
+                               if t.ident == ident and not isinstance(t, threading._DummyThread)), None)
+            lane = self.thread_lanes.get(thread) if thread is not None else None
+            if lane is None:
+                lane = self.new_thread_id()
+            if thread is not None:
+                self.thread_lanes[thread] = lane
+            identity = _ThreadIdentity(lane)
+            self.thread_local.identity = identity
+            self.live_threads[ident] = identity
+        return identity.lane
+
+    def sample_thread_id(self, ident, thread_ref):
+        identity = self.live_threads.get(ident)
+        if identity is not None:
+            return identity.lane
+        thread = thread_ref() if thread_ref is not None else None
+        if thread is None or not thread.is_alive():
+            # _current_frames exposes reused handles, not native thread lifetimes.
+            # Without an explicit entry or a live Thread, do not join observations.
+            return self.new_thread_id()
+        lane = self.thread_lanes.get(thread)
+        if lane is None:
+            lane = self.new_thread_id()
+            self.thread_lanes[thread] = lane
+        return lane
+
     def begin(self, name, frame, definition=None):
         with self.lock:
             if self.closed:
                 return None
-            thread = threading.get_ident()
+            thread = self.thread_id()
             stack = self.stacks.setdefault(thread, [])
             file, line = self.location(frame)
             if file == "<unavailable>" and definition is not None:
@@ -183,7 +231,9 @@ class Recorder:
     def start(self):
         if self.mode == "trace":
             self.previous = sys.getprofile()
-            self.previous_thread = threading.getprofile() if hasattr(threading, "getprofile") else None
+            # Python 3.9 has setprofile but no public getter.
+            self.previous_thread = (threading.getprofile() if hasattr(threading, "getprofile")
+                                    else threading._profile_hook)
             if self.previous is not None or self.previous_thread is not None:
                 raise RuntimeError("an existing Python profile hook is active")
             self.frames = {}
@@ -194,12 +244,19 @@ class Recorder:
             self.worker.start()
 
     def trace(self, frame, event, arg):
+        if self.closed:
+            # Detach here so closing a recording leaves other threads' hooks untouched.
+            if sys.getprofile() == self.trace:
+                sys.setprofile(self.previous)
+            return
+        if event not in ("call", "return"):
+            return
         with self.lock:
             if self.closed:
                 return
             if event == "call" and self.path(frame.f_code.co_filename) is not None:
                 if self.wrapped_frames:
-                    pending = self.wrapped_frames.get(threading.get_ident())
+                    pending = self.wrapped_frames.get(self.thread_id())
                     if pending and pending[-1] is frame.f_code:
                         pending[-1] = None
                         return
@@ -208,7 +265,9 @@ class Recorder:
                     self.open_events[event_id][0]["kind"] = "trace"
                     self.frames[id(frame)] = event_id
             elif event == "return":
-                self.end(self.frames.pop(id(frame), None))
+                event_id = self.frames.pop(id(frame), None)
+                if event_id is not None:
+                    self.end(event_id)
 
     def sample(self):
         own_thread = threading.get_ident()
@@ -225,9 +284,12 @@ class Recorder:
                         self.time_stride *= 2
                 self.sample_times.append(now)
                 self.samples += 1
-                for thread, frame in sys._current_frames().items():
-                    if thread == own_thread:
+                live = {thread.ident: weakref.ref(thread) for thread in threading.enumerate()
+                        if not isinstance(thread, threading._DummyThread)}
+                for ident, frame in sys._current_frames().items():
+                    if ident == own_thread:
                         continue
+                    thread = self.sample_thread_id(ident, live.get(ident))
                     frames = []
                     while frame is not None:
                         filename = self.path(frame.f_code.co_filename)
@@ -255,8 +317,12 @@ class Recorder:
             self.closed = True
             ended = time.monotonic_ns() - self.origin
         if self.mode == "trace":
-            sys.setprofile(self.previous)
-            threading.setprofile(self.previous_thread)
+            if sys.getprofile() == self.trace:
+                sys.setprofile(self.previous)
+            thread_profile = (threading.getprofile() if hasattr(threading, "getprofile")
+                              else threading._profile_hook)
+            if thread_profile == self.trace:
+                threading.setprofile(self.previous_thread)
         self.stop.set()
         if self.worker is not None:
             self.worker.join()
@@ -344,11 +410,9 @@ def configure(**options):
 
 def _recorder():
     recorder = _active
-    if recorder is None or recorder.closed:
+    if recorder is None:
         with _active_lock:
-            if _active is None or _active.closed:
-                return configure()
-            return _active
+            return configure() if _active is None else _active
     return recorder
 
 
@@ -382,6 +446,8 @@ def profile(function):
     @functools.wraps(function)
     def wrapped(*args, **kwargs):
         recorder = _recorder()
+        if recorder.closed:
+            return function(*args, **kwargs)
         tracing = (recorder.mode == "trace" and sys.getprofile() == recorder.trace
                    and recorder.path(code.co_filename) is not None)
         if tracing and not native_wrapper:
@@ -392,8 +458,8 @@ def profile(function):
         if tracing:
             # A native cache wrapper needs an interval even on a cache hit.
             # Its first Python body call belongs to that same interval.
-            thread = threading.get_ident()
             with recorder.lock:
+                thread = recorder.thread_id()
                 pending = recorder.wrapped_frames.setdefault(thread, [])
                 pending.append(code)
         try:
@@ -423,6 +489,8 @@ def argument(name, value):
         raise ValueError("argument must be a string, boolean or finite JSON-safe number")
     recorder = _recorder()
     with recorder.lock:
+        if recorder.closed:
+            return
         if name in recorder.args or len(recorder.args) >= 64:
             raise ValueError("expected at most 64 distinct arguments, each recorded once")
         recorder.args[name] = value
@@ -439,6 +507,8 @@ def metric(name, value, *, unit="", device="application"):
         raise ValueError("unit and device must be short strings")
     recorder = _recorder()
     with recorder.lock:
+        if recorder.closed:
+            return
         if name not in recorder.metrics and len(recorder.metrics) >= 63:
             raise ValueError("at most 63 explicit metrics are supported")
         series = recorder.series.setdefault(name, {"name": name, "unit": unit, "device": device, "points": []})
