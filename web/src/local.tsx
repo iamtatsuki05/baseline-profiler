@@ -95,7 +95,7 @@ export function Local({
           key={importId}
           records={rows}
           onImport={() => file.current?.click()}
-          initialRun={importId === 0 ? Number(query.get('run')) || 1 : 1}
+          initialRun={importId === 0 && query.has('run') ? Number(query.get('run')) : undefined}
           initialEvent={importId === 0 && query.has('event') ? Number(query.get('event')) : undefined}
         />
       ) : (

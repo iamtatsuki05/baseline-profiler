@@ -148,15 +148,18 @@ export function Console({
   const [clone, setClone] = useState<Run | null>(null)
   const [eventId, setEventId] = useState(initialEvent)
   const projects = [...new Set(records.map((r) => r.project))]
+  const scoped = useMemo(
+    () => (project ? records.filter((r) => r.project === project) : records),
+    [records, project],
+  )
   const { rows, filterError } = useMemo(() => {
-    const scoped = records.filter((r) => !project || r.project === project)
     try {
       return { rows: scoped.filter(compileRunFilter(scoped, query)), filterError: '' }
     } catch (error) {
       return { rows: [], filterError: error instanceof Error ? error.message : 'Invalid search.' }
     }
-  }, [records, project, query])
-  const summary = records.find((r) => r.id === activeId) ?? rows[0] ?? records[0]
+  }, [scoped, query])
+  const summary = scoped.find((r) => r.id === activeId) ?? rows[0] ?? scoped[0]
   const [detail, setDetail] = useState<SavedRun>()
   const [detailError, setDetailError] = useState('')
   // Reuse the current request across tabs without keeping every opened profile alive.
@@ -222,6 +225,7 @@ export function Console({
             value={project}
             onChange={(e) => {
               setProject(e.currentTarget.value)
+              setEventId(undefined)
               setQuery('')
             }}
           >
@@ -294,7 +298,7 @@ export function Console({
                   setEventId(undefined)
                 }}
               >
-                {records.map((r) => (
+                {scoped.map((r) => (
                   <option key={r.id} value={r.id}>
                     {r.run.name}
                   </option>
