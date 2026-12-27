@@ -47,7 +47,24 @@ class Recorder:
         # origin shared with the parent needs a system-wide clock.
         self.host_origin = (time.clock_gettime_ns(time.CLOCK_UPTIME_RAW)
                             if clock_origin and sys.platform == "darwin" else None)
-        self.origin = time.monotonic_ns()
+        self.clock = (time.perf_counter_ns
+                      if sys.platform == "win32" and sys.version_info < (3, 13)
+                      else time.monotonic_ns)
+        if clock_origin and sys.platform == "win32" and sys.version_info < (3, 10):
+            # Python 3.9's performance clock is process-relative on Windows.
+            import ctypes
+            kernel = ctypes.WinDLL("kernel32")
+            frequency = ctypes.c_longlong()
+            counter = ctypes.c_longlong()
+            for query in (kernel.QueryPerformanceFrequency, kernel.QueryPerformanceCounter):
+                query.argtypes = [ctypes.POINTER(ctypes.c_longlong)]
+                query.restype = ctypes.c_int
+            if not kernel.QueryPerformanceFrequency(ctypes.byref(frequency)) or frequency.value <= 0:
+                raise OSError("QueryPerformanceFrequency failed")
+            if not kernel.QueryPerformanceCounter(ctypes.byref(counter)) or counter.value < 0:
+                raise OSError("QueryPerformanceCounter failed")
+            self.host_origin = counter.value * 1_000_000_000 // frequency.value
+        self.origin = self.clock()
         self.events = []
         self.args = {}
         self.metrics = {}
@@ -172,7 +189,7 @@ class Recorder:
                 line = definition.co_firstlineno
             event = {"id": self.next_id, "parent": stack[-1] if stack else None,
                      "name": str(name)[:256], "file": file, "line": line,
-                     "start_ns": time.monotonic_ns() - self.origin, "duration_ns": 0,
+                     "start_ns": self.clock() - self.origin, "duration_ns": 0,
                      "thread": thread, "kind": "span", "complete": False}
             if definition is not None:
                 event["definition_file"] = self.path(definition.co_filename) or "<unavailable>"
@@ -203,7 +220,7 @@ class Recorder:
             if item is None:
                 return
             event, children = item
-            event["duration_ns"] = max(0, time.monotonic_ns() - self.origin - event["start_ns"])
+            event["duration_ns"] = max(0, self.clock() - self.origin - event["start_ns"])
             event["complete"] = True
             stack = self.stacks.get(event["thread"], [])
             if not stack or stack[-1] != event_id:
@@ -275,7 +292,7 @@ class Recorder:
             with self.lock:
                 if self.closed:
                     return
-                now = time.monotonic_ns() - self.origin
+                now = self.clock() - self.origin
                 if self.sample_times and (self.samples - 1) % self.time_stride:
                     self.sample_times.pop()
                 if len(self.sample_times) == self.max_events:
@@ -315,7 +332,7 @@ class Recorder:
             if self.closed:
                 return None
             self.closed = True
-            ended = time.monotonic_ns() - self.origin
+            ended = self.clock() - self.origin
         if self.mode == "trace":
             if sys.getprofile() == self.trace:
                 sys.setprofile(self.previous)
@@ -521,7 +538,7 @@ def metric(name, value, *, unit="", device="application"):
             points[:] = points[::2] if recorder.max_events > 1 else []
             recorder.dropped += before - len(points)
             series["point_limit_reached"] = True
-        points.append([time.monotonic_ns() - recorder.origin, value])
+        points.append([recorder.clock() - recorder.origin, value])
 
 def finish(status="completed"):
     """Flush a standalone capture. Returns None when already flushed."""

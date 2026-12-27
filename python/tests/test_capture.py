@@ -564,6 +564,36 @@ for name, value in [('workers', 5), ('x', []), ('x', float('nan')), ('x', 2**53)
         self.assertEqual(result.returncode, 1)
         self.assertNotIn("loss", run["metrics"])
 
+    def test_windows_capture_uses_high_resolution_host_clock(self):
+        import ctypes
+        import baseline_profiler as bp
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        for version in [(3, 9), (3, 10), (3, 11), (3, 12), (3, 13)]:
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as directory:
+                frequency = Mock(side_effect=lambda value: setattr(value._obj, "value", 10_000_000) or 1)
+                counter = Mock(side_effect=lambda value: setattr(value._obj, "value", 90_000_000) or 1)
+                kernel = SimpleNamespace(QueryPerformanceFrequency=frequency, QueryPerformanceCounter=counter)
+                origin = 500 if version == (3, 9) else 9_000_000_000
+                perf = Mock(side_effect=[origin, origin + 50, origin + 100, origin + 150, origin + 200])
+                monotonic = Mock(side_effect=[9_000_000_000 + n for n in [0, 50, 100, 150, 200]]
+                                 if version >= (3, 13) else [600_000_000] * 5)
+                with patch.object(sys, "platform", "win32"), patch.object(sys, "version_info", version), \
+                     patch.object(ctypes, "WinDLL", return_value=kernel, create=True), \
+                     patch.object(bp.time, "perf_counter_ns", perf), patch.object(bp.time, "monotonic_ns", monotonic), \
+                     patch.object(bp, "_active", None):
+                    bp.configure(output=Path(directory) / "clock.json", clock_origin=True, no_source=True)
+                    with bp.span("work"):
+                        pass
+                    bp.metric("point", 1)
+                    run = bp.finish()
+                self.assertEqual(run["_capture_origin_ns"], 9_000_000_000)
+                event = run["profile"]["events"][0]
+                self.assertEqual((event["start_ns"], event["duration_ns"]), (50, 50))
+                self.assertEqual(run["profile"]["series"][0]["points"], [[150, 1]])
+                self.assertEqual(run["profile"]["duration_ns"], 200)
+                self.assertEqual(counter.call_count, 1 if version == (3, 9) else 0)
+
 
 if __name__ == "__main__":
     unittest.main()

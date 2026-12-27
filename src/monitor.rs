@@ -238,10 +238,10 @@ impl GpuPoll {
 
 pub struct MonitorHandle {
     stop: Sender<()>,
-    worker: Option<JoinHandle<MonitorOutput>>,
+    worker: Option<JoinHandle<std::io::Result<MonitorOutput>>>,
 }
 
-pub fn start(pid: u32, origin: Instant) -> MonitorHandle {
+pub fn start(pid: u32, origin: u64) -> MonitorHandle {
     let (stop, receiver) = mpsc::channel();
     MonitorHandle {
         stop,
@@ -261,6 +261,12 @@ impl MonitorHandle {
             .unwrap()
             .join()
             .expect("host monitor panicked")
+            .unwrap_or_else(|error| {
+                eprintln!(
+                    "prof: system series omitted because the monotonic clock failed: {error}"
+                );
+                MonitorOutput::default()
+            })
     }
 }
 
@@ -300,7 +306,7 @@ fn push(series: &mut Series, name: &str, unit: &str, device: &str, time: u64, va
     samples.observations += 1;
 }
 
-fn collect(pid: u32, origin: Instant, stop: Receiver<()>) -> MonitorOutput {
+fn collect(pid: u32, origin: u64, stop: Receiver<()>) -> std::io::Result<MonitorOutput> {
     let mut system = System::new();
     let pid = Pid::from_u32(pid);
     let process_device = format!("process:{}", pid.as_u32());
@@ -321,7 +327,7 @@ fn collect(pid: u32, origin: Instant, stop: Receiver<()>) -> MonitorOutput {
                 .with_memory()
                 .with_disk_usage(),
         );
-        let time = origin.elapsed().as_nanos().min(u64::MAX as u128) as u64;
+        let time = crate::capture::elapsed_ns(origin)?;
         push(
             &mut series,
             "Memory used",
@@ -394,11 +400,15 @@ fn collect(pid: u32, origin: Instant, stop: Receiver<()>) -> MonitorOutput {
             );
         }
         #[cfg(target_os = "linux")]
-        linux_host_samples(&mut series, origin);
+        linux_host_samples(&mut series, origin)?;
         #[cfg(target_os = "linux")]
-        if gpu.due(origin.elapsed()) {
+        if gpu.due(Duration::from_nanos(crate::capture::elapsed_ns(origin)?)) {
             let result = nvidia_sample();
-            gpu.observe(&mut series, origin.elapsed(), result);
+            gpu.observe(
+                &mut series,
+                Duration::from_nanos(crate::capture::elapsed_ns(origin)?),
+                result,
+            );
         }
         warmed_up = true;
         match stop.recv_timeout(INTERVAL.saturating_sub(cycle.elapsed())) {
@@ -420,7 +430,7 @@ fn collect(pid: u32, origin: Instant, stop: Receiver<()>) -> MonitorOutput {
             "sampling_stride": samples.stride.max(1)})
         })
         .collect();
-    MonitorOutput {
+    Ok(MonitorOutput {
         series,
         #[cfg(target_os = "linux")]
         gpu_observation: Some(gpu.observation),
@@ -430,7 +440,7 @@ fn collect(pid: u32, origin: Instant, stop: Receiver<()>) -> MonitorOutput {
         gpu_history: gpu.history,
         #[cfg(not(target_os = "linux"))]
         gpu_history: GpuHistory::default(),
-    }
+    })
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -469,14 +479,14 @@ fn cpu_sensor(name: &str) -> bool {
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn linux_host_samples(series: &mut Series, origin: Instant) {
+fn linux_host_samples(series: &mut Series, origin: u64) -> std::io::Result<()> {
     use std::fs;
-    let timestamp = || origin.elapsed().as_nanos().min(u64::MAX as u128) as u64;
+    let timestamp = || crate::capture::elapsed_ns(origin);
     if let Some((rx, tx)) = fs::read_to_string("/proc/net/dev")
         .ok()
         .and_then(|text| network_totals(&text))
     {
-        let time = timestamp();
+        let time = timestamp()?;
         push(
             series,
             "Network receive total",
@@ -506,7 +516,7 @@ fn linux_host_samples(series: &mut Series, origin: Instant) {
                 .ok()
                 .and_then(|text| scaled_sensor(&text, 1000.0))
             {
-                push(series, "CPU frequency", "MHz", &name, timestamp(), value);
+                push(series, "CPU frequency", "MHz", &name, timestamp()?, value);
             }
         }
     }
@@ -538,11 +548,19 @@ fn linux_host_samples(series: &mut Series, origin: Instant) {
                         sensor.file_name().to_string_lossy(),
                         name
                     );
-                    push(series, "CPU temperature", "°C", &device, timestamp(), value);
+                    push(
+                        series,
+                        "CPU temperature",
+                        "°C",
+                        &device,
+                        timestamp()?,
+                        value,
+                    );
                 }
             }
         }
     }
+    Ok(())
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -832,7 +850,7 @@ mod tests {
         assert!(cpu_sensor("x86_pkg_temp"));
         assert!(!cpu_sensor("acpitz"));
         let mut live = Series::new();
-        linux_host_samples(&mut live, Instant::now());
+        linux_host_samples(&mut live, crate::capture::monotonic_ns().unwrap()).unwrap();
     }
 
     #[test]
@@ -897,16 +915,26 @@ mod tests {
     }
 
     #[test]
+    fn invalid_clock_omits_system_output() {
+        assert!(crate::capture::elapsed_ns(u64::MAX).is_err());
+        let output = start(std::process::id(), u64::MAX).finish();
+        assert!(output.series.is_empty());
+        assert!(output.gpu_observation.is_none());
+    }
+
+    #[test]
     fn real_host_collects_aligned_memory_cpu_and_io() {
-        let origin = Instant::now();
+        let origin = crate::capture::monotonic_ns().unwrap();
+        thread::sleep(Duration::from_millis(20));
+        let before_start = crate::capture::elapsed_ns(origin).unwrap();
         let monitor = start(std::process::id(), origin);
         thread::sleep(Duration::from_millis(650));
         let series = monitor.finish().series;
-        let end = origin.elapsed().as_nanos() as u64;
+        let end = crate::capture::elapsed_ns(origin).unwrap();
         for metric in &series {
             let points = metric["points"].as_array().unwrap();
             assert!(!points.is_empty());
-            let mut previous = 0;
+            let mut previous = before_start;
             for point in points {
                 let time = point[0].as_u64().unwrap();
                 assert!(time >= previous && time <= end);

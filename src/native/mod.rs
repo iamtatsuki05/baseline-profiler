@@ -15,7 +15,6 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command, ExitStatus},
-    time::Instant,
 };
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const PROBE: &str = include_str!("probe.rs");
@@ -320,21 +319,20 @@ fn execute(dir: &Path, binary: &Path, params: &[OsString]) -> Result<i32> {
         .as_u64()
         .filter(|n| (1..=100_000).contains(n))
         .ok_or("invalid detail limit")? as usize;
-    let origin = capture::monotonic_ns();
-    let start = Instant::now();
+    let origin = capture::monotonic_ns()?;
     let mut child = Command::new(binary)
         .args(params)
         .env_remove(OBJECT)
         .env_remove("RUSTC_WRAPPER")
         .env("PROF_NATIVE_LOG", &log)
         .spawn()?;
-    let monitor = (opts["system"] == true).then(|| crate::monitor::start(child.id(), start));
+    let monitor = (opts["system"] == true).then(|| crate::monitor::start(child.id(), origin));
     let done = std::sync::atomic::AtomicBool::new(false);
     let (status, duration, recording, resolver) = std::thread::scope(|scope| {
         let reader = scope.spawn(|| channel.collect(origin, limit, &done));
         let symbols = scope.spawn(|| symbols::Resolver::new(binary).map_err(|err| err.to_string()));
         let status = child.wait();
-        let duration = start.elapsed().as_nanos() as u64;
+        let duration = capture::elapsed_ns(origin);
         if let Some(monitor) = &monitor {
             monitor.stop();
         }
@@ -348,6 +346,7 @@ fn execute(dir: &Path, binary: &Path, params: &[OsString]) -> Result<i32> {
         )
     });
     let code = exit(status?);
+    let duration = duration?;
     let series = monitor.map(|m| m.finish()).unwrap_or_default();
     opts["status"] = Value::from(match code {
         0 => "completed",
