@@ -757,6 +757,23 @@ for name, value in [('workers', 5), ('x', []), ('x', float('nan')), ('x', 2**53)
         self.assertLessEqual(len(p["events"]), 3)
         self.assertTrue(all(e["duration_ns"] == 0 for e in p["events"]))
 
+    def test_trace_reuses_the_definition_but_records_each_call_site(self):
+        result, run, _ = self.run_script(
+            "import baseline_profiler as bp\n"
+            "def work(): pass\n"
+            "work()\n"
+            "bp._active.path_cache.clear()\n"
+            "work()\n"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        profile = run["profile"]
+        calls = [e for e in profile["events"] if e["name"] == "work"]
+        self.assertEqual([(e["file"], e["line"]) for e in calls], [("main.py", 3), ("main.py", 5)])
+        functions = [f for f in profile["summary"]["functions"] if f["name"] == "work"]
+        self.assertEqual(
+            [(f["file"], f["line"], f["recorded_count"]) for f in functions], [("main.py", 2, 2)]
+        )
+
     def test_trace_keeps_exact_child_time_across_excluded_frames_and_compaction(self):
         result, run, _ = self.run_script(
             "from itertools import count\n"

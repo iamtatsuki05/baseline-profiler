@@ -309,12 +309,20 @@ class Recorder:
         if self.closed:
             return None
         thread = self._current_thread()
-        file, line = self.location(frame)
+        if (
+            trace_file is not None
+            and frame is not None
+            and frame.f_code.co_filename == definition.co_filename
+        ):
+            file, line = trace_file, frame.f_lineno
+        else:
+            file, line = self.location(frame)
         if file == "<unavailable>" and definition is not None:
             file = trace_file or self.path(definition.co_filename) or file
             line = definition.co_firstlineno
+        event_id = self.next_id
         event = {
-            "id": self.next_id,
+            "id": event_id,
             "parent": thread.stack[-1] if thread.stack else None,
             "name": str(name)[:256],
             "file": file,
@@ -335,10 +343,10 @@ class Recorder:
         if thread.stack is None:
             thread.stack = []
             self.thread_count += 1
-        self.open_events[event["id"]] = [event, 0, thread.stack]
+        self.open_events[event_id] = [event, 0, thread.stack]
         self.retain(event)
-        thread.stack.append(event["id"])
-        return event["id"]
+        thread.stack.append(event_id)
+        return event_id
 
     def retain(self, event):
         # Only the latest slot is provisional between stride boundaries.
@@ -362,7 +370,10 @@ class Recorder:
         if item is None:
             return
         event, children, stack = item
-        event["duration_ns"] = max(0, self.clock() - self.origin - event["start_ns"])
+        duration = self.clock() - self.origin - event["start_ns"]
+        if duration < 0:
+            duration = 0
+        event["duration_ns"] = duration
         event["complete"] = True
         if not stack or stack[-1] != event_id:
             # A synchronous region can straddle a coroutine suspension.
@@ -378,16 +389,18 @@ class Recorder:
         stack.pop()
         if stack:
             parent = self.open_events[stack[-1]]
-            parent[1] += event["duration_ns"]
-        key = (
-            event["name"],
-            event.get("definition_file", event["file"]),
-            event.get("definition_line", event["line"]),
-        )
-        stat = self.totals.setdefault(key, [0, 0, 0])
+            parent[1] += duration
+        if "definition_file" in event:
+            key = event["name"], event["definition_file"], event["definition_line"]
+        else:
+            key = event["name"], event["file"], event["line"]
+        stat = self.totals.get(key)
+        if stat is None:
+            stat = self.totals.setdefault(key, [0, 0, 0])
         stat[0] += 1
-        stat[1] += event["duration_ns"]
-        stat[2] += max(0, event["duration_ns"] - children)
+        stat[1] += duration
+        if duration > children:
+            stat[2] += duration - children
 
     def start(self):
         if self.mode == "trace":
@@ -426,7 +439,10 @@ class Recorder:
         if event != "call":
             return
         code = frame.f_code
-        label = self.path(code.co_filename)
+        filename = code.co_filename
+        label = self.path_cache.get(filename, _PATH_MISS)
+        if label is _PATH_MISS:
+            label = self.path(filename)
         if label is None:
             return
         with self.lock:
