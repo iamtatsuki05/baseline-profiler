@@ -7,7 +7,7 @@ use std::{
     error::Error,
     ffi::OsString,
     fs::{self, File, OpenOptions},
-    io::{BufReader, BufWriter, Write},
+    io::{BufReader, BufWriter, Read, Write},
     path::{Path, PathBuf},
     process::Command,
     sync::{
@@ -115,9 +115,18 @@ fn read_record<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
         use std::os::windows::fs::OpenOptionsExt;
         options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
     }
-    Ok(serde_json::from_reader(BufReader::new(
-        options.open(path)?,
-    ))?)
+    const BUFFER_LIMIT: u64 = 8 * 1024 * 1024;
+    let file = options.open(path)?;
+    let size = file.metadata()?.len();
+    if size >= BUFFER_LIMIT {
+        return Ok(serde_json::from_reader(BufReader::new(file))?);
+    }
+    let mut bytes = Vec::with_capacity(size as usize + 1);
+    file.take(size + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 != size {
+        return Err("capture record changed size during collection".into());
+    }
+    Ok(serde_json::from_slice(&bytes)?)
 }
 
 fn publish(path: &Path, write: impl FnOnce(&mut BufWriter<File>) -> Result<()>) -> Result<()> {
@@ -707,5 +716,44 @@ mod tests {
         let link = temp.path().join("link.json");
         std::os::unix::fs::symlink(path, &link).unwrap();
         assert!(read_record::<Value>(&link).is_err());
+    }
+
+    #[test]
+    fn record_reader_preserves_values_and_rejects_trailing_data_at_all_sizes() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("record.json");
+        let expected = json!({
+            "label": "日本語\n\"\\",
+            "numbers": [u64::MAX, i64::MIN, 5e-324, 1.2345678901234567, 1e308],
+        });
+        let source = serde_json::to_vec(&expected).unwrap();
+        for size in [
+            source.len(),
+            8 * 1024 * 1024 - 1,
+            8 * 1024 * 1024,
+            8 * 1024 * 1024 + 1,
+        ] {
+            let mut bytes = source.clone();
+            bytes.resize(size, b' ');
+            fs::write(&path, &bytes).unwrap();
+            assert_eq!(read_record::<Value>(&path).unwrap(), expected);
+            bytes.extend_from_slice(b"null");
+            fs::write(&path, &bytes).unwrap();
+            assert!(read_record::<Value>(&path).is_err());
+        }
+    }
+
+    #[test]
+    fn record_reader_rejects_invalid_json_and_preserves_exit_codes() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("record.json");
+        for bytes in [b"".as_slice(), b"{", b"[1,]", b"\"\xff\"", b"1e999"] {
+            fs::write(&path, bytes).unwrap();
+            assert!(read_record::<Value>(&path).is_err());
+        }
+        fs::write(&path, b"-15\n").unwrap();
+        assert_eq!(read_record::<i64>(&path).unwrap(), -15);
+        fs::write(&path, b"9223372036854775808").unwrap();
+        assert!(read_record::<i64>(&path).is_err());
     }
 }
