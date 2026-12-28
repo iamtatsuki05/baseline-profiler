@@ -753,6 +753,33 @@ for name, value in [('workers', 5), ('x', []), ('x', float('nan')), ('x', 2**53)
         self.assertLessEqual(len(p["events"]), 3)
         self.assertTrue(all(e["duration_ns"] == 0 for e in p["events"]))
 
+    def test_trace_keeps_exact_child_time_across_excluded_frames_and_compaction(self):
+        result, run, _ = self.run_script(
+            "from itertools import count\n"
+            "from baseline_profiler import _active\n"
+            "def leaf(): pass\n"
+            "exec(compile('def bridge(): leaf()', '<outside>', 'exec'))\n"
+            "def outer():\n"
+            "    for _ in range(7): bridge()\n"
+            "_active.clock = count(_active.clock(), 11).__next__\n"
+            "outer()\n",
+            max_events=3,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        profile = run["profile"]
+        self.assertEqual([e["id"] for e in profile["events"]], [0, 4, 8])
+        self.assertEqual(profile["events"][-1]["line"], 6)
+        self.assertEqual(profile["events"][-1]["definition_line"], 3)
+        summary = profile["summary"]
+        self.assertEqual(summary["total_calls"], 9)
+        self.assertEqual(summary["incomplete_calls"], 0)
+        times = {
+            f["name"]: (f["recorded_count"], f["inclusive_ns"], f["self_ns"])
+            for f in summary["functions"]
+        }
+        self.assertEqual(times["leaf"], (7, 77, 77))
+        self.assertEqual(times["outer"], (1, 165, 88))
+
     def test_long_trace_counts_final_calls_after_detail_compaction(self):
         result, run, _ = self.run_script(
             "def f(): pass\ndef final(): pass\nfor _ in range(50000): f()\nfinal()\n", max_events=8
