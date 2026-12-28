@@ -191,8 +191,33 @@ pub(crate) struct PythonProfile {
     pub(crate) duration_ns: u64,
     events: Vec<PythonEvent>,
     series: Vec<ProfileSeries>,
+    // Flattened fields are buffered before conversion to Value. A large
+    // function table would briefly occupy both trees.
+    #[serde(
+        default,
+        deserialize_with = "read_summary",
+        skip_serializing_if = "Option::is_none"
+    )]
+    summary: Option<Value>,
+    #[serde(
+        default,
+        deserialize_with = "read_summary",
+        skip_serializing_if = "Option::is_none"
+    )]
+    span_summary: Option<Value>,
+    #[serde(
+        default,
+        deserialize_with = "read_summary",
+        skip_serializing_if = "Option::is_none"
+    )]
+    sample_summary: Option<Value>,
     #[serde(flatten)]
     fields: Value,
+}
+
+// Preserve a present null separately from an absent summary.
+fn read_summary<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
+    serde::Deserialize::deserialize(d).map(Some)
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -455,6 +480,26 @@ mod tests {
         assert_eq!(run.origin, Some(700));
         input.as_object_mut().unwrap().remove("_capture_origin_ns");
         assert_eq!(serde_json::to_value(run).unwrap(), input);
+    }
+
+    #[test]
+    fn python_summary_fields_distinguish_missing_null_and_extended_values() {
+        for key in ["summary", "span_summary", "sample_summary"] {
+            for value in [
+                Value::Null,
+                json!({
+                    "functions": [{"name": "step", "recorded_count": 9007199254740993_u64,
+                        "line": null, "extra": [null, true, 0.125]}],
+                    "extra": {"count": u64::MAX}
+                }),
+            ] {
+                let mut input = json!({"duration_ns": 10, "events": [], "series": []});
+                input[key] = value;
+                let profile: PythonProfile =
+                    serde_json::from_slice(&serde_json::to_vec(&input).unwrap()).unwrap();
+                assert_eq!(serde_json::to_value(profile).unwrap(), input);
+            }
+        }
     }
 
     #[test]
