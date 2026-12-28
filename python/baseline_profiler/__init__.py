@@ -3,6 +3,7 @@
 import atexit
 import contextlib
 import functools
+import itertools
 import json
 import math
 import os
@@ -584,7 +585,10 @@ class Recorder:
         # Exclusive creation prevents a capture from replacing a previous run.
         fd = os.open(self.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(result, handle, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+            encoder = json.JSONEncoder(ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+            chunks = encoder.iterencode(result)
+            while block := "".join(itertools.islice(chunks, 1024)):
+                handle.write(block)
         return result
 
 
