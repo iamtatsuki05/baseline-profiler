@@ -176,11 +176,29 @@ class CaptureTest(unittest.TestCase):
             max_events=1,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertLess(int(result.stdout), 512)
+        retained_blocks = int(result.stdout)
+        self.assertGreater(retained_blocks, 0)
+        self.assertLess(retained_blocks, 512)
         summary = run["profile"]["summary"]
         self.assertEqual(summary["threads"], 512)
         self.assertEqual(summary["total_calls"], 512)
         self.assertEqual(summary["incomplete_calls"], 0)
+
+    def test_span_can_finish_after_its_thread_exits(self):
+        result, run, _ = self.run_script(
+            "import threading\nfrom baseline_profiler import span\n"
+            "outer, inner = span('outer'), span('inner')\n"
+            "def start():\n    outer.__enter__()\n    inner.__enter__()\n"
+            "worker = threading.Thread(target=start)\n"
+            "worker.start()\nworker.join()\n"
+            "inner.__exit__(None, None, None)\nouter.__exit__(None, None, None)\n",
+            mode="spans",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        outer, inner = run["profile"]["events"]
+        self.assertTrue(outer["complete"] and inner["complete"])
+        self.assertEqual(inner["parent"], outer["id"])
+        self.assertEqual(run["profile"]["summary"]["threads"], 1)
 
     def test_sample_lanes_match_spans_before_and_after_first_entry(self):
         result, run, _ = self.run_script(
