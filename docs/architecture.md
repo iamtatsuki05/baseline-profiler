@@ -6,6 +6,7 @@ Open a JSON file directly or import it into a private workspace. Both paths use 
 
 | Part | Responsibility |
 | --- | --- |
+| [Command launcher](capture.md#capture-a-python-command) | Run the original command, register Python processes and assemble their private recordings. |
 | [Python recorder](capture.md) | Sample stacks, trace calls or time explicit spans. |
 | [Rust instrumentation](rust.md) | Trace compiled functions through Cargo or record spans and async tasks with the SDK. |
 | [System monitor](monitor.md) | Align available host and device samples with the recorded program. |

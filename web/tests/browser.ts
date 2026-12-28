@@ -326,6 +326,25 @@ try {
   await local.getByRole('button', { name: 'Open task ' + left.id, exact: true }).click()
   await table.waitFor()
   await writeFile(
+    join(temp, 'supervisor.py'),
+    "import subprocess, sys\nsubprocess.run([sys.executable, 'worker.py'], check=True)\n",
+  )
+  await writeFile(join(temp, 'worker.py'), 'def worker_job(): return 7\nworker_job()\n')
+  const python = process.platform === 'win32' ? 'python' : 'python3'
+  const processes = join(temp, 'processes.json')
+  execFileSync(
+    binary,
+    ['--trace', 'run', '--no-system', '--output', processes, '--', python, '-m', 'supervisor'],
+    { cwd: temp },
+  )
+  await local.locator('input[type=file]').setInputFiles(processes)
+  await local.getByRole('button', { name: /^Profile supervisor \[pid \d+\]$/ }).waitFor()
+  await local.getByRole('button', { name: /^Profile worker\.py \[pid \d+\]$/ }).click()
+  await local.getByRole('button', { name: 'Calls', exact: true }).click()
+  await local.getByRole('button', { name: 'worker_job', exact: true }).click()
+  await local.locator('dt:has-text("Definition") + dd button').click()
+  await local.locator('.pc-source-active').filter({ hasText: 'def worker_job()' }).waitFor()
+  await writeFile(
     join(temp, 'loop.py'),
     'def process():\n    return 3\nfor _ in range(25001): process()\n',
   )

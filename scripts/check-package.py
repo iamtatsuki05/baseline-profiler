@@ -37,13 +37,20 @@ def check_archives(directory):
         if meta["Name"] != "baseline-profiler" or meta.get_all("Requires-Dist"):
             raise ValueError("unexpected distribution name or Python runtime dependency")
         version = meta["Version"]
-        if (
-            "baseline_profiler/__init__.py" not in paths
-            or "baseline_profiler/_runner.py" not in paths
-            or "baseline_profiler/_accelerators.py" not in paths
-            or "baseline_profiler/_tpu.py" not in paths
-        ):
+        modules = {
+            "baseline_profiler/__init__.py",
+            "baseline_profiler/_runner.py",
+            "baseline_profiler/_accelerators.py",
+            "baseline_profiler/_tpu.py",
+            "baseline_profiler/_torchrun.py",
+            "baseline_profiler/export.py",
+            "baseline_profiler/_process.py",
+            "baseline_profiler/_sitecustomize.py",
+        }
+        if not modules.issubset(paths):
             raise ValueError("wheel is missing the Python SDK")
+        if "sitecustomize.py" in paths:
+            raise ValueError("installing the wheel must not enable capture at interpreter startup")
         (binary_path,) = (p for p in paths if p.endswith(".data/scripts/prof"))
         binary = wheel.read(binary_path)
         for prefix in (
@@ -83,11 +90,9 @@ def check_archives(directory):
             "build.rs",
             "LICENSE",
             "src/main.rs",
+            "src/launch.rs",
             "src/schema.sql",
-            "python/baseline_profiler/__init__.py",
-            "python/baseline_profiler/_runner.py",
-            "python/baseline_profiler/_accelerators.py",
-            "python/baseline_profiler/_tpu.py",
+            *(f"python/{module}" for module in modules),
             "web/dist/index.html",
             "packaging/README.md",
             "packaging/THIRD-PARTY-NOTICES.txt",
@@ -189,6 +194,33 @@ def smoke(wheel=None, version=None, interpreter=None):
         if "helper.py" not in capture["profile"]["sources"]:
             raise ValueError("capture omitted the imported local source")
         json.loads(run([str(binary), "hotspots", "--input", "run.json", "--json"], root, env))
+        (root / "launch.py").write_text(
+            "import subprocess, sys\nsubprocess.run([sys.executable, '-m', 'app'], check=True)\n"
+        )
+        text = run(
+            [
+                str(binary),
+                "--trace",
+                "run",
+                "--no-system",
+                "--output",
+                "processes.json",
+                "--",
+                str(python),
+                "-m",
+                "launch",
+            ],
+            root,
+            env,
+        )
+        parent, child = json.loads((root / "processes.json").read_text())
+        if (
+            text.strip() != "4950"
+            or child["args"]["prof_ppid"] != parent["args"]["prof_pid"]
+            or child["metrics"]["score"] != 4950
+            or "helper.py" not in child["profile"]["sources"]
+        ):
+            raise ValueError("installed CLI did not preserve the child process and its source")
         preview = json.loads(
             run(
                 [

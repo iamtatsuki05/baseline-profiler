@@ -58,6 +58,9 @@ Use the project and group IDs with [import](#import). The remaining commands bel
 
 ### Inspect recorded runs
 
+`prof run list` and `prof run show` query the workspace. To launch a command
+locally, use [`prof run -- COMMAND`](capture.md#capture-a-python-command).
+
 ```sh
 prof project list --json
 prof project show 1 --json

@@ -56,6 +56,21 @@ Open the private URL printed by `prof view`. In **Profile**, select `make_csv` i
 
 The recorder refuses to overwrite `run.json`. Use a new output filename for each capture. See the [quick start](docs/quickstart.md) for more steps or [Build a distribution](docs/releasing.md) for a wheel containing the CLI and Python SDK.
 
+## Profile a Python command
+
+Put `--` before the command you normally run. Use the same environment and
+arguments as an unprofiled run.
+
+```sh
+prof run --output tests.json -- pytest tests/
+prof --trace run --output api.json -- uvicorn app:app --workers 2
+prof run --output batch.json -- uv run batch.py
+```
+
+Open a recording with `prof view --input api.json`. Each observed Python
+process has its own timeline. See [Python commands and workers](docs/capture.md#capture-a-python-command)
+for subprocess coverage, source privacy and output options.
+
 ## Choose how much to record
 
 ```sh

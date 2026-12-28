@@ -56,6 +56,19 @@ prof view --input run.json
 
 `run.json` は上書きされません。再計測には別の出力ファイル名を使ってください。詳しい操作は[クイックスタート](docs/quickstart.ja.md)、CLI と Python SDK をまとめた wheel の作成は[配布手順（英語）](docs/releasing.md)を参照してください。
 
+## Python製のコマンドを計測する
+
+普段使っている環境で、コマンドと引数を `--` の後ろにそのまま指定します。
+
+```sh
+prof run --output tests.json -- pytest tests/
+prof --trace run --output api.json -- uvicorn app:app --workers 2
+prof run --output batch.json -- uv run batch.py
+```
+
+`prof view --input api.json` で記録を開き、Pythonプロセスごとのタイムラインを確認できます。
+子プロセスの計測範囲、ソースの扱い、保存形式は[コマンドとワーカーの計測（英語）](docs/capture.md#capture-a-python-command)を参照してください。
+
 ## 計測方法を選ぶ
 
 ```sh

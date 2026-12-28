@@ -121,10 +121,7 @@ pub(crate) fn elapsed_ns(origin: u64) -> std::io::Result<u64> {
         .ok_or_else(|| std::io::Error::other("monotonic clock moved backwards"))
 }
 
-pub(crate) fn private_write(
-    path: &Path,
-    value: &impl serde::Serialize,
-) -> Result<(), Box<dyn Error>> {
+pub(crate) fn private_file(path: &Path) -> std::io::Result<fs::File> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -132,12 +129,48 @@ pub(crate) fn private_write(
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut file = std::io::BufWriter::new(options.open(path)?);
+    options.open(path)
+}
+
+pub(crate) fn private_write(
+    path: &Path,
+    value: &impl serde::Serialize,
+) -> Result<(), Box<dyn Error>> {
+    let mut file = std::io::BufWriter::new(private_file(path)?);
     serde_json::to_writer(&mut file, value)?;
     file.write_all(b"\n")?;
     file.flush()?;
     file.get_ref().sync_all()?;
     Ok(())
+}
+
+pub(crate) fn python_sdk(
+    temporary: &Scratch,
+    accelerator: Option<&str>,
+) -> std::io::Result<PathBuf> {
+    let package = temporary.0.join("baseline_profiler");
+    fs::create_dir(&package)?;
+    fs::write(
+        package.join("__init__.py"),
+        include_str!("../python/baseline_profiler/__init__.py"),
+    )?;
+    fs::write(
+        package.join("export.py"),
+        include_str!("../python/baseline_profiler/export.py"),
+    )?;
+    if let Some(backend) = accelerator {
+        fs::write(
+            package.join("_accelerators.py"),
+            include_str!("../python/baseline_profiler/_accelerators.py"),
+        )?;
+        if backend == "tpu" {
+            fs::write(
+                package.join("_tpu.py"),
+                include_str!("../python/baseline_profiler/_tpu.py"),
+            )?;
+        }
+    }
+    Ok(package)
 }
 
 pub fn run(args: CaptureArgs, trace: bool) -> Result<i32, Box<dyn Error>> {
@@ -160,19 +193,10 @@ pub(crate) fn run_with_metadata(
     }
     let root = std::env::current_dir()?;
     let temporary = scratch()?;
-    let package = temporary.0.join("baseline_profiler");
-    fs::create_dir(&package)?;
-    fs::write(
-        package.join("__init__.py"),
-        include_str!("../python/baseline_profiler/__init__.py"),
-    )?;
+    let package = python_sdk(&temporary, args.options.accelerator.as_deref())?;
     fs::write(
         package.join("_runner.py"),
         include_str!("../python/baseline_profiler/_runner.py"),
-    )?;
-    fs::write(
-        package.join("export.py"),
-        include_str!("../python/baseline_profiler/export.py"),
     )?;
     let raw_output = temporary.0.join("capture.json");
     let mut name = script
@@ -192,16 +216,6 @@ pub(crate) fn run_with_metadata(
         "name":name,
     });
     if let Some(backend) = &args.options.accelerator {
-        fs::write(
-            package.join("_accelerators.py"),
-            include_str!("../python/baseline_profiler/_accelerators.py"),
-        )?;
-        if backend == "tpu" {
-            fs::write(
-                package.join("_tpu.py"),
-                include_str!("../python/baseline_profiler/_tpu.py"),
-            )?;
-        }
         config["accelerator"] = json!(backend);
     }
     if let Some(metadata) = &metadata {

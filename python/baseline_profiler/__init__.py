@@ -3,7 +3,6 @@
 import atexit
 import contextlib
 import functools
-import inspect
 import json
 import math
 import os
@@ -41,6 +40,7 @@ class Recorder:
         name=None,
         clock_origin=False,
         accelerator=None,
+        _capture_dependencies=False,
     ):
         if accelerator not in (None, "mps", "tpu"):
             raise ValueError("accelerator must be mps or tpu")
@@ -63,6 +63,26 @@ class Recorder:
         self.root = Path(root or os.getcwd()).resolve()
         self.no_source = no_source
         self.include_dependencies = include_dependencies
+        self._capture_dependencies = _capture_dependencies
+        self._inline = None
+        if _capture_dependencies and sys.argv:
+            if sys.argv[0] == "-c":
+                self._inline = "<string>"
+            elif sys.argv[0] in ("-", ""):
+                self._inline = "<stdin>"
+        self._publish = None
+        self._dependency_roots = []
+        self._import_roots = {}
+        if _capture_dependencies:
+            import sysconfig
+
+            paths = sysconfig.get_paths()
+            for key in ("purelib", "platlib", "scripts", "stdlib", "platstdlib"):
+                base = Path(paths[key]).resolve()
+                if all(entry[0] != base for entry in self._dependency_roots):
+                    prefix = "bin/" if key == "scripts" else ""
+                    self._dependency_roots.append((base, prefix, key in ("stdlib", "platstdlib")))
+            self._dependency_roots.sort(key=lambda entry: len(entry[0].parts), reverse=True)
         self.interval = interval_ms / 1000
         self.max_events = max_events
         self.name = "Python capture" if name is None else name
@@ -141,24 +161,39 @@ class Recorder:
         if cached is not _PATH_MISS:
             return cached
         if filename.startswith("<"):
-            return None
+            return filename if filename == self._inline else None
         result = None
         path = Path(filename).resolve()
         if not str(path).startswith(_INTERNAL + os.sep):
-            try:
-                result = path.relative_to(self.root).as_posix()
-            except ValueError:
-                if self.include_dependencies:
-                    # Dependency labels contain no machine-specific prefixes.
-                    for entry in sys.path:
-                        if not entry:
-                            continue
-                        try:
-                            relative = path.relative_to(Path(entry).resolve())
-                            result = "@deps/" + relative.as_posix()
-                            break
-                        except ValueError:
-                            continue
+            installed = False
+            for base, prefix, standard in self._dependency_roots:
+                try:
+                    relative = path.relative_to(base)
+                except ValueError:
+                    continue
+                installed = True
+                if not standard or self.include_dependencies:
+                    result = "@deps/" + prefix + relative.as_posix()
+                break
+            if not installed:
+                try:
+                    result = path.relative_to(self.root).as_posix()
+                except ValueError:
+                    if self.include_dependencies or self._capture_dependencies:
+                        # Dependency labels contain no machine-specific prefixes.
+                        for entry in sys.path:
+                            if not entry:
+                                continue
+                            base = self._import_roots.get(entry)
+                            if base is None:
+                                base = Path(entry).resolve()
+                                self._import_roots[entry] = base
+                            try:
+                                relative = path.relative_to(base)
+                                result = "@deps/" + relative.as_posix()
+                                break
+                            except ValueError:
+                                continue
         # A wrapped call can look up a path outside the trace callback's lock.
         with self.lock:
             if self.closed:
@@ -415,6 +450,11 @@ class Recorder:
                         parent = event_id
 
     def close(self, status="completed"):
+        if self._publish is not None:
+            return self._publish(self, status)
+        return self._save(status)
+
+    def _save(self, status):
         with self.lock:
             if self.closed:
                 return None
@@ -447,6 +487,9 @@ class Recorder:
         budget = 2 * 1024 * 1024
         if not self.no_source:
             for label, path in self.paths.items():
+                if label.startswith("@deps/") and not self.include_dependencies:
+                    omitted.append(label)
+                    continue
                 try:
                     if path.stat().st_size > min(256 * 1024, budget):
                         omitted.append(label)
@@ -586,6 +629,8 @@ class span(contextlib.ContextDecorator):
 
 def profile(function):
     """Measure a synchronous function. Coroutine and generator functions are rejected."""
+    import inspect
+
     native_wrapper = not hasattr(function, "__code__")
     definition = inspect.unwrap(function) if native_wrapper else function
     if not hasattr(definition, "__code__"):

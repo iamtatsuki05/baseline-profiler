@@ -43,12 +43,18 @@ pub enum ServerCommand {
         #[command(subcommand)]
         command: GroupCommand,
     },
-    /// Inspect and organize recorded runs, without executing workloads.
+    /// Record a Python command and its workers, or manage saved runs.
+    #[command(
+        override_usage = "prof [--trace] run [CAPTURE OPTIONS] -- <COMMAND> [ARGS]...\n       prof run [WORKSPACE OPTIONS] <SUBCOMMAND>",
+        after_help = "prof run -- pytest tests/\nprof --trace run --output workers.json -- uvicorn app:api --workers 2\nprof run list --project 1 --json"
+    )]
     Run {
-        #[command(flatten)]
+        #[command(flatten, next_help_heading = "Workspace options")]
         connection: Connection,
         #[command(subcommand)]
-        command: RunCommand,
+        command: Option<RunCommand>,
+        #[command(flatten, next_help_heading = "Capture options")]
+        capture: crate::launch::Args,
     },
     /// Import Runs or a complete prof export from a file or stdin.
     #[command(
@@ -560,7 +566,9 @@ async fn execute(command: ServerCommand, c: &Connection) -> Result<Value> {
                 Request::new(Method::DELETE, format!("/api/v2/groups/{id}"), None)
             }
         },
-        ServerCommand::Run { command, .. } => match command {
+        ServerCommand::Run { command, .. } => match command
+            .ok_or_else(|| invalid("run requires a server subcommand or -- COMMAND"))?
+        {
             RunCommand::List {
                 project,
                 group,
