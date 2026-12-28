@@ -33,7 +33,7 @@ struct Profile<'a> {
     events: Vec<Event<'a>>,
     sources: BTreeMap<String, String>,
     source_omissions: BTreeSet<String>,
-    series: Vec<Value>,
+    series: Vec<crate::monitor::SensorSeries>,
     #[serde(skip_serializing_if = "Option::is_none")]
     gpu_observation: Option<crate::monitor::GpuObservation>,
 }
