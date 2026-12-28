@@ -22,6 +22,30 @@ _PATH_MISS = object()
 _INTERNAL = str(Path(__file__).resolve().parent)
 
 
+def _write_capture(handle, fields):
+    encoder = json.JSONEncoder(ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    handle.write("{")
+    for index, (key, value) in enumerate(fields.items()):
+        if index:
+            handle.write(",")
+        handle.write(encoder.encode(key) + ":")
+        if key == "profile":
+            _write_capture(handle, value)
+        elif key == "events":
+            # Keep encode's fast path without building a second copy of the whole timeline.
+            handle.write("[")
+            for start in range(0, len(value), 64):
+                if start:
+                    handle.write(",")
+                handle.write(encoder.encode(value[start : start + 64])[1:-1])
+            handle.write("]")
+        else:
+            chunks = encoder.iterencode(value)
+            while block := "".join(itertools.islice(chunks, 1024)):
+                handle.write(block)
+    handle.write("}")
+
+
 class _ThreadIdentity:
     def __init__(self, lane):
         self.lane = lane
@@ -588,10 +612,7 @@ class Recorder:
         # Exclusive creation prevents a capture from replacing a previous run.
         fd = os.open(self.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            encoder = json.JSONEncoder(ensure_ascii=False, allow_nan=False, separators=(",", ":"))
-            chunks = encoder.iterencode(result)
-            while block := "".join(itertools.islice(chunks, 1024)):
-                handle.write(block)
+            _write_capture(handle, result)
         return result
 
 

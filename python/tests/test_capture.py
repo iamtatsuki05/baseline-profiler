@@ -41,16 +41,23 @@ class CaptureTest(unittest.TestCase):
         return result, json.loads(output.read_text(encoding="utf-8")), root
 
     def test_large_recording_preserves_compact_utf8_json(self):
-        result, record, root = self.run_script(
-            "from baseline_profiler import span\n"
-            "for i in range(256):\n"
-            "    with span(f'処理 {i}'): pass\n",
-            mode="spans",
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(record["profile"]["events"][-1]["name"], "処理 255")
-        expected = json.dumps(record, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
-        self.assertEqual((root / "run.json").read_bytes(), expected.encode("utf-8"))
+        for size in (0, 63, 64, 65, 256):
+            with self.subTest(size=size):
+                result, record, root = self.run_script(
+                    "from baseline_profiler import argument, span\n"
+                    "argument('events', '[]')\n"
+                    "argument('profile', '値')\n"
+                    f"for i in range({size}):\n"
+                    "    with span(f'処理 {i}'): pass\n",
+                    mode="spans",
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                events = record["profile"]["events"]
+                self.assertEqual([e["name"] for e in events], [f"処理 {i}" for i in range(size)])
+                expected = json.dumps(
+                    record, ensure_ascii=False, allow_nan=False, separators=(",", ":")
+                )
+                self.assertEqual((root / "run.json").read_bytes(), expected.encode("utf-8"))
 
     def test_explicit_finish_does_not_start_a_second_recording(self):
         result, first, root = self.run_script(
