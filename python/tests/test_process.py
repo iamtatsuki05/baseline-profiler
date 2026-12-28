@@ -231,11 +231,12 @@ class ProcessTest(unittest.TestCase):
                 result, records = self.run_target(
                     "import json, os, signal\n"
                     "import baseline_profiler as sdk\n"
-                    "original = json.dump\n"
+                    "original = json.JSONEncoder.iterencode\n"
                     "def interrupt(*args, **kwargs):\n"
                     "    os.kill(os.getpid(), signal.SIGTERM)\n"
                     "    return original(*args, **kwargs)\n"
-                    "json.dump = interrupt\n" + ("sdk.finish()\n" if explicit else "")
+                    "json.JSONEncoder.iterencode = interrupt\n"
+                    + ("sdk.finish()\n" if explicit else "")
                 )
                 self.assertEqual(result.returncode, -signal.SIGTERM, result.stderr)
                 self.assertEqual(len(records), 1)
