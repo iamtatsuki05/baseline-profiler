@@ -29,10 +29,10 @@ def _write_capture(handle, fields):
         if index:
             handle.write(",")
         handle.write(encoder.encode(key) + ":")
-        if key == "profile":
+        if key in ("profile", "summary", "sample_summary", "span_summary"):
             _write_capture(handle, value)
-        elif key == "events":
-            # Keep encode's fast path without building a second copy of the whole timeline.
+        elif key in ("events", "functions"):
+            # Keep encode's fast path without allocating the entire table as a string.
             handle.write("[")
             for start in range(0, len(value), 64):
                 if start:

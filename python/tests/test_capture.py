@@ -47,13 +47,17 @@ class CaptureTest(unittest.TestCase):
                     "from baseline_profiler import argument, span\n"
                     "argument('events', '[]')\n"
                     "argument('profile', '値')\n"
+                    "argument('functions', '[]')\n"
+                    "argument('summary', '値')\n"
                     f"for i in range({size}):\n"
                     "    with span(f'処理 {i}'): pass\n",
                     mode="spans",
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
-                events = record["profile"]["events"]
-                self.assertEqual([e["name"] for e in events], [f"処理 {i}" for i in range(size)])
+                profile = record["profile"]
+                names = [f"処理 {i}" for i in range(size)]
+                self.assertEqual([e["name"] for e in profile["events"]], names)
+                self.assertEqual([f["name"] for f in profile["summary"]["functions"]], names)
                 expected = json.dumps(
                     record, ensure_ascii=False, allow_nan=False, separators=(",", ":")
                 )
