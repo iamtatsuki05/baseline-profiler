@@ -175,6 +175,64 @@ pub(crate) fn python_sdk(
     Ok(package)
 }
 
+// A timeline can repeat the same keys a million times. Typed rows avoid
+// allocating a separate map and key strings for every event.
+#[derive(serde::Deserialize, serde::Serialize)]
+pub(crate) struct PythonRun {
+    #[serde(rename = "_capture_origin_ns", skip_serializing)]
+    pub(crate) origin: Option<u64>,
+    pub(crate) profile: PythonProfile,
+    #[serde(flatten)]
+    pub(crate) fields: Value,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+pub(crate) struct PythonProfile {
+    pub(crate) duration_ns: u64,
+    events: Vec<PythonEvent>,
+    series: Vec<Value>,
+    #[serde(flatten)]
+    fields: Value,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+struct PythonEvent {
+    complete: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    definition_file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    definition_line: Option<i64>,
+    duration_ns: u64,
+    file: String,
+    id: u64,
+    kind: String,
+    // Generated Python code can have no entry in its line table.
+    line: Option<i64>,
+    name: String,
+    parent: Option<u64>,
+    start_ns: u64,
+    thread: u64,
+    #[serde(flatten)]
+    extra: std::collections::BTreeMap<String, Value>,
+}
+
+impl PythonProfile {
+    pub(crate) fn finish(
+        &mut self,
+        monitored: Option<crate::monitor::MonitorOutput>,
+    ) -> Result<(), Box<dyn Error>> {
+        if let Some(monitored) = monitored {
+            self.series.extend(monitored.series);
+            if let Some(observation) = monitored.gpu_observation {
+                self.fields["gpu_observation"] = serde_json::to_value(observation)?;
+            }
+        }
+        self.fields["capture_finished_unix_ms"] =
+            json!(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64);
+        Ok(())
+    }
+}
+
 pub fn run(args: CaptureArgs, trace: bool) -> Result<i32, Box<dyn Error>> {
     let metadata = args.options.metadata.load()?;
     run_with_metadata(args, trace, metadata, None)
@@ -309,7 +367,7 @@ pub(crate) fn run_with_metadata(
     };
     #[cfg(not(unix))]
     let code = status.code().unwrap_or(1);
-    let mut record: Value = match fs::read(&raw_output)
+    let mut record: PythonRun = match fs::read(&raw_output)
         .and_then(|bytes| serde_json::from_slice(&bytes).map_err(std::io::Error::other))
     {
         Ok(record) => record,
@@ -319,37 +377,26 @@ pub(crate) fn run_with_metadata(
         }
     };
     if let Some(metadata) = metadata {
-        crate::metadata::apply(&mut record, &metadata)?;
+        crate::metadata::apply(&mut record.fields, &metadata)?;
     }
-    let python_origin = record
-        .as_object_mut()
-        .and_then(|value| value.remove("_capture_origin_ns"))
-        .and_then(|value| value.as_u64());
-    let duration = record["profile"]["duration_ns"].as_u64().unwrap_or(0);
-    if let Some(offset) = python_origin
+    if let Some(offset) = record
+        .origin
         .zip(clock_origin)
         .and_then(|(stamp, origin)| stamp.checked_sub(origin))
     {
-        monitored.align(offset, duration);
+        monitored.align(offset, record.profile.duration_ns);
     } else if clock_origin.is_some() {
         monitored = crate::monitor::MonitorOutput::default();
         eprintln!("prof: system series omitted because the monotonic clocks could not be aligned");
     }
-    if let Some(points) = record["profile"]["series"].as_array_mut() {
-        points.extend(monitored.series);
-    }
-    if let Some(observation) = monitored.gpu_observation {
-        record["profile"]["gpu_observation"] = serde_json::to_value(observation)?;
-    }
     if !status.success() {
-        record["status"] = json!(if code == 130 || code == 143 {
+        record.fields["status"] = json!(if code == 130 || code == 143 {
             "interrupted"
         } else {
             "failed"
         });
     }
-    record["profile"]["capture_finished_unix_ms"] =
-        json!(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64);
+    record.profile.finish(Some(monitored))?;
     if let Err(error) = save_recording(&args.output, &record) {
         eprintln!("prof: capture save failed: {error}");
         return Ok(if code == 0 { 1 } else { code });
@@ -357,8 +404,8 @@ pub(crate) fn run_with_metadata(
     let bytes = fs::metadata(&args.output)?.len();
     eprintln!(
         "prof: saved {} events, {} dropped, {} bytes",
-        record["profile"]["events"].as_array().map_or(0, Vec::len),
-        record["profile"]["dropped"],
+        record.profile.events.len(),
+        record.profile.fields["dropped"],
         bytes
     );
     if bytes > 4 * 1024 * 1024 {
@@ -372,6 +419,29 @@ pub(crate) fn run_with_metadata(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn python_run_preserves_timeline_and_metadata_except_private_origin() {
+        let mut input = json!({
+            "name": "処理", "args": {"speed": 0.12345678901234567}, "_capture_origin_ns": 700,
+            "profile": {
+                "duration_ns": 900, "series": [{"points": [[3, 4.5]]}],
+                "summary": {"total_calls": 2, "incomplete_calls": 1},
+                "events": [
+                    {"id": 0, "parent": null, "name": "job", "kind": "span", "file": "job.py",
+                     "line": null, "thread": 1, "start_ns": 10, "duration_ns": 890, "complete": false},
+                    {"id": 1, "parent": 0, "name": "call", "kind": "trace", "file": "job.py",
+                     "line": 5, "thread": 1, "start_ns": 24, "duration_ns": 7, "complete": true,
+                     "definition_file": "helper.py", "definition_line": -1,
+                     "extra": {"id": 2, "flags": [true, null]}}
+                ]
+            }
+        });
+        let run: PythonRun = serde_json::from_slice(&serde_json::to_vec(&input).unwrap()).unwrap();
+        assert_eq!(run.origin, Some(700));
+        input.as_object_mut().unwrap().remove("_capture_origin_ns");
+        assert_eq!(serde_json::to_value(run).unwrap(), input);
+    }
 
     #[test]
     fn child_settings_are_complete_before_the_file_is_closed() {

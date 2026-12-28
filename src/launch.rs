@@ -1,7 +1,7 @@
 #[cfg(unix)]
 mod terminal;
 
-use crate::capture::{Scratch, monotonic_ns, private_file, python_sdk, scratch};
+use crate::capture::{PythonRun, Scratch, monotonic_ns, private_file, python_sdk, scratch};
 use serde_json::{Value, json};
 use std::{
     error::Error,
@@ -14,7 +14,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, AtomicI32, Ordering},
     },
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -356,34 +356,19 @@ impl Recording {
         })
     }
 
-    fn read(&self, session: &SessionResult<'_>, last: bool) -> Result<Value> {
-        let mut record: Value = read_record(&self.path)?;
-        let start = record
-            .as_object_mut()
-            .and_then(|row| row.remove("_capture_origin_ns"))
-            .and_then(|stamp| stamp.as_u64());
-        if record["args"]["prof_pid"].as_u64() != Some(self.pid.into()) || start != Some(self.start)
+    fn read(&self, session: &SessionResult<'_>, last: bool) -> Result<PythonRun> {
+        let mut run: PythonRun = read_record(&self.path)?;
+        let record = &mut run.fields;
+        if record["args"]["prof_pid"].as_u64() != Some(self.pid.into())
+            || run.origin != Some(self.start)
         {
             return Err("recording does not match its process".into());
         }
         let parent = record["args"]["prof_ppid"]
             .as_u64()
             .ok_or("missing parent process ID")?;
-        let duration = record["profile"]["duration_ns"]
-            .as_u64()
-            .ok_or("missing duration")?;
         if let Some(metadata) = session.metadata {
-            crate::metadata::apply(&mut record, metadata)?;
-        }
-        if let Some(offset) = self.start.checked_sub(session.origin) {
-            let monitored = session.monitored.for_process(self.pid, offset, duration);
-            record["profile"]["series"]
-                .as_array_mut()
-                .ok_or("missing series")?
-                .extend(monitored.series);
-            if let Some(observation) = monitored.gpu_observation {
-                record["profile"]["gpu_observation"] = serde_json::to_value(observation)?;
-            }
+            crate::metadata::apply(record, metadata)?;
         }
         // exec can produce multiple recordings with the same PID. A wait
         // result describes only the final invocation.
@@ -407,9 +392,13 @@ impl Recording {
                 });
             }
         }
-        record["profile"]["capture_finished_unix_ms"] =
-            json!(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64);
-        Ok(record)
+        let monitored = self.start.checked_sub(session.origin).map(|offset| {
+            session
+                .monitored
+                .for_process(self.pid, offset, run.profile.duration_ns)
+        });
+        run.profile.finish(monitored)?;
+        Ok(run)
     }
 }
 
