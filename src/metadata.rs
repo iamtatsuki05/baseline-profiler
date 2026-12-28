@@ -17,7 +17,7 @@ const CONTEXT: [&str; 5] = [
     "measurement_id",
 ];
 
-#[derive(Debug, Default, clap::Args)]
+#[derive(Debug, Default, PartialEq, clap::Args)]
 pub(crate) struct Options {
     /// Opt-in JSON args and comparison context; place before run or the script.
     #[arg(long, value_name = "PATH")]

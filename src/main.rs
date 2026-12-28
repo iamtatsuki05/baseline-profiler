@@ -4,6 +4,7 @@ mod assets;
 mod capture;
 mod commands;
 mod inspect;
+mod launch;
 mod metadata;
 mod model;
 mod monitor;
@@ -26,7 +27,7 @@ use std::{error::Error, net::Ipv4Addr, path::PathBuf};
     about = "Capture, compare and replay performance evidence"
 )]
 struct Cli {
-    /// Capture Python calls instead of sampling. Only valid before python or torchrun.
+    /// Capture Python calls instead of sampling. Only valid before run, python or torchrun.
     #[arg(long)]
     trace: bool,
     #[command(subcommand)]
@@ -88,10 +89,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if cli.trace
         && !matches!(
             cli.command,
-            Command::Python(_) | Command::Torchrun(_) | Command::TorchrunWorker(_)
+            Command::Python(_)
+                | Command::Torchrun(_)
+                | Command::TorchrunWorker(_)
+                | Command::Server(commands::ServerCommand::Run { command: None, .. })
         )
     {
-        return Err("--trace requires python or torchrun".into());
+        return Err("--trace requires run, python or torchrun".into());
     }
     match cli.command {
         Command::Torchrun(args) => std::process::exit(torchrun::run(args, cli.trace)?),
@@ -106,6 +110,34 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
         Command::Migrate { data_dir } => store::Store::migrate(&data_dir),
         Command::View { input, port } => assets::view(input, port).await,
+        Command::Server(commands::ServerCommand::Run {
+            connection,
+            command,
+            capture,
+        }) => {
+            if command.is_some() {
+                if capture.supplied() {
+                    return Err(
+                        "capture options cannot be used with a run server subcommand".into(),
+                    );
+                }
+                commands::run(commands::ServerCommand::Run {
+                    connection,
+                    command,
+                    capture,
+                })
+                .await
+            } else {
+                if connection.json
+                    || connection.dry_run
+                    || connection.server.is_some()
+                    || connection.request_id.is_some()
+                {
+                    return Err("server options cannot be used with local capture".into());
+                }
+                std::process::exit(launch::run(capture, cli.trace)?);
+            }
+        }
         Command::Server(command) => commands::run(command).await,
         Command::Inspect(command) => inspect::run(command),
         Command::Agent(command) => agent::run(command),

@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -95,19 +96,17 @@ impl GpuHistory {
             0
         } else {
             self.checkpoints
-                .iter()
-                .rev()
-                .find(|p| p.time < offset)
-                .copied()
+                .partition_point(|p| p.time < offset)
+                .checked_sub(1)
+                .map(|index| self.checkpoints[index])
                 .or(self.preceding)
                 .map_or(0, |p| p.error_count)
         };
         let last = self
             .checkpoints
-            .iter()
-            .rev()
-            .find(|p| p.time <= end)
-            .copied()
+            .partition_point(|p| p.time <= end)
+            .checked_sub(1)
+            .map(|index| self.checkpoints[index])
             .or(self.preceding)?;
         Some(GpuObservation {
             status: last.status,
@@ -126,6 +125,48 @@ pub struct MonitorOutput {
 }
 
 impl MonitorOutput {
+    pub(crate) fn for_process(&self, pid: u32, offset: u64, duration: u64) -> Self {
+        let device = format!("process:{pid}");
+        let end = offset.saturating_add(duration);
+        let mut series = Vec::new();
+        for source in &self.series {
+            if source["device"]
+                .as_str()
+                .is_some_and(|name| name.starts_with("process:") && name != device)
+            {
+                continue;
+            }
+            let Some(points) = source["points"].as_array() else {
+                continue;
+            };
+            let first = points.partition_point(|point| point[0].as_u64().unwrap() < offset);
+            let last = points.partition_point(|point| point[0].as_u64().unwrap() <= end);
+            if first == last {
+                continue;
+            }
+            let mut metric: serde_json::Map<String, Value> = source
+                .as_object()
+                .unwrap()
+                .iter()
+                .filter(|(key, _)| key.as_str() != "points")
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect();
+            let points: Vec<_> = points[first..last]
+                .iter()
+                .map(|point| json!([point[0].as_u64().unwrap() - offset, point[1]]))
+                .collect();
+            metric.insert("points".into(), Value::Array(points));
+            series.push(Value::Object(metric));
+        }
+        let mut output = Self {
+            series,
+            gpu_observation: self.gpu_history.within(offset, duration),
+            gpu_history: GpuHistory::default(),
+        };
+        output.align_gpu_success();
+        output
+    }
+
     pub fn align(&mut self, offset: u64, duration: u64) {
         for series in &mut self.series {
             if let Some(points) = series["points"].as_array_mut() {
@@ -144,6 +185,10 @@ impl MonitorOutput {
         self.series
             .retain(|s| s["points"].as_array().is_some_and(|p| !p.is_empty()));
         self.gpu_observation = self.gpu_history.within(offset, duration);
+        self.align_gpu_success();
+    }
+
+    fn align_gpu_success(&mut self) {
         if let Some(observation) = &mut self.gpu_observation {
             observation.last_success_ns = self
                 .series
@@ -241,11 +286,49 @@ pub struct MonitorHandle {
     worker: Option<JoinHandle<std::io::Result<MonitorOutput>>>,
 }
 
+enum Target {
+    Process(u32),
+    Session(PathBuf),
+}
+
+impl Target {
+    fn pids(&self) -> std::io::Result<Vec<Pid>> {
+        match self {
+            Self::Process(pid) => Ok(vec![Pid::from_u32(*pid)]),
+            Self::Session(active) => {
+                let mut pids = Vec::new();
+                for entry in std::fs::read_dir(active)? {
+                    let name = entry?.file_name();
+                    let Some(name) = name.to_str() else {
+                        continue;
+                    };
+                    if !name.is_empty()
+                        && name.bytes().all(|byte| byte.is_ascii_digit())
+                        && let Ok(pid) = name.parse::<u32>()
+                        && pid != 0
+                    {
+                        pids.push(Pid::from_u32(pid));
+                    }
+                }
+                Ok(pids)
+            }
+        }
+    }
+}
+
 pub fn start(pid: u32, origin: u64) -> MonitorHandle {
+    start_target(Target::Process(pid), origin)
+}
+
+pub(crate) fn start_session(origin: u64, active: PathBuf) -> MonitorHandle {
+    start_target(Target::Session(active), origin)
+}
+
+fn start_target(target: Target, origin: u64) -> MonitorHandle {
     let (stop, receiver) = mpsc::channel();
     MonitorHandle {
         stop,
-        worker: Some(thread::spawn(move || collect(pid, origin, receiver))),
+        worker: Some(thread::spawn(move || collect(target, origin, receiver))),
     }
 }
 
@@ -262,9 +345,7 @@ impl MonitorHandle {
             .join()
             .expect("host monitor panicked")
             .unwrap_or_else(|error| {
-                eprintln!(
-                    "prof: system series omitted because the monotonic clock failed: {error}"
-                );
+                eprintln!("prof: system series omitted because monitoring failed: {error}");
                 MonitorOutput::default()
             })
     }
@@ -315,10 +396,9 @@ fn push(
     samples.observations += 1;
 }
 
-fn collect(pid: u32, origin: u64, stop: Receiver<()>) -> std::io::Result<MonitorOutput> {
+fn collect(target: Target, origin: u64, stop: Receiver<()>) -> std::io::Result<MonitorOutput> {
     let mut system = System::new();
-    let pid = Pid::from_u32(pid);
-    let process_device = format!("process:{}", pid.as_u32());
+    let mut previous_pids = BTreeSet::new();
     let mut series = Series::new();
     let mut warmed_up = false;
     #[cfg(target_os = "linux")]
@@ -327,8 +407,9 @@ fn collect(pid: u32, origin: u64, stop: Receiver<()>) -> std::io::Result<Monitor
         let cycle = Instant::now();
         system.refresh_cpu_usage();
         system.refresh_memory();
+        let pids = target.pids()?;
         system.refresh_processes_specifics(
-            ProcessesToUpdate::Some(&[pid]),
+            ProcessesToUpdate::Some(&pids),
             true,
             ProcessRefreshKind::nothing()
                 .without_tasks()
@@ -371,7 +452,11 @@ fn collect(pid: u32, origin: u64, stop: Receiver<()>) -> std::io::Result<Monitor
                 system.global_cpu_usage() as f64,
             );
         }
-        if let Some(process) = system.process(pid) {
+        for &pid in &pids {
+            let Some(process) = system.process(pid) else {
+                continue;
+            };
+            let process_device = format!("process:{}", pid.as_u32());
             push(
                 &mut series,
                 "Resident memory",
@@ -380,7 +465,7 @@ fn collect(pid: u32, origin: u64, stop: Receiver<()>) -> std::io::Result<Monitor
                 time,
                 process.memory() as f64,
             );
-            if warmed_up {
+            if previous_pids.contains(&pid) {
                 push(
                     &mut series,
                     "CPU utilization",
@@ -420,6 +505,7 @@ fn collect(pid: u32, origin: u64, stop: Receiver<()>) -> std::io::Result<Monitor
             );
         }
         warmed_up = true;
+        previous_pids = pids.into_iter().collect();
         match stop.recv_timeout(INTERVAL.saturating_sub(cycle.elapsed())) {
             Err(mpsc::RecvTimeoutError::Timeout) => (),
             _ => break,
@@ -858,6 +944,138 @@ mod tests {
         output.align(20, 20);
         assert!(output.series.is_empty());
         assert_eq!(output.gpu_observation.unwrap().last_success_ns, None);
+    }
+
+    #[test]
+    fn session_windows_keep_only_the_process_and_preserve_sampling_metadata() {
+        let mut gpu = GpuPoll::new();
+        gpu.record(Duration::from_nanos(5), Ok(()));
+        gpu.record(Duration::from_nanos(25), Err(GpuFailure::Timeout));
+        let output = MonitorOutput {
+            series: ["host", "gpu:0", "process:10", "process:20"]
+                .into_iter()
+                .map(|device| {
+                    let points = if device == "gpu:0" {
+                        json!([[5, 1], [15, 2]])
+                    } else {
+                        json!([[5, 1], [15, 2], [25, 3], [35, 4]])
+                    };
+                    json!({
+                        "name": "load", "unit": "%", "device": device,
+                        "points": points,
+                        "sampling_interval_ns": 250_000_000,
+                        "sampling_stride": 8, "point_limit_reached": true
+                    })
+                })
+                .collect(),
+            gpu_history: gpu.history,
+            gpu_observation: Some(gpu.observation),
+        };
+        let first = output.for_process(10, 10, 5);
+        assert_eq!(first.series.len(), 3);
+        for metric in &first.series {
+            assert_ne!(metric["device"], "process:20");
+            assert_eq!(metric["points"], json!([[5, 2]]));
+            assert_eq!(metric["sampling_stride"], 8);
+            assert_eq!(metric["point_limit_reached"], true);
+            assert_eq!(metric["sampling_interval_ns"], 250_000_000);
+        }
+        let observation = first.gpu_observation.unwrap();
+        assert_eq!(observation.status, GpuStatus::Available);
+        assert_eq!(observation.last_success_ns, Some(5));
+        assert_eq!(observation.error_count, 0);
+        let second = output.for_process(20, 25, 10);
+        assert!(second.series.iter().all(|s| s["device"] != "process:10"));
+        assert_eq!(second.series[0]["points"], json!([[0, 3], [10, 4]]));
+        let observation = second.gpu_observation.unwrap();
+        assert_eq!(observation.error_count, 1);
+        assert_eq!(observation.status, GpuStatus::Retrying);
+        assert_eq!(observation.last_success_ns, None);
+        assert_eq!(
+            output.series[0]["points"],
+            json!([[5, 1], [15, 2], [25, 3], [35, 4]])
+        );
+        assert!(output.for_process(10, 100, 10).series.is_empty());
+    }
+
+    #[test]
+    fn session_gpu_window_omits_unrecoverable_compacted_history() {
+        let mut gpu = GpuPoll::new();
+        for time in 0..MAX_POINTS + 3 {
+            gpu.record(Duration::from_nanos(time as u64), Err(GpuFailure::Timeout));
+        }
+        let output = MonitorOutput {
+            gpu_history: gpu.history,
+            gpu_observation: Some(gpu.observation),
+            ..MonitorOutput::default()
+        };
+        assert!(output.for_process(1, 1, 1).gpu_observation.is_none());
+        assert_eq!(
+            output
+                .for_process(1, 4, 10)
+                .gpu_observation
+                .unwrap()
+                .error_count,
+            11
+        );
+    }
+
+    #[test]
+    fn session_discovers_active_filenames_without_reading_records() {
+        let active = tempfile::tempdir().unwrap();
+        for name in ["123", "456", "0", "7.json", "-1", "4294967296"] {
+            std::fs::write(active.path().join(name), b"").unwrap();
+        }
+        let target = Target::Session(active.path().to_owned());
+        let mut pids: Vec<_> = target
+            .pids()
+            .unwrap()
+            .into_iter()
+            .map(Pid::as_u32)
+            .collect();
+        pids.sort();
+        assert_eq!(pids, vec![123, 456]);
+        std::fs::remove_file(active.path().join("123")).unwrap();
+        assert_eq!(target.pids().unwrap(), vec![Pid::from_u32(456)]);
+        assert!(
+            Target::Session(active.path().join("missing"))
+                .pids()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn shared_session_collects_a_process_registered_after_start() {
+        let active = tempfile::tempdir().unwrap();
+        let origin = crate::capture::monotonic_ns().unwrap();
+        let monitor = start_session(origin, active.path().to_owned());
+        thread::sleep(Duration::from_millis(50));
+        let offset = crate::capture::elapsed_ns(origin).unwrap();
+        std::fs::write(active.path().join(std::process::id().to_string()), b"").unwrap();
+        thread::sleep(Duration::from_millis(650));
+        let duration = crate::capture::elapsed_ns(origin).unwrap() - offset;
+        let output = monitor
+            .finish()
+            .for_process(std::process::id(), offset, duration);
+        let device = format!("process:{}", std::process::id());
+        for name in ["Resident memory", "CPU utilization", "Disk read total"] {
+            assert!(
+                output
+                    .series
+                    .iter()
+                    .any(|s| s["name"] == name && s["device"] == device)
+            );
+        }
+        assert!(output.series.iter().any(|s| s["device"] == "host"));
+        for metric in output.series {
+            assert!(
+                metric["points"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|p| p[0].as_u64().unwrap() <= duration)
+            );
+        }
     }
 
     #[test]
