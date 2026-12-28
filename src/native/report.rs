@@ -272,7 +272,7 @@ pub fn save(
         eprintln!("prof: {lost} transitions lost at shutdown");
     }
     let output = Path::new(opts["output"].as_str().ok_or("missing output")?);
-    capture::private_write(output, &record)?;
+    capture::save_recording(output, &record)?;
     let bytes = fs::metadata(output)?.len();
     eprintln!(
         "prof: {total} native calls, {} on timeline, {bytes} bytes",
