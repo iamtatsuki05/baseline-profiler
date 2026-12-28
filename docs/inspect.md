@@ -21,11 +21,27 @@ Replace event IDs and filenames with values from your recording. Start with `hot
 Input accepts a complete `prof export --json` response, a Run containing `profile`, a server row containing `run`, an array of either, or an object with a `runs` array.
 
 - `--run-index N` selects a zero-based array element and defaults to 0.
-- Single runs and object wrappers are limited to 64 MiB.
+- Single runs and object wrappers have a default 64 MiB limit.
 - A top-level array may be larger. Each element has a 64 MiB read budget, including its separator and surrounding whitespace. Leading and trailing whitespace each have a separate 64 MiB budget.
 - All array elements and the end of the file must be valid JSON, even after the selected run.
 - Only profile schema 1 is supported. A selected run without a profile fails.
 - Invalid IDs, parent cycles, missing parent IDs, out-of-range timestamps, and nonpositive source line numbers are rejected.
+
+### Large local recordings
+
+For one trusted Run file, set an explicit read limit in MiB. For example,
+to inspect a recording with many hours of per-core sensor data:
+
+```sh
+prof hotspots --input worker.json --single-run-mib 192 --json
+prof system --input worker.json --single-run-mib 192 --json
+```
+
+This option accepts 1 through 512 MiB and reads the profile directly.
+It requires a single Run with `name`, `args`, `metrics` and `profile`.
+It cannot be combined with `--run-index` or used on arrays, server rows
+or export wrappers. Decoded data also uses memory. Choose the smallest
+limit that fits your file. Server upload limits are unchanged.
 
 ## Rank functions
 
