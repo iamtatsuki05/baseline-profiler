@@ -24,6 +24,9 @@ pub struct Input {
     /// Zero-based run index in an array or `runs` wrapper.
     #[arg(long, default_value_t = 0)]
     run_index: usize,
+    /// Read one local Run directly with this size limit (1–512 MiB). Excludes arrays and wrappers.
+    #[arg(long, conflicts_with = "run_index", value_parser = clap::value_parser!(u32).range(1..=512))]
+    single_run_mib: Option<u32>,
     #[arg(long)]
     json: bool,
 }
@@ -121,6 +124,8 @@ pub enum SourceCommand {
     },
 }
 
+// Flattened extras force Serde to parse unknown fields before discarding
+// them. Skipping them directly can accept malformed UTF-8 or numbers.
 #[derive(Debug, Deserialize)]
 struct Profile {
     schema: u32,
@@ -135,14 +140,19 @@ struct Profile {
     task_summary: Option<TaskCounts>,
     sources: BTreeMap<String, String>,
     series: Vec<Series>,
+    #[serde(default, deserialize_with = "read_observation")]
     gpu_observation: Option<crate::monitor::GpuObservation>,
     dropped: u64,
+    #[serde(flatten, skip_serializing)]
+    _extra: serde::de::IgnoredAny,
 }
 
 #[derive(Debug, Deserialize)]
 struct SampleSummary {
     total_frames: u64,
     functions: Vec<ObservedFunction>,
+    #[serde(flatten, skip_serializing)]
+    _extra: serde::de::IgnoredAny,
 }
 
 #[derive(Debug, Deserialize)]
@@ -151,6 +161,8 @@ struct ObservedFunction {
     file: String,
     line: u32,
     recorded_count: u64,
+    #[serde(flatten, skip_serializing)]
+    _extra: serde::de::IgnoredAny,
 }
 
 #[derive(Debug, Deserialize)]
@@ -160,6 +172,8 @@ struct Summary {
     threads: u64,
     lost_transitions: u64,
     functions: Vec<FunctionSummary>,
+    #[serde(flatten, skip_serializing)]
+    _extra: serde::de::IgnoredAny,
 }
 
 #[derive(Debug, Deserialize)]
@@ -170,6 +184,8 @@ struct FunctionSummary {
     recorded_count: u64,
     inclusive_ns: u64,
     self_ns: u64,
+    #[serde(flatten, skip_serializing)]
+    _extra: serde::de::IgnoredAny,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -178,6 +194,8 @@ struct TaskCounts {
     completed: u64,
     cancelled: u64,
     panicked: u64,
+    #[serde(flatten, skip_serializing)]
+    _extra: serde::de::IgnoredAny,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -192,6 +210,8 @@ struct Task {
     busy_ns: u64,
     polls: u64,
     state: String,
+    #[serde(flatten, skip_serializing)]
+    _extra: serde::de::IgnoredAny,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -214,6 +234,8 @@ struct Event {
     definition_file: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     definition_line: Option<u32>,
+    #[serde(flatten, skip_serializing)]
+    _extra: serde::de::IgnoredAny,
 }
 
 #[derive(Debug, Deserialize)]
@@ -222,6 +244,14 @@ struct Series {
     unit: String,
     device: String,
     points: Vec<(u64, f64)>,
+    #[serde(flatten, skip_serializing)]
+    _extra: serde::de::IgnoredAny,
+}
+
+fn read_observation<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<crate::monitor::GpuObservation>, D::Error> {
+    serde_json::from_value(Value::deserialize(d)?).map_err(serde::de::Error::custom)
 }
 
 fn parse(bytes: &[u8], index: usize) -> Result<Profile> {
@@ -543,7 +573,11 @@ fn read_array(reader: impl Read, index: usize, limit: u64) -> Result<Profile> {
                 leading += 1;
             }
             Some(b'[') => break,
-            _ => return Err("input exceeds 64 MiB limit".into()),
+            _ => {
+                return Err(
+                    "input exceeds 64 MiB limit; for one local Run, set --single-run-mib".into(),
+                );
+            }
         }
     }
     let remaining = Cell::new(limit);
@@ -566,6 +600,13 @@ fn read_array(reader: impl Read, index: usize, limit: u64) -> Result<Profile> {
 
 fn load(input: &Input) -> Result<Profile> {
     let file = File::open(&input.input)?;
+    if let Some(mib) = input.single_run_mib {
+        let limit = u64::from(mib) * 1024 * 1024;
+        if file.metadata()?.len() > limit {
+            return Err("input exceeds --single-run-mib limit".into());
+        }
+        return read_single(BufReader::new(file), limit);
+    }
     if file.metadata()?.len() > MAX_INPUT {
         return read_array(file, input.run_index, MAX_INPUT);
     }
@@ -575,6 +616,28 @@ fn load(input: &Input) -> Result<Profile> {
         return Err("input exceeds 64 MiB limit".into());
     }
     parse(&bytes, input.run_index)
+}
+
+fn read_single(reader: impl BufRead, limit: u64) -> Result<Profile> {
+    // Decode points into the profile directly. A JSON value tree would allocate
+    // another array for each observation in a long sensor recording.
+    let mut bounded = reader.take(limit + 1);
+    while matches!(
+        bounded.fill_buf()?.first(),
+        Some(b' ' | b'\t' | b'\r' | b'\n')
+    ) {
+        bounded.consume(1);
+    }
+    if bounded.fill_buf()?.first() != Some(&b'{') {
+        return Err("--single-run-mib requires an unwrapped Run object".into());
+    }
+    let parsed = serde_json::from_reader::<_, crate::model::Run<Profile>>(&mut bounded);
+    if bounded.limit() == 0 {
+        return Err("input exceeds --single-run-mib limit".into());
+    }
+    let profile = parsed?.profile.ok_or("selected run has no profile")?;
+    validate(&profile)?;
+    Ok(profile)
 }
 
 fn event(profile: &Profile, id: u64) -> Result<&Event> {
@@ -1065,6 +1128,7 @@ mod tests {
         Input {
             input: PathBuf::new(),
             run_index: 0,
+            single_run_mib: None,
             json: true,
         }
     }
@@ -1080,6 +1144,55 @@ mod tests {
             ]
         });
         value
+    }
+
+    #[test]
+    fn single_run_checks_the_byte_limit_and_validates_the_complete_profile() {
+        let mut value = json!({"name":"app","args":{},"metrics":{},"profile":fixture()["profile"]});
+        let bytes = serde_json::to_vec(&value).unwrap();
+        let size = bytes.len() as u64;
+        let run = read_single(bytes.as_slice(), size).unwrap();
+        assert_eq!(run.series[0].points, [(10, 3.0), (20, 8.0)]);
+        assert_eq!(run.events.len(), 4);
+        assert!(read_single(bytes.as_slice(), size - 1).is_err());
+        let mut trailing = bytes.clone();
+        trailing.extend_from_slice(b" null");
+        assert!(read_single(trailing.as_slice(), size + 5).is_err());
+        let original = value.clone();
+        value["profile"]["series"][0]["points"][0][0] = json!(101);
+        assert!(read_single(serde_json::to_vec(&value).unwrap().as_slice(), 4096).is_err());
+        for key in ["ok", "runs", "run"] {
+            let mut wrapper = original.clone();
+            wrapper[key] = json!(null);
+            assert!(read_single(serde_json::to_vec(&wrapper).unwrap().as_slice(), 4096).is_err());
+        }
+        let array = serde_json::to_vec(&json!([
+            "app",
+            {},
+            {},
+            null,
+            null,
+            fixture()["profile"],
+            null
+        ]))
+        .unwrap();
+        assert!(read_single(array.as_slice(), 4096).is_err());
+    }
+
+    #[test]
+    fn single_run_rejects_corruption_in_unknown_fields() {
+        for path in ["/profile", "/profile/events/0", "/profile/series/0"] {
+            let mut run =
+                json!({"name":"app","args":{},"metrics":{},"profile":fixture()["profile"]});
+            run.pointer_mut(path).unwrap()["extra"] = json!("marker");
+            let text = serde_json::to_string(&run).unwrap();
+            assert!(read_single(text.as_bytes(), 4096).is_ok());
+            let invalid_number = text.replace("\"marker\"", "1e999");
+            assert!(read_single(invalid_number.as_bytes(), 4096).is_err());
+            let mut invalid_text = text.clone().into_bytes();
+            invalid_text[text.find("marker").unwrap()] = 0xff;
+            assert!(read_single(invalid_text.as_slice(), 4096).is_err());
+        }
     }
 
     #[test]

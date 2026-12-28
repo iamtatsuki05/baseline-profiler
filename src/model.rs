@@ -11,7 +11,7 @@ pub enum Scalar {
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
 #[serde(deny_unknown_fields)]
-pub struct Run {
+pub struct Run<P = serde_json::Value> {
     pub name: String,
     pub args: BTreeMap<String, Scalar>,
     pub metrics: BTreeMap<String, serde_json::Number>,
@@ -20,7 +20,7 @@ pub struct Run {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub profile: Option<serde_json::Value>,
+    pub profile: Option<P>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub evidence: Option<serde_json::Value>,
 }
