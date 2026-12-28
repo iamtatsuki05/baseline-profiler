@@ -135,19 +135,15 @@ pub(crate) fn private_file(path: &Path) -> std::io::Result<fs::File> {
 pub(crate) fn private_write(
     path: &Path,
     value: &impl serde::Serialize,
-) -> Result<fs::File, Box<dyn Error>> {
+) -> std::io::Result<fs::File> {
     let mut file = std::io::BufWriter::new(private_file(path)?);
     serde_json::to_writer(&mut file, value)?;
     file.write_all(b"\n")?;
-    Ok(file.into_inner()?)
+    file.into_inner().map_err(|error| error.into_error())
 }
 
-pub(crate) fn save_recording(
-    path: &Path,
-    value: &impl serde::Serialize,
-) -> Result<(), Box<dyn Error>> {
-    private_write(path, value)?.sync_all()?;
-    Ok(())
+pub(crate) fn save_recording(path: &Path, value: &impl serde::Serialize) -> std::io::Result<()> {
+    private_write(path, value)?.sync_all()
 }
 
 pub(crate) fn python_sdk(
