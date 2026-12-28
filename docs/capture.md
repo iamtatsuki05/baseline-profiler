@@ -412,5 +412,8 @@ representatives of the recording. A parent absent from the saved details may
 have been omitted by compaction.
 
 `dropped` includes intentionally compacted detail. Summary totals remain
-available independently of that detail. Memory also depends on the number of
-different functions, thread identifiers and currently open calls.
+available independently of that detail.
+
+Memory use also depends on distinct functions, live threads and open calls.
+When a thread exits, the recorder keeps its stack only while a call is still
+open. Completed calls still count toward the totals.
