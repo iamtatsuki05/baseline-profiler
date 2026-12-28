@@ -1,0 +1,366 @@
+# Profiling benchmarks
+
+Full Python tracing cut the three CPU command times by 20–31% relative
+to the earlier tracer. The cost relative to unprofiled execution remained
+high. On two hosts, GPT-2 training and the combined command were within
+10% of unprofiled time. Inference and the single-host runs exceeded 10%.
+
+[CPU commands](#python-cpu-commands) · [Two GPUs](#distributed-gpu-commands) ·
+[HTTP](#http-service) · [Memory](#recording-memory) · [Rust](#rust-commands)
+
+## Read the timings
+
+Each row of [timings.csv](timings.csv) gives one round in nanoseconds.
+The `order` column lists commands in execution order.
+
+| Label | Timing column | Invocation |
+| --- | --- | --- |
+| `plain` | `plain_ns` | Original command |
+| `old` | `trace_before_ns` | [4f65d4b](https://github.com/iamtatsuki05/baseline-profiler/commit/4f65d4bf171fe774e81937ea618a27fba5a54bbb) with `prof --trace run` |
+| `new` | `trace_after_ns` | [eb85ac5](https://github.com/iamtatsuki05/baseline-profiler/commit/eb85ac505caaa56ed4418e397dd5b103b36b0d03) with `prof --trace run` |
+
+We ran each variant once to warm up. GPU jobs also had a sampling warm-up.
+We then ran the commands in all six possible orders. Both builds kept
+system monitoring on and the default 20,000 timeline entries per process.
+Command times include startup, shutdown and file output.
+
+For each workload and interval, take the median of each timing column.
+Use these medians to compute the following percentages.
+
+- Tracing overhead = `100 × (new / plain − 1)`.
+- Time saved compared with the earlier tracer = `100 × (1 − new / old)`.
+
+We also calculate overhead within each round to count how often the
+measurement stayed within 10%.
+
+## Python CPU commands
+
+We used four logical CPUs on a Linux x86-64 host with a Xeon Gold 6226R
+and CPython 3.12.13. We enabled source capture and used `--output`
+for both profilers. We checked application results, per-function counts,
+the timeline size and the absence of incomplete calls or lost transitions.
+
+- **docs** built this project's documentation with MkDocs 1.6.1.
+  The 48 generated files, including 18 HTML pages, matched byte for byte.
+- **batch** compressed, decompressed and parsed 3,000 JSON records 240
+  times and counted names with `collections.Counter`.
+- **pipeline** started two Python interpreters. Each ran 1,200 stages,
+  summing `(j ^ i) % 127` for 6,000 values of `j` at stage `i`.
+
+### Run the CPU workloads
+
+The [CPU driver](workload.py) runs in a POSIX shell. From the repository
+root, set `PROF` to the absolute
+path of the build under test. Use fresh output paths for each run.
+Both the unprofiled and profiled calls print `720000` for the batch
+and `902744320` for the two workers.
+
+```sh
+work=$(mktemp -d)
+cp research/scale/workload.py "$work/"
+(
+  cd "$work" || exit 1
+  export PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1
+  for job in batch pipeline; do
+    time python -m workload "$job"
+    time "$PROF" --trace run --output "$job.json" -- python -m workload "$job"
+  done
+)
+```
+
+To repeat the documentation workload, install MkDocs in the active
+environment and use a checkout containing the earlier commit.
+
+```sh
+work=$(mktemp -d)
+git archive 4f65d4b docs docs-theme mkdocs.yml | tar -x -C "$work"
+(
+  cd "$work" || exit 1
+  export PYTHONHASHSEED=0 SOURCE_DATE_EPOCH=1704067200 PYTHONDONTWRITEBYTECODE=1
+  time "$PROF" --trace run --output run.json -- mkdocs build --clean --strict --site-dir site
+)
+```
+
+### Cost of Python callbacks
+
+We also ran these workloads without the profiler. Each process loaded the
+same startup module. It installed either no callback, an empty
+`sys.setprofile` callback, or empty `sys.monitoring` callbacks for Python
+starts, returns, resumes, yields, throws and unwinds. The callbacks never
+read a clock, built a call tree or wrote a trace.
+
+| Workload | No callback | Empty profile hook | Empty monitoring callbacks |
+| --- | ---: | ---: | ---: |
+| MkDocs | 0.749 s | 1.025 s | 0.821 s |
+| JSON batch | 0.748 s | 0.850 s | 0.845 s |
+| Two workers | 0.655 s | 1.703 s | 1.492 s |
+
+These medians use six additional rounds with the same inputs and output
+checks. Even the empty callbacks exceeded 10% overhead for the two-worker
+case. They account for only part of the full recorder's cost.
+
+## Clock checks and function counts
+
+On an M1 Max, we ran CPython 3.9 through 3.15 with eight worker threads.
+Each worker called a leaf function 384 times. We read the recorder clock
+immediately outside and inside each call. All 3,072 intervals per version
+fit between the outside readings and contained the inside readings, even
+when workers cleared the path cache. We recomputed each function's
+inclusive and self time from a complete timeline and compared both with
+the summary. These checks apply to the instrumented run.
+
+A separate program mixed task cancellation, generator resumes and
+exceptions with a worker thread. A second process using the standard
+Python profile hooks observed 34 calls and 34 returns in the application.
+The per-function counts and program outputs matched at both 20,000 and
+three timeline entries. A resumed frame counts as another activation.
+
+We repeated the MkDocs and JSON workloads with `--include-dependencies`
+on macOS and CPython 3.13.14, using 4f65d4b and 815a8d4. All six pairs
+agreed on every function count, including standard library frames. A MkDocs run
+counted 421,525 calls and the JSON job counted 721,706. This check is
+separate from the Linux timings.
+
+## Distributed GPU commands
+
+Each job used two NVIDIA GeForce RTX 2080 Ti GPUs. One configuration placed
+both on a single host. The other used one per host. Each host ran
+`torchrun` under `prof --trace run --no-source --output-dir DIR --`
+with its own output directory. Each GPU handled one PyTorch
+DistributedDataParallel rank. The two-host command includes two launchers.
+
+We used PyTorch 2.15.0+cu132, Transformers 4.56.1 and the
+[GPT-2 input and checkpoint](../gpu/README.md). Each rank received two
+sequences of 128 tokens. The model used float32, eager attention, evaluation
+mode to disable dropout and no key-value cache.
+
+- **Inference** measured 24 forward passes with next-token loss and no
+  gradients after five warm-up passes.
+- **Training** measured 24 forward, backward and optimizer steps using
+  stochastic gradient descent with a learning rate of `1e-5`. After five
+  warm-up steps, we restored the weights before starting the timer.
+
+Each interval used a rank barrier before timing and CUDA synchronization
+at both ends. We report the longer rank interval for each phase and the
+longer host command time. The two phase times omit startup and warm-up.
+We compared output token IDs and every step's loss against the unprofiled
+run, checked that a weight tensor changed and agreed across ranks, and
+verified 29 calls per phase per worker in each trace. Both configurations
+reported all seven counters per GPU.
+
+We kept a single-host trace with a sensor gap in round two (execution
+8, `new`). The launcher recorded one failed query. All 14 GPU series
+went 1.51 seconds between readings, then received 80 more readings.
+The final state was `available`, with `error_count` equal to 1. The
+specific error was no longer present. Both worker records had zero
+errors. We verified the recorded values, timestamps
+and device assignments separately after the zero-error check failed.
+
+A worker made 58 model calls, including warm-up. With 12 blocks, that
+means 696 calls to the eager attention function. We also checked each
+backward pass and optimizer step, and compared counts by file, line and
+name for all 31 definitions in the driver and GPT-2 module. Import and
+launcher counts can vary with scheduling. We do not assume that their
+totals are constant.
+
+### Run the GPU workload
+
+Use two allocated GPUs and the [two-rank driver](ddp.py). Set `PROF` to
+the absolute path of the executable and `MODEL` to the absolute path of the local [GPT-2 snapshot](https://huggingface.co/openai-community/gpt2/tree/607a30d783dfa663caf39e06633721c8d4cfcd7e).
+The [512 input tokens](ids.json) match the digest in the
+[reference results](../gpu/reference.json). Keep the output private.
+It contains host names, device IDs and process IDs.
+
+Run this setup once per trial from the repository root. For two hosts,
+use a new private directory on shared storage and make the same `work`
+path available to both hosts.
+
+```sh
+work=$(mktemp -d)
+cp research/scale/ddp.py research/scale/ids.json research/gpu/reference.json "$work/"
+mkdir "$work/result"
+```
+
+For one host, set the following variables with an available port.
+
+```sh
+NNODES=1 NODE_RANK=0 MASTER_ADDR=127.0.0.1 MASTER_PORT=29500 LOCAL_ADDR=127.0.0.1
+```
+
+For two hosts, set `NNODES=2`, give each host a different `NODE_RANK`
+(0 or 1) and set `LOCAL_ADDR` on each host. Set `MASTER_ADDR` and
+`MASTER_PORT` to the same reachable rank-zero address and port. Expose
+one GPU per host. Start this command on each host.
+
+```sh
+(
+  cd "$work" || exit 1
+  export MODEL TOKENIZERS_PARALLELISM=false HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1
+  export OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=2
+  export CUBLAS_WORKSPACE_CONFIG=:4096:8 CUDA_DEVICE_ORDER=PCI_BUS_ID
+  export PYTHONNOUSERSITE=1 WANDB_MODE=disabled
+  time "$PROF" --trace run --no-source --output-dir "profiles-$NODE_RANK" -- \
+    torchrun --nnodes="$NNODES" --node-rank="$NODE_RANK" --nproc-per-node="$((2 / NNODES))" \
+    --master-addr="$MASTER_ADDR" --master-port="$MASTER_PORT" --local-addr="$LOCAL_ADDR" \
+    --max-restarts=0 ddp.py result cuda 24
+)
+```
+
+For the control, omit the profiler prefix between `time` and `torchrun`.
+Take the larger of the two `inference.ns` values in `result/rank-*.json` and
+repeat for `training.ns`. Check `tokens`, both lists of losses and
+`delta` against the control. `delta` measures the largest absolute
+change in one weight tensor.
+
+PyTorch 2.15 warns about `broadcast_buffers=False`. This benchmark keeps
+that setting because `forward_sync_buffers=False` still synchronizes
+buffers during initialization.
+
+### Variation between runs
+
+[The earlier series](earlier.csv) used [815a8d4](https://github.com/iamtatsuki05/baseline-profiler/commit/815a8d45858924afac94b0bdef8de3fd97438d8c)
+as `new`. The inputs, GPU placement, reference build and execution
+order matched [the later series](timings.csv). Both series keep all six
+rounds. The early and late measurements were separate allocations.
+Their difference alone cannot show how much time a specific patch saved.
+
+| Two-host command | Overall overhead | Paired range | Rounds at or below 10% |
+| --- | ---: | ---: | ---: |
+| 815a8d4 | +10.043% | +8.64% to +17.96% | 3 of 6 |
+| eb85ac5 | +9.491% | +2.32% to +9.92% | 6 of 6 |
+
+Unprofiled training took about 84 times as long on two hosts as on one.
+We did not isolate the cause. The lowest paired overhead in the later
+series came from its slowest
+unprofiled command (158.54 s). In the other five rounds, that command
+took 147.59 to 148.45 s.
+
+### Restarting a worker
+
+In a separate two-host test with one GPU on each host, we triggered
+a failure during the first attempt and allowed one restart. We used
+the dedicated `prof torchrun` launcher. Both failed attempts remained
+visible. Both replacement ranks completed nine calls per phase, with
+no lost transitions. We checked this on [bcd075e](https://github.com/iamtatsuki05/baseline-profiler/commit/bcd075e6d695044005a0f0bdc4a957ab50e163f2)
+with standard library tracing enabled. Both workers retained CPU, memory,
+disk and GPU readings. This test does not contribute to the timing table.
+
+## HTTP service
+
+The HTTP study used [815a8d4](https://github.com/iamtatsuki05/baseline-profiler/commit/815a8d45858924afac94b0bdef8de3fd97438d8c).
+We ran Uvicorn 0.58.0 on one Apple M1 Max with CPython 3.12.12, two workers,
+`asyncio` and `h11`. Each loopback request opened a fresh connection and
+ran a 12,000-iteration integer loop before returning JSON. Four clients
+checked response IDs, computed values and worker process IDs.
+
+An initial run exhausted local ports during back-to-back trials, including
+an unprofiled trial. We discarded that series and repeated all three modes
+five times with 75 seconds between trials. The pause falls outside the
+timed interval. The [HTTP results](http.csv) include the 6,000 timed
+requests per trial. Handler counts include another 100 warm-up requests.
+The two profiled modes used `--no-source` and kept system monitoring enabled.
+
+In a separate scheduling test at [744774c](https://github.com/iamtatsuki05/baseline-profiler/commit/744774c74e69df8703912f24d0f67ae8b2761ddd),
+we called the same handler 2,400 times without HTTP. With back-to-back calls and a 1 ms interval, the sampler
+observed the handler 239 to 288 times in three runs. With a 250 µs sleep
+between calls, the sampler made 1,638 to 2,205 observations per run and
+missed the handler every time. An independent sampling thread using
+`sys._current_frames()` also missed it in all three runs with that pause.
+Tracing counted all 2,400 calls under both schedules.
+
+In a separate shutdown test, both workers accepted requests before we sent
+SIGTERM. We held all 24 requests until after the signal and checked each
+response. Signalling Uvicorn's parent let the supervised command exit with
+zero. Signalling `prof` made it forward SIGTERM and exit with 143. In both
+cases the trace counted every handler and reported eight open calls per
+worker. No server processes remained.
+
+## Recording memory
+
+We replayed two sets of inputs without running the application. One
+contained the Python records of a distributed launcher and one GPU
+worker, without system samples. The other contained a synthetic table
+of 100,000 sampled functions. Each replay published a file. We compared
+parsed contents after removing the private clock origin and normalizing
+the finish timestamp.
+
+Peak resident memory is the median of 12 runs per build, measured in
+MiB. On Linux we launched the CLI through GNU Time to keep the Python
+verifier's memory out of the measurement. An initial direct measurement
+returned the same 70.83 MiB for all 24 launcher-and-worker runs. We
+excluded that series and repeated both builds with the same launcher.
+
+| Host | Input | [bcd075e](https://github.com/iamtatsuki05/baseline-profiler/commit/bcd075e6d695044005a0f0bdc4a957ab50e163f2) | [eb85ac5](https://github.com/iamtatsuki05/baseline-profiler/commit/eb85ac505caaa56ed4418e397dd5b103b36b0d03) |
+| --- | --- | ---: | ---: |
+| Linux | Launcher and worker | 32.8 | 27.5 |
+| Linux | Synthetic function table | 124.5 | 95.5 |
+| macOS | Launcher and worker | 37.2 | 32.3 |
+| macOS | Synthetic function table | 121.0 | 92.3 |
+
+In two smaller macOS tests, an HTTP recording and a 201-process recording,
+the differences between the two builds were below 0.1 MiB.
+
+## Long recordings
+
+On macOS we ran a six-hour trace with the [thread stack fix](https://github.com/iamtatsuki05/baseline-profiler/commit/d130620ed50b0e4f2262c3772babf90750fb4dbd).
+The program created and joined a thread roughly once per second. Each
+thread processed 128 values. We checked every result, the final thread
+count (21,474 including the main thread) and the totals of the request,
+batch and inner functions. Python's `tracemalloc` reported a peak of
+11.6 MiB for traced allocations. This excludes native allocations and
+memory allocated before tracking began.
+
+## Rust commands
+
+[Cargo trials](native.csv) use 4f65d4b as `old` and 815a8d4 as `new`.
+We compared
+`cargo run --release --locked --offline` with `prof cargo` using those
+same Cargo flags and an explicit output file. We used rustc 1.100.1 on
+both hosts. Each command ran once to warm up. Twelve measured rounds
+covered the six execution orders twice.
+
+The [loop](../native/workload.rs) calls a non-inlined function 1,000 or
+1,000,000 times. We checked the checksum, every call to the loop function,
+and the midpoint and final calls. The body timer comes from the program.
+The command timer also includes Cargo, process startup, symbol resolution
+and saving. The table gives median times for one million calls in milliseconds.
+
+| Host and scope | Unprofiled | Earlier trace | Newer trace | Overhead |
+| --- | ---: | ---: | ---: | ---: |
+| Xeon Gold 6226R, body | 129.108 | 235.154 | 251.809 | +95.0% |
+| Xeon Gold 6226R, command | 178.139 | 447.336 | 460.987 | +158.8% |
+| Apple M1 Max, body | 130.206 | 154.029 | 162.277 | +24.6% |
+| Apple M1 Max, command | 216.933 | 531.417 | 515.466 | +137.6% |
+
+The Linux run had four logical CPUs. All runs kept host monitoring on.
+The shorter Linux program often exited before the first system sample.
+The initial check expected a reading and failed during warm-up. In the
+repeat we checked function counts and recorded sensor availability
+separately. The newer build had readings in one of 12 short runs.
+
+On the Mac, we also searched the 384 files in the Tokio 1.55.0 crate's
+`src` directory using ripgrep 14.1.1 with four workers. We ran
+`-j4 -c --no-heading --no-config --no-ignore --color never 'pub|async|await'`
+followed by the input directory. Sorted output matched across commands.
+Each trace counted 22,677 calls to `Regex::search_half`. Only command
+times are available for this workload.
+
+These results include host scheduling and other activity. The two builds
+use the same native function hooks. The timings do not establish a
+consistent improvement in Rust execution.
+
+### Early sensor readings
+
+We repeated the 1,000-call program in [24 Linux rounds](short.csv)
+with
+[815a8d4](https://github.com/iamtatsuki05/baseline-profiler/commit/815a8d45858924afac94b0bdef8de3fd97438d8c)
+and [bcd075e](https://github.com/iamtatsuki05/baseline-profiler/commit/bcd075e6d695044005a0f0bdc4a957ab50e163f2).
+The earlier build had process readings once, with zero resident memory.
+The later build reported positive resident memory and both disk counters
+in every round. A process can still exit before the monitor starts.
+
+[All 120 orders](monitor.csv) of five commands tested the million-call
+loop. Both files use `before` for 815a8d4 and `after` for bcd075e.
+The `_off` columns disable only host monitoring. With monitoring on,
+the earlier and later median loop times were 231.79 and 229.84 ms.
+An initial slowdown in 12 rounds did not recur in the balanced test.
