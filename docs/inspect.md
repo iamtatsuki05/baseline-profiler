@@ -21,7 +21,10 @@ Replace event IDs and filenames with values from your recording. Start with `hot
 Input accepts a complete `prof export --json` response, a Run containing `profile`, a server row containing `run`, an array of either, or an object with a `runs` array.
 
 - `--run-index N` selects a zero-based array element and defaults to 0.
-- Input is limited to 64 MiB and profile schema 1. A run without a profile fails.
+- Single runs and object wrappers are limited to 64 MiB.
+- A top-level array may be larger. Each element has a 64 MiB read budget, including its separator and surrounding whitespace. Leading and trailing whitespace each have a separate 64 MiB budget.
+- All array elements and the end of the file must be valid JSON, even after the selected run.
+- Only profile schema 1 is supported. A selected run without a profile fails.
 - Invalid IDs, parent cycles, missing parent IDs, out-of-range timestamps, and nonpositive source line numbers are rejected.
 
 ## Rank functions

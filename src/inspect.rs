@@ -1,7 +1,14 @@
 use clap::{Args, Subcommand, ValueEnum};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, error::Error, fs::File, io::Read, path::PathBuf};
+use std::{
+    cell::Cell,
+    collections::BTreeMap,
+    error::Error,
+    fs::File,
+    io::{self, BufRead, BufReader, Read},
+    path::PathBuf,
+};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
@@ -221,6 +228,10 @@ fn parse(bytes: &[u8], index: usize) -> Result<Profile> {
     let value: Value = serde_json::from_slice(bytes)?;
     let mut rows = crate::model::run_entries(value)?;
     let row = rows.get_mut(index).ok_or("run index is out of range")?;
+    parse_row(row)
+}
+
+fn parse_row(row: &mut Value) -> Result<Profile> {
     let run = if row.get("run").is_some() {
         &mut row["run"]
     } else {
@@ -473,11 +484,93 @@ fn validate_summary(profile: &Profile, summary: &Summary, spans: bool) -> Result
     Ok(())
 }
 
+struct BoundedInput<'a, R> {
+    reader: R,
+    remaining: &'a Cell<u64>,
+}
+
+impl<R: Read> Read for BoundedInput<'_, R> {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        let length = bytes.len().min(self.remaining.get() as usize);
+        if length == 0 && !bytes.is_empty() {
+            if self.reader.read(&mut [0])? == 0 {
+                return Ok(0);
+            }
+            return Err(io::Error::other("array element exceeds 64 MiB limit"));
+        }
+        let read = self.reader.read(&mut bytes[..length])?;
+        self.remaining.set(self.remaining.get() - read as u64);
+        Ok(read)
+    }
+}
+
+fn read_array(reader: impl Read, index: usize, limit: u64) -> Result<Profile> {
+    struct SelectedRow<'a> {
+        index: usize,
+        limit: u64,
+        remaining: &'a Cell<u64>,
+    }
+    impl<'de> serde::de::Visitor<'de> for SelectedRow<'_> {
+        type Value = Option<Value>;
+        fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+            formatter.write_str("an array of runs")
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut rows: A,
+        ) -> std::result::Result<Self::Value, A::Error> {
+            let mut selected = None;
+            let mut index = 0;
+            loop {
+                self.remaining.set(self.limit);
+                let Some(row) = rows.next_element::<Value>()? else {
+                    break;
+                };
+                if index == self.index {
+                    selected = Some(row);
+                }
+                index += 1;
+            }
+            Ok(selected)
+        }
+    }
+    let mut reader = BufReader::new(reader);
+    let mut leading = 0;
+    loop {
+        match reader.fill_buf()?.first() {
+            Some(b' ' | b'\t' | b'\r' | b'\n') if leading < limit => {
+                reader.consume(1);
+                leading += 1;
+            }
+            Some(b'[') => break,
+            _ => return Err("input exceeds 64 MiB limit".into()),
+        }
+    }
+    let remaining = Cell::new(limit);
+    let mut deserializer = serde_json::Deserializer::from_reader(BoundedInput {
+        reader,
+        remaining: &remaining,
+    });
+    let mut row = serde::Deserializer::deserialize_seq(
+        &mut deserializer,
+        SelectedRow {
+            index,
+            limit,
+            remaining: &remaining,
+        },
+    )?;
+    remaining.set(limit);
+    deserializer.end()?;
+    parse_row(row.as_mut().ok_or("run index is out of range")?)
+}
+
 fn load(input: &Input) -> Result<Profile> {
+    let file = File::open(&input.input)?;
+    if file.metadata()?.len() > MAX_INPUT {
+        return read_array(file, input.run_index, MAX_INPUT);
+    }
     let mut bytes = Vec::new();
-    File::open(&input.input)?
-        .take(MAX_INPUT + 1)
-        .read_to_end(&mut bytes)?;
+    file.take(MAX_INPUT + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_INPUT {
         return Err("input exceeds 64 MiB limit".into());
     }
@@ -987,6 +1080,76 @@ mod tests {
             ]
         });
         value
+    }
+
+    #[test]
+    fn array_reader_selects_runs_without_a_total_size_limit() {
+        let mut other = fixture();
+        other["profile"]["duration_ns"] = json!(200);
+        let row_size = serde_json::to_vec(&other).unwrap().len() as u64;
+        let bytes = serde_json::to_vec(&json!([fixture(), {"run": other}, fixture()])).unwrap();
+        assert!(bytes.len() as u64 > row_size + 16);
+        let profile = read_array(bytes.as_slice(), 1, row_size + 16).unwrap();
+        assert_eq!(profile.duration_ns, 200);
+        assert!(
+            read_array(bytes.as_slice(), 3, row_size + 16)
+                .unwrap_err()
+                .to_string()
+                .contains("out of range")
+        );
+        assert!(read_array(b"[]".as_slice(), 0, 64).is_err());
+    }
+
+    #[test]
+    fn array_reader_checks_skipped_values_and_the_entire_tail() {
+        let run = serde_json::to_string(&fixture()).unwrap();
+        for tail in [",]", ", {", "] false", ", 1e999]", ", \"bad\\uD800\"]"] {
+            let bytes = format!("[{run}{tail}");
+            assert!(read_array(bytes.as_bytes(), 0, 4096).is_err(), "{tail}");
+        }
+        let mut bytes = format!("[{run},\"").into_bytes();
+        bytes.extend_from_slice(&[0xff, b'"', b']']);
+        assert!(read_array(bytes.as_slice(), 0, 4096).is_err());
+        let nested = format!("[{run},{}0{}]", "[".repeat(200), "]".repeat(200));
+        assert!(read_array(nested.as_bytes(), 0, 4096).is_err());
+        let scalars = format!("[null,true,123,\"text\",{run}]");
+        assert!(read_array(scalars.as_bytes(), 4, 4096).is_ok());
+        assert!(read_array(scalars.as_bytes(), 0, 4096).is_err());
+    }
+
+    #[test]
+    fn array_reader_enforces_each_read_budget_before_allocating_a_large_row() {
+        let run = serde_json::to_string(&fixture()).unwrap();
+        let single = format!("[{run}]");
+        assert!(read_array(single.as_bytes(), 0, run.len() as u64).is_ok());
+        assert!(read_array(single.as_bytes(), 0, run.len() as u64 - 1).is_err());
+        let trailing = format!("{single}{}", " ".repeat(run.len()));
+        assert!(read_array(trailing.as_bytes(), 0, run.len() as u64).is_ok());
+        assert!(read_array(format!("{trailing} ").as_bytes(), 0, run.len() as u64).is_err());
+        let oversized = format!("\"{}\"", "x".repeat(8192));
+        for bytes in [
+            format!("[{oversized},{run}]"),
+            format!("[{run},{oversized}]"),
+            format!("[{run},{}null]", " ".repeat(8192)),
+        ] {
+            let error = read_array(bytes.as_bytes(), 0, 4096)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("exceeds 64 MiB"), "{error}");
+        }
+        assert!(read_array(format!("{}[{run}]", " ".repeat(4097)).as_bytes(), 0, 4096).is_err());
+        for wrapper in [
+            fixture(),
+            json!({"runs": [fixture()]}),
+            json!({"ok": true, "schema": 1, "data": [fixture()]}),
+        ] {
+            assert!(
+                read_array(serde_json::to_vec(&wrapper).unwrap().as_slice(), 0, 4096)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("input exceeds")
+            );
+        }
     }
 
     #[test]
