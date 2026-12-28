@@ -190,9 +190,22 @@ pub(crate) struct PythonRun {
 pub(crate) struct PythonProfile {
     pub(crate) duration_ns: u64,
     events: Vec<PythonEvent>,
-    series: Vec<Value>,
+    series: Vec<ProfileSeries>,
     #[serde(flatten)]
     fields: Value,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(untagged, from = "Value")]
+enum ProfileSeries {
+    Python(Value),
+    System(crate::monitor::SensorSeries),
+}
+
+impl From<Value> for ProfileSeries {
+    fn from(value: Value) -> Self {
+        Self::Python(value)
+    }
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -222,7 +235,8 @@ impl PythonProfile {
         monitored: Option<crate::monitor::MonitorOutput>,
     ) -> Result<(), Box<dyn Error>> {
         if let Some(monitored) = monitored {
-            self.series.extend(monitored.series);
+            self.series
+                .extend(monitored.series.into_iter().map(ProfileSeries::System));
             if let Some(observation) = monitored.gpu_observation {
                 self.fields["gpu_observation"] = serde_json::to_value(observation)?;
             }
@@ -441,6 +455,49 @@ mod tests {
         assert_eq!(run.origin, Some(700));
         input.as_object_mut().unwrap().remove("_capture_origin_ns");
         assert_eq!(serde_json::to_value(run).unwrap(), input);
+    }
+
+    #[test]
+    fn python_series_remain_untyped_when_combined_with_system_samples() {
+        let original = json!([
+            {"name": "SDK", "unit": "custom", "device": "python", "points": [[0, 9007199254740993_u64]],
+             "future": {"flags": [true, null], "ratio": 0.12345678901234567}},
+            {"name": "Resident memory", "unit": "MiB", "device": "process:1", "points": [[1, 2.5]],
+             "sampling_stride": 2, "future": [1, "x"]},
+            {"points": "invalid"}, null, [1, 2]
+        ]);
+        let mut profile: PythonProfile = serde_json::from_value(json!({
+            "duration_ns": 10, "events": [], "series": original
+        }))
+        .unwrap();
+        let mut monitored = crate::monitor::MonitorOutput::default();
+        monitored.series.push(crate::monitor::SensorSeries {
+            points: vec![(3, 0.12345678901234567), (10, -0.0)],
+            metadata: json!({"name": "CPU utilization", "unit": "%", "device": "host",
+                "sampling_interval_ns": 250_000_000, "sampling_stride": 1,
+                "point_limit_reached": false, "future": {"flags": [false, null]}}),
+        });
+        let expected_system = json!({
+            "name": "CPU utilization", "unit": "%", "device": "host",
+            "points": [[3, 0.12345678901234567], [10, -0.0]],
+            "sampling_interval_ns": 250_000_000, "sampling_stride": 1,
+            "point_limit_reached": false, "future": {"flags": [false, null]}
+        });
+        profile.finish(Some(monitored)).unwrap();
+        let encoded = serde_json::to_vec(&profile).unwrap();
+        let output: Value = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(
+            &output["series"].as_array().unwrap()[..5],
+            original.as_array().unwrap()
+        );
+        assert_eq!(output["series"][5], expected_system);
+        assert!(
+            output["series"][5]["points"][1][1]
+                .as_f64()
+                .unwrap()
+                .is_sign_negative()
+        );
+        assert!(output["capture_finished_unix_ms"].as_u64().is_some());
     }
 
     #[test]

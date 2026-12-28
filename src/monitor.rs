@@ -117,9 +117,17 @@ impl GpuHistory {
     }
 }
 
+#[derive(Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
+pub struct SensorSeries {
+    pub points: Vec<(u64, f64)>,
+    #[serde(flatten)]
+    pub metadata: Value,
+}
+
 #[derive(Default)]
 pub struct MonitorOutput {
-    pub series: Vec<Value>,
+    pub series: Vec<SensorSeries>,
     pub gpu_observation: Option<GpuObservation>,
     gpu_history: GpuHistory,
 }
@@ -130,33 +138,24 @@ impl MonitorOutput {
         let end = offset.saturating_add(duration);
         let mut series = Vec::new();
         for source in &self.series {
-            if source["device"]
+            if source.metadata["device"]
                 .as_str()
                 .is_some_and(|name| name.starts_with("process:") && name != device)
             {
                 continue;
             }
-            let Some(points) = source["points"].as_array() else {
-                continue;
-            };
-            let first = points.partition_point(|point| point[0].as_u64().unwrap() < offset);
-            let last = points.partition_point(|point| point[0].as_u64().unwrap() <= end);
+            let first = source.points.partition_point(|point| point.0 < offset);
+            let last = source.points.partition_point(|point| point.0 <= end);
             if first == last {
                 continue;
             }
-            let mut metric: serde_json::Map<String, Value> = source
-                .as_object()
-                .unwrap()
-                .iter()
-                .filter(|(key, _)| key.as_str() != "points")
-                .map(|(key, value)| (key.clone(), value.clone()))
-                .collect();
-            let points: Vec<_> = points[first..last]
-                .iter()
-                .map(|point| json!([point[0].as_u64().unwrap() - offset, point[1]]))
-                .collect();
-            metric.insert("points".into(), Value::Array(points));
-            series.push(Value::Object(metric));
+            series.push(SensorSeries {
+                points: source.points[first..last]
+                    .iter()
+                    .map(|&(time, value)| (time - offset, value))
+                    .collect(),
+                metadata: source.metadata.clone(),
+            });
         }
         let mut output = Self {
             series,
@@ -169,21 +168,18 @@ impl MonitorOutput {
 
     pub fn align(&mut self, offset: u64, duration: u64) {
         for series in &mut self.series {
-            if let Some(points) = series["points"].as_array_mut() {
-                points.retain_mut(|point| {
-                    let Some(t) = point[0].as_u64().and_then(|t| t.checked_sub(offset)) else {
-                        return false;
-                    };
-                    if t > duration {
-                        return false;
-                    }
-                    point[0] = json!(t);
-                    true
-                });
-            }
+            series.points.retain_mut(|point| {
+                let Some(time) = point.0.checked_sub(offset) else {
+                    return false;
+                };
+                if time > duration {
+                    return false;
+                }
+                point.0 = time;
+                true
+            });
         }
-        self.series
-            .retain(|s| s["points"].as_array().is_some_and(|p| !p.is_empty()));
+        self.series.retain(|s| !s.points.is_empty());
         self.gpu_observation = self.gpu_history.within(offset, duration);
         self.align_gpu_success();
     }
@@ -193,8 +189,12 @@ impl MonitorOutput {
             observation.last_success_ns = self
                 .series
                 .iter()
-                .filter(|s| s["device"].as_str().is_some_and(|d| d.starts_with("gpu:")))
-                .filter_map(|s| s["points"].as_array()?.last()?[0].as_u64())
+                .filter(|s| {
+                    s.metadata["device"]
+                        .as_str()
+                        .is_some_and(|d| d.starts_with("gpu:"))
+                })
+                .filter_map(|s| s.points.last().map(|point| point.0))
                 .max();
         }
     }
@@ -524,10 +524,13 @@ fn collect(target: Target, origin: u64, stop: Receiver<()>) -> std::io::Result<M
             {
                 samples.points.push(last);
             }
-            json!({"name": name, "unit": unit, "device": device, "points": samples.points,
-            "sampling_interval_ns": INTERVAL.as_nanos() as u64,
-            "point_limit_reached": samples.compacted,
-            "sampling_stride": samples.stride.max(1)})
+            SensorSeries {
+                points: samples.points,
+                metadata: json!({"name": name, "unit": unit, "device": device,
+                    "sampling_interval_ns": INTERVAL.as_nanos() as u64,
+                    "point_limit_reached": samples.compacted,
+                    "sampling_stride": samples.stride.max(1)}),
+            }
         })
         .collect();
     Ok(MonitorOutput {
@@ -926,7 +929,12 @@ mod tests {
             },
         );
         let mut output = MonitorOutput {
-            series: vec![json!({"device":"gpu:0", "points":[[5,1],[15,2],[25,3],[35,4]]})],
+            series: vec![
+                serde_json::from_value(
+                    json!({"device":"gpu:0", "points":[[5,1],[15,2],[25,3],[35,4]]}),
+                )
+                .unwrap(),
+            ],
             gpu_history: history,
             gpu_observation: Some(GpuObservation {
                 status: GpuStatus::Available,
@@ -936,7 +944,10 @@ mod tests {
             }),
         };
         output.align(10, 20);
-        assert_eq!(output.series[0]["points"], json!([[5, 2], [15, 3]]));
+        assert_eq!(
+            serde_json::to_value(&output.series[0]).unwrap()["points"],
+            json!([[5, 2.0], [15, 3.0]])
+        );
         assert_eq!(
             output.gpu_observation.as_ref().unwrap().last_success_ns,
             Some(15)
@@ -960,12 +971,14 @@ mod tests {
                     } else {
                         json!([[5, 1], [15, 2], [25, 3], [35, 4]])
                     };
-                    json!({
+                    serde_json::from_value(json!({
                         "name": "load", "unit": "%", "device": device,
                         "points": points,
                         "sampling_interval_ns": 250_000_000,
-                        "sampling_stride": 8, "point_limit_reached": true
-                    })
+                        "sampling_stride": 8, "point_limit_reached": true,
+                        "future": {"flags": [true, null], "scale": 0.12345678901234567}
+                    }))
+                    .unwrap()
                 })
                 .collect(),
             gpu_history: gpu.history,
@@ -973,27 +986,43 @@ mod tests {
         };
         let first = output.for_process(10, 10, 5);
         assert_eq!(first.series.len(), 3);
-        for metric in &first.series {
+        for metric in serde_json::to_value(&first.series)
+            .unwrap()
+            .as_array()
+            .unwrap()
+        {
             assert_ne!(metric["device"], "process:20");
-            assert_eq!(metric["points"], json!([[5, 2]]));
+            assert_eq!(metric["points"], json!([[5, 2.0]]));
             assert_eq!(metric["sampling_stride"], 8);
             assert_eq!(metric["point_limit_reached"], true);
             assert_eq!(metric["sampling_interval_ns"], 250_000_000);
+            assert_eq!(
+                metric["future"],
+                json!({"flags": [true, null], "scale": 0.12345678901234567})
+            );
         }
         let observation = first.gpu_observation.unwrap();
         assert_eq!(observation.status, GpuStatus::Available);
         assert_eq!(observation.last_success_ns, Some(5));
         assert_eq!(observation.error_count, 0);
         let second = output.for_process(20, 25, 10);
-        assert!(second.series.iter().all(|s| s["device"] != "process:10"));
-        assert_eq!(second.series[0]["points"], json!([[0, 3], [10, 4]]));
+        assert!(
+            second
+                .series
+                .iter()
+                .all(|s| s.metadata["device"] != "process:10")
+        );
+        assert_eq!(
+            serde_json::to_value(&second.series[0]).unwrap()["points"],
+            json!([[0, 3.0], [10, 4.0]])
+        );
         let observation = second.gpu_observation.unwrap();
         assert_eq!(observation.error_count, 1);
         assert_eq!(observation.status, GpuStatus::Retrying);
         assert_eq!(observation.last_success_ns, None);
         assert_eq!(
-            output.series[0]["points"],
-            json!([[5, 1], [15, 2], [25, 3], [35, 4]])
+            serde_json::to_value(&output.series[0]).unwrap()["points"],
+            json!([[5, 1.0], [15, 2.0], [25, 3.0], [35, 4.0]])
         );
         assert!(output.for_process(10, 100, 10).series.is_empty());
     }
@@ -1063,18 +1092,12 @@ mod tests {
                 output
                     .series
                     .iter()
-                    .any(|s| s["name"] == name && s["device"] == device)
+                    .any(|s| s.metadata["name"] == name && s.metadata["device"] == device)
             );
         }
-        assert!(output.series.iter().any(|s| s["device"] == "host"));
+        assert!(output.series.iter().any(|s| s.metadata["device"] == "host"));
         for metric in output.series {
-            assert!(
-                metric["points"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .all(|p| p[0].as_u64().unwrap() <= duration)
-            );
+            assert!(metric.points.iter().all(|p| p.0 <= duration));
         }
     }
 
@@ -1227,7 +1250,12 @@ mod tests {
         let before_start = crate::capture::elapsed_ns(origin).unwrap();
         let monitor = start(std::process::id(), origin);
         thread::sleep(Duration::from_millis(650));
-        let series = monitor.finish().series;
+        let series: Vec<Value> = monitor
+            .finish()
+            .series
+            .iter()
+            .map(|s| serde_json::to_value(s).unwrap())
+            .collect();
         let end = crate::capture::elapsed_ns(origin).unwrap();
         let keys: Vec<_> = series
             .iter()
