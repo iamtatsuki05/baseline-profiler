@@ -405,25 +405,27 @@ fn collect(target: Target, origin: u64, stop: Receiver<()>) -> std::io::Result<M
     let mut gpu = GpuPoll::new();
     loop {
         let cycle = Instant::now();
-        system.refresh_cpu_usage();
         system.refresh_memory();
+        let memory_time = crate::capture::elapsed_ns(origin)?;
+        let read_process_first =
+            cfg!(target_os = "linux") && !warmed_up && matches!(target, Target::Process(_));
+        let mut refresh = ProcessRefreshKind::nothing()
+            .without_tasks()
+            .with_memory()
+            .with_disk_usage();
+        if !read_process_first {
+            system.refresh_cpu_usage();
+            refresh = refresh.with_cpu();
+        }
         let pids = target.pids()?;
-        system.refresh_processes_specifics(
-            ProcessesToUpdate::Some(&pids),
-            true,
-            ProcessRefreshKind::nothing()
-                .without_tasks()
-                .with_cpu()
-                .with_memory()
-                .with_disk_usage(),
-        );
+        system.refresh_processes_specifics(ProcessesToUpdate::Some(&pids), true, refresh);
         let time = crate::capture::elapsed_ns(origin)?;
         push(
             &mut series,
             "Memory used",
             "bytes",
             "host",
-            time,
+            memory_time,
             system.used_memory() as f64,
         );
         push(
@@ -431,7 +433,7 @@ fn collect(target: Target, origin: u64, stop: Receiver<()>) -> std::io::Result<M
             "Memory total",
             "bytes",
             "host",
-            time,
+            memory_time,
             system.total_memory() as f64,
         );
         push(
@@ -439,7 +441,7 @@ fn collect(target: Target, origin: u64, stop: Receiver<()>) -> std::io::Result<M
             "Swap used",
             "bytes",
             "host",
-            time,
+            memory_time,
             system.used_swap() as f64,
         );
         if warmed_up {
@@ -491,6 +493,16 @@ fn collect(target: Target, origin: u64, stop: Receiver<()>) -> std::io::Result<M
                 &process_device,
                 time,
                 io.total_written_bytes as f64,
+            );
+        }
+        if read_process_first {
+            // CPU utilization needs a baseline. Take it after the first memory and
+            // I/O readings so CPU discovery cannot push them past a short run.
+            system.refresh_cpu_usage();
+            system.refresh_processes_specifics(
+                ProcessesToUpdate::Some(&pids),
+                true,
+                ProcessRefreshKind::nothing().without_tasks().with_cpu(),
             );
         }
         #[cfg(target_os = "linux")]
@@ -1279,21 +1291,21 @@ mod tests {
                 previous = time;
             }
         }
-        assert!(
-            series
-                .iter()
-                .any(|v| v["name"] == "Memory total" && v["points"][0][1].as_f64().unwrap() > 0.0)
-        );
-        assert!(
-            series
-                .iter()
-                .any(|v| v["name"] == "CPU utilization" && v["device"] == "host")
-        );
-        assert!(
-            series.iter().any(
-                |v| v["name"] == "Resident memory" && v["points"][0][1].as_f64().unwrap() > 0.0
-            )
-        );
+        let first_memory_reading = |name: &str| {
+            let metric = series.iter().find(|v| v["name"] == name).unwrap();
+            let point = &metric["points"][0];
+            assert!(point[1].as_f64().unwrap() > 0.0);
+            point[0].as_u64().unwrap()
+        };
+        assert!(first_memory_reading("Memory total") < first_memory_reading("Resident memory"));
+        let process = format!("process:{}", std::process::id());
+        for device in ["host", &process] {
+            assert!(
+                series
+                    .iter()
+                    .any(|v| v["name"] == "CPU utilization" && v["device"] == device)
+            );
+        }
         assert!(series.iter().any(|v| v["name"] == "Disk read total"));
     }
 }
