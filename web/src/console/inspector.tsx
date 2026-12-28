@@ -5,7 +5,7 @@ import { SystemChart } from './system-chart'
 import { Tasks } from './tasks'
 import { Hotspots, rankFunctions, type HotspotSort } from './hotspots'
 import { hotspotData, type HotspotKind } from './hotspot-data'
-import { profileIndex, sourceIndex, timelineDetail } from './profile-index'
+import { hasLineInfo, profileIndex, sourceIndex, timelineDetail } from './profile-index'
 import { formatNumber as number } from './run-values'
 import { colors, download, Empty } from './ui'
 
@@ -216,8 +216,15 @@ export function Inspector({
   const task = selectedTask === undefined ? undefined : derived.tasks.get(selectedTask)
   const sampled = profile.mode === 'sample'
   const native = profile.collector === 'rust-llvm'
-  const position = (e: TraceEvent) =>
-    native && e.file === '<no line info>' ? 'No line info' : `${e.file}:${e.line}`
+  const position = (e: TraceEvent) => (hasLineInfo(e.file) ? `${e.file}:${e.line}` : 'No line info')
+  const sourceLink = (file: string, line: number) =>
+    hasLineInfo(file) ? (
+      <button onClick={() => navigateSource(file, line)}>
+        {file}:{line}
+      </button>
+    ) : (
+      'No line info'
+    )
   const { chronological, byId, threads, lanes, total, sampleFrames } = derived
   const retainedSpans = profile.events.length - sampleFrames
   const eventIndex = selected === undefined ? -1 : (derived.positions.get(selected) ?? -1)
@@ -610,15 +617,7 @@ export function Inspector({
                       </>
                     )}
                     <dt>Function entry</dt>
-                    <dd>
-                      <button
-                        onClick={() => navigateSource(selectedFunction.file, selectedFunction.line)}
-                      >
-                        {selectedFunction.file === '<no line info>'
-                          ? 'No line info'
-                          : `${selectedFunction.file}:${selectedFunction.line}`}
-                      </button>
-                    </dd>
+                    <dd>{sourceLink(selectedFunction.file, selectedFunction.line)}</dd>
                   </dl>
                 </>
               ) : (
@@ -679,27 +678,11 @@ export function Inspector({
                     </>
                   )}
                   <dt>{native ? 'Function entry' : 'Call site'}</dt>
-                  <dd>
-                    <button
-                      onClick={() => {
-                        navigateSource(event.file, event.line)
-                      }}
-                    >
-                      {position(event)}
-                    </button>
-                  </dd>
+                  <dd>{sourceLink(event.file, event.line)}</dd>
                   {event.definition_file && (
                     <>
                       <dt>Definition</dt>
-                      <dd>
-                        <button
-                          onClick={() => {
-                            navigateSource(event.definition_file!, event.definition_line ?? 1)
-                          }}
-                        >
-                          {event.definition_file}:{event.definition_line}
-                        </button>
-                      </dd>
+                      <dd>{sourceLink(event.definition_file, event.definition_line ?? 1)}</dd>
                     </>
                   )}
                   {event.parent !== null && byId.get(event.parent) && (
@@ -757,10 +740,12 @@ export function Inspector({
                 }}
               >
                 {[...new Set([file, ...derived.sourceFiles])].filter(Boolean).map((f) => (
-                  <option key={f}>{f}</option>
+                  <option key={f} value={f}>
+                    {hasLineInfo(f) ? f : 'No line info'}
+                  </option>
                 ))}
               </select>
-              {file !== '<no line info>' && <span class="pc-badge">L{line}</span>}
+              {hasLineInfo(file) && <span class="pc-badge">L{line}</span>}
             </div>
             <div class="pc-source" ref={sourceRef}>
               {sourceLines !== undefined ? (

@@ -2,11 +2,16 @@ import type { Profile, TraceEvent } from '../types'
 
 type SourceTarget = { file: string; line: number; name: string }
 
+export function hasLineInfo(file: string) {
+  return file !== '<no line info>' && !(file.startsWith('<unavailable:') && file.includes('//'))
+}
+
 export function sourceIndex(events: TraceEvent[]) {
   const sources = new Map<string, Map<number, SourceTarget[]>>()
   const seen = new Map<string, Set<string>>()
   for (const event of events) {
     if (!event.definition_file || event.definition_line === undefined) continue
+    if (!hasLineInfo(event.definition_file)) continue
     let lines = sources.get(event.file)
     if (!lines) sources.set(event.file, (lines = new Map()))
     let targets = lines.get(event.line)

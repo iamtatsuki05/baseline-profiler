@@ -46,6 +46,20 @@ def _write_capture(handle, fields):
     handle.write("}")
 
 
+def _source_location(row, file_key="file", line_key="line"):
+    line = row[line_key]
+    if line is None or line <= 0:
+        # A normalized relative source path cannot contain a double slash.
+        label = f"<unavailable:{line}>//{row[file_key]}"
+        if len(label.encode()) > 4096:
+            import hashlib
+
+            label = f"<unavailable://{hashlib.sha256(label.encode()).hexdigest()}>"
+        row[file_key] = label
+        row[line_key] = 1
+    return row
+
+
 class _ThreadIdentity:
     def __init__(self, lane):
         self.lane = lane
@@ -506,6 +520,9 @@ class Recorder:
             ended = max(ended, series["points"][-1][0])
         retained = {event["id"] for event in self.events}
         for event in self.events:
+            _source_location(event)
+            if "definition_line" in event:
+                _source_location(event, "definition_file", "definition_line")
             if event["parent"] not in retained:
                 event["parent"] = None
             if not event["complete"]:
@@ -555,14 +572,16 @@ class Recorder:
                 "threads": self.thread_count,
                 "lost_transitions": 0,
                 "functions": [
-                    {
-                        "name": key[0],
-                        "file": key[1],
-                        "line": key[2],
-                        "recorded_count": val[0],
-                        "inclusive_ns": val[1],
-                        "self_ns": val[2],
-                    }
+                    _source_location(
+                        {
+                            "name": key[0],
+                            "file": key[1],
+                            "line": key[2],
+                            "recorded_count": val[0],
+                            "inclusive_ns": val[1],
+                            "self_ns": val[2],
+                        }
+                    )
                     for key, val in self.totals.items()
                 ],
             }
@@ -577,7 +596,9 @@ class Recorder:
             profile_data["sample_summary"] = {
                 "total_frames": total_frames,
                 "functions": [
-                    {"name": key[0], "file": key[1], "line": key[2], "recorded_count": val}
+                    _source_location(
+                        {"name": key[0], "file": key[1], "line": key[2], "recorded_count": val}
+                    )
                     for key, val in self.sample_totals.items()
                 ],
             }

@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import type { Profile, TraceEvent } from '../types'
-import { profileIndex, sourceIndex, timelineDetail } from './profile-index'
+import { hasLineInfo, profileIndex, sourceIndex, timelineDetail } from './profile-index'
 
 function event(id: number, parent: number | null, thread = 1): TraceEvent {
   return {
@@ -57,6 +57,16 @@ it('keeps chronological navigation, ranked intervals and sample observations dis
   expect(result.observations).toBe(1)
   expect(result.search.get(1)).toBe('call main.rs')
 })
+it('keeps unavailable line markers out of source links', () => {
+  const missing = '<unavailable:0>//generated.py'
+  expect(hasLineInfo(missing)).toBe(false)
+  expect(hasLineInfo('<unavailable://abc>')).toBe(false)
+  expect(hasLineInfo('<unavailable:0:generated.py>')).toBe(true)
+  expect(
+    sourceIndex([{ ...event(0, null), definition_file: missing, definition_line: 1 }]).size,
+  ).toBe(0)
+})
+
 it('groups identical definition links without losing distinct names or targets', () => {
   const a = { ...event(0, null), definition_file: 'lib.rs', definition_line: 10 }
   const result = sourceIndex([

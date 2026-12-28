@@ -338,6 +338,11 @@ calls still carry their callsite and their definition location. Files outside
 these roots, native implementations, and unresolved dynamic code have no source
 body.
 
+Generated Python code can lack a valid line number. The recorder marks that
+location as `<unavailable:LINE>//FILE` with a placeholder line of `1`. A label
+over 4,096 bytes uses a digest. The viewer can still open the other location
+if the call site or definition has captured source and a valid line.
+
 Snapshots are read at capture end, so modifying source during execution can
 make it differ from the executed code.
 
