@@ -135,13 +135,15 @@ pub(crate) fn private_file(path: &Path) -> std::io::Result<fs::File> {
 pub(crate) fn private_write(
     path: &Path,
     value: &impl serde::Serialize,
-) -> Result<(), Box<dyn Error>> {
+) -> std::io::Result<fs::File> {
     let mut file = std::io::BufWriter::new(private_file(path)?);
     serde_json::to_writer(&mut file, value)?;
     file.write_all(b"\n")?;
-    file.flush()?;
-    file.get_ref().sync_all()?;
-    Ok(())
+    file.into_inner().map_err(|error| error.into_error())
+}
+
+pub(crate) fn save_recording(path: &Path, value: &impl serde::Serialize) -> std::io::Result<()> {
+    private_write(path, value)?.sync_all()
 }
 
 pub(crate) fn python_sdk(
@@ -348,7 +350,7 @@ pub(crate) fn run_with_metadata(
     }
     record["profile"]["capture_finished_unix_ms"] =
         json!(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64);
-    if let Err(error) = private_write(&args.output, &record) {
+    if let Err(error) = save_recording(&args.output, &record) {
         eprintln!("prof: capture save failed: {error}");
         return Ok(if code == 0 { 1 } else { code });
     }
@@ -370,6 +372,21 @@ pub(crate) fn run_with_metadata(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn child_settings_are_complete_before_the_file_is_closed() {
+        let dir = scratch().unwrap();
+        let path = dir.0.join("options");
+        let settings = json!({"args": {"label": "設定".repeat(4096)}});
+        let file = private_write(&path, &settings).unwrap();
+        assert!(private_write(&path, &json!({})).is_err());
+        let bytes = fs::read(&path).unwrap();
+        assert!(bytes.ends_with(b"\n"));
+        assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), settings);
+        drop(file);
+        drop(dir);
+        assert!(!path.exists());
+    }
 
     #[test]
     fn arguments_after_script_are_never_profiler_options() {
