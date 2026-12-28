@@ -41,9 +41,13 @@ prof compare --input suite.json --x args.prof_pid --y metrics.wall_time_s --json
 - `--run-index` starts at zero. A process ID (PID) is a separate identifier.
   Match `args.prof_ppid` to the parent's `args.prof_pid`. A parent can be
   outside the recording, for example a native launcher or a fork server.
+- A Python `os.exec*` call ends the current recording before replacing the
+  program. The next Python program can have the same PID. If the call fails
+  and the original program continues, it starts a new recording.
 - Use `--output-dir` with a new directory for large jobs. Each
   `process-<pid>-<id>.json` holds one recording. You can open several files
   together or pass one file to the [W&B exporter](integrations.md#export-selected-metrics).
+  The directory is reserved before launch and can remain empty if startup fails.
 - The two PID fields leave 62 argument slots for `--metadata` and SDK calls.
   The profiler does not copy argument values or the environment automatically.
 
@@ -53,8 +57,10 @@ prof compare --input suite.json --x args.prof_pid --y metrics.wall_time_s --json
 on `PYTHONPATH`. It chains an existing `sitecustomize` and leaves the installed
 environment unchanged. CPython 3.9 and later can record ordinary subprocesses
 and `multiprocessing` workers started by spawn, fork or forkserver, where
-available. After a fork, each worker starts a fresh recorder. The Rust process
-shares one [host monitor](monitor.md) across the session.
+available. After a fork, each worker starts a fresh recorder. Imports run by
+the worker are included. Modules preloaded in the fork server run outside
+the worker's recording. The Rust process shares one [host monitor](monitor.md)
+across the session.
 
 The default samples stacks. Put `--trace` before `run` for Python call
 intervals, especially for short commands that can finish between samples.

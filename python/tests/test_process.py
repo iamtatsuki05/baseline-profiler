@@ -180,7 +180,9 @@ class ProcessTest(unittest.TestCase):
                     captured = {record["args"]["prof_pid"] for record in records}
                     self.assertTrue(helpers.isdisjoint(captured))
                 self.assertTrue(all(record["status"] == "completed" for record in workers))
-                # Pool termination can kill idle replacement workers before close.
+                if os.name == "posix":
+                    self.assertFalse(list((self.session / "active").iterdir()))
+                # Windows can forcibly kill idle replacement workers.
                 for directory in ("active", "records"):
                     for path in (self.session / directory).iterdir():
                         path.unlink()
@@ -203,6 +205,23 @@ class ProcessTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len(records), 2)
         self.assertEqual(sum(record["args"].get("child", 0) for record in records), 1)
+        self.assertFalse(list((self.session / "active").iterdir()))
+
+    @unittest.skipUnless(os.name == "posix", "requires Unix process signals")
+    def test_sigterm_during_sampler_start_publishes_before_terminating(self):
+        self.settings["mode"] = "sample"
+        (self.app / "sitecustomize.py").write_text(
+            "import os, signal, threading\n"
+            "start = threading.Thread.start\n"
+            "def interrupt(thread):\n"
+            "    start(thread)\n"
+            "    os.kill(os.getpid(), signal.SIGTERM)\n"
+            "threading.Thread.start = interrupt\n"
+        )
+        self.env["PYTHONPATH"] += os.pathsep + str(self.app)
+        result, records = self.run_target("raise AssertionError('should not reach target')\n")
+        self.assertEqual(result.returncode, -signal.SIGTERM, result.stderr)
+        self.assertEqual([record["status"] for record in records], ["interrupted"])
         self.assertFalse(list((self.session / "active").iterdir()))
 
     @unittest.skipUnless(os.name == "posix", "requires Unix process signals")
@@ -298,9 +317,10 @@ class ProcessTest(unittest.TestCase):
 
     def test_spawn_captures_sdk_before_bootstrap(self):
         result, records = self.run_target(
-            "import multiprocessing as mp\nimport baseline_profiler as p\n"
+            "import atexit, multiprocessing as mp\nimport baseline_profiler as p\n"
             "p.argument('startup', 3)\n"
-            "def work():\n    p.argument('worker', 1)\n"
+            "def cleanup():\n    p.argument('cleanup', 1)\n"
+            "def work():\n    p.argument('worker', 1)\n    atexit.register(cleanup)\n"
             "if __name__ == '__main__':\n"
             "    child = mp.get_context('spawn').Process(target=work)\n"
             "    child.start()\n    child.join()\n    assert child.exitcode == 0\n"
@@ -308,7 +328,44 @@ class ProcessTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len(records), 2)
         self.assertTrue(all(record["args"]["startup"] == 3 for record in records))
+        worker = next(record for record in records if "worker" in record["args"])
+        self.assertEqual(worker["profile"]["summary"]["incomplete_calls"], 0)
+        self.assertEqual(worker["args"]["cleanup"], 1)
+        self.assertTrue(any(event["name"] == "cleanup" for event in worker["profile"]["events"]))
         self.assertFalse((self.app / "prof-run.json").exists())
+
+    @unittest.skipUnless(hasattr(os, "fork"), "requires forkserver")
+    def test_forkserver_captures_worker_imports_without_recording_the_server(self):
+        sentinel = self.app / "prof-run.json"
+        sentinel.write_text("existing recording")
+        for preload, fail in ((False, False), (False, True), (True, False)):
+            with self.subTest(preload=preload, fail=fail):
+                result, records = self.run_target(
+                    "import multiprocessing as mp\nimport baseline_profiler as p\n"
+                    "@p.profile\ndef initialize():\n"
+                    "    p.argument('startup', 3)\n    p.metric('loaded', 1)\n"
+                    "initialize()\n"
+                    f"if {fail} and __name__ == '__mp_main__': raise ValueError('worker import')\n"
+                    "def work():\n    p.argument('worker', 1)\n"
+                    "if __name__ == '__main__':\n"
+                    f"    mp.set_forkserver_preload({['__main__'] if preload else []!r})\n"
+                    "    child = mp.get_context('forkserver').Process(target=work)\n"
+                    "    child.start()\n    child.join()\n    print(child.pid, child.exitcode)\n"
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                pid, exit_code = map(int, result.stdout.split())
+                self.assertEqual(exit_code, int(fail), result.stderr)
+                self.assertEqual(len(records), 2)
+                worker = next(record for record in records if record["args"]["prof_pid"] == pid)
+                self.assertEqual(worker["status"], "failed" if fail else "completed")
+                self.assertEqual("worker" in worker["args"], not fail)
+                if not preload:
+                    self.assertEqual(worker["args"]["startup"], 3)
+                    self.assertEqual(worker["metrics"]["loaded"], 1)
+                self.assertEqual(sentinel.read_text(), "existing recording")
+                self.assertFalse(list((self.session / "active").iterdir()))
+                for path in (self.session / "records").iterdir():
+                    path.unlink()
 
     @unittest.skipUnless(hasattr(os, "fork"), "requires fork")
     def test_fork_exec_reuses_pid_without_marker_collision(self):
@@ -323,6 +380,27 @@ class ProcessTest(unittest.TestCase):
         self.assertEqual(len(records), 3)
         self.assertEqual(len({record["args"]["prof_pid"] for record in records}), 2)
         self.assertFalse(list((self.session / "active").iterdir()))
+
+    @unittest.skipUnless(os.name == "posix", "exec keeps the PID on Unix")
+    def test_exec_path_search_is_one_boundary(self):
+        self.env["PATH"] = os.pathsep.join(
+            [str(self.app / "missing"), str(self.root), str(Path(sys.executable).parent)]
+        )
+        for call in ("os.execvp(exe, args)", "os.execvpe(exe, args, os.environ)"):
+            with self.subTest(call=call):
+                result, records = self.run_target(
+                    "import os, sys\nimport baseline_profiler as p\n"
+                    "p.argument('before', 1)\n"
+                    "exe = os.path.basename(sys.executable)\n"
+                    "args = [exe, '-c', 'import baseline_profiler as p; p.argument(\"after\", 1)']\n"
+                    f"{call}\n"
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(len(records), 2)
+                for key in ("before", "after"):
+                    self.assertEqual(sum(record["args"].get(key, 0) for record in records), 1)
+                for path in (self.session / "records").iterdir():
+                    path.unlink()
 
     def test_failed_exec_preserves_error_and_resumes(self):
         result, records = self.run_target(

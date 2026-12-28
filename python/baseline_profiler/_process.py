@@ -1,6 +1,7 @@
 """Process boundaries for the private command-launcher session."""
 
 import atexit
+import contextlib
 import functools
 import json
 import os
@@ -20,13 +21,29 @@ class Session:
             self.settings = json.load(handle)
         self.recorder = None
         self.status = "completed"
-        self.flushing = False
+        self.deferring = False
         self.terminating = False
         self.label = "python"
 
+    @contextlib.contextmanager
+    def defer_termination(self):
+        # A pool can retire an idle worker while its recording is being
+        # registered or published. Finish that transition before handling TERM.
+        self.deferring = True
+        try:
+            yield
+        finally:
+            self.deferring = False
+            if self.terminating:
+                self.terminating = False
+                signal.raise_signal(signal.SIGTERM)
+
     def start(self):
-        if self.recorder is not None:
-            return
+        if self.recorder is None:
+            with self.defer_termination():
+                self._start()
+
+    def _start(self):
         pid = os.getpid()
         marker = self.directory / "active" / str(pid)
         marker.touch(mode=0o600, exist_ok=False)
@@ -49,18 +66,12 @@ class Session:
         def publish(recorder, status):
             if recorder.closed:
                 return None
-            self.flushing = True
-            try:
+            with self.defer_termination():
                 result = recorder._save(status)
                 if result is not None:
                     os.replace(output, destination)
                     marker.unlink()
                 return result
-            finally:
-                self.flushing = False
-                if self.terminating:
-                    self.terminating = False
-                    signal.raise_signal(signal.SIGTERM)
 
         sdk.argument("prof_pid", pid)
         sdk.argument("prof_ppid", os.getppid())
@@ -73,9 +84,7 @@ class Session:
             self.recorder.close(self.status if status is None else status)
 
     def terminate(self, number, frame):
-        # A pool may terminate a worker as soon as it receives the last task
-        # result, while the worker is still publishing its private recording.
-        if self.flushing:
+        if self.deferring:
             self.terminating = True
             return
         signal.signal(number, signal.SIG_IGN)
@@ -97,7 +106,7 @@ class Session:
         sdk._active_lock = threading.RLock()
         self.recorder = None
         self.status = "completed"
-        self.flushing = False
+        self.deferring = False
         self.terminating = False
 
 
@@ -169,6 +178,24 @@ def install(directory):
     # Fork children inherit this closure. Spawn uses an explicit bootstrap
     # argument. Other commands need not import multiprocessing during startup.
     installed = False
+    spawn_pid = os.getpid() if sys.argv[1:2] == ["--multiprocessing-fork"] else None
+
+    def worker_entry(original):
+        @functools.wraps(original)
+        def bootstrap(*args, **kwargs):
+            session.start()
+            code = 1
+            try:
+                code = original(*args, **kwargs)
+                return code
+            finally:
+                session.status = "completed" if code == 0 else "failed"
+                # Spawn unwinds its Python entry point and runs atexit. Fork
+                # workers can bypass both, even when their parent was spawned.
+                if os.getpid() != spawn_pid:
+                    session.finish()
+
+        return bootstrap
 
     def observe_workers():
         nonlocal installed
@@ -176,22 +203,10 @@ def install(directory):
             return
         from multiprocessing.process import BaseProcess
 
-        original_bootstrap = BaseProcess._bootstrap
-
-        def bootstrap(process, *args, **kwargs):
-            session.start()
-            try:
-                code = original_bootstrap(process, *args, **kwargs)
-            except BaseException:
-                session.finish("failed")
-                raise
-            session.finish("completed" if code == 0 else "failed")
-            return code
-
-        BaseProcess._bootstrap = bootstrap
+        BaseProcess._bootstrap = worker_entry(BaseProcess._bootstrap)
         installed = True
 
-    if sys.argv[1:2] == ["--multiprocessing-fork"]:
+    if spawn_pid is not None:
         observe_workers()
 
     if hasattr(os, "fork"):
@@ -223,7 +238,13 @@ def install(directory):
             caller = sys._getframe(1).f_globals.get("__name__")
             pid = original_fork()
             if pid == 0:
-                if caller in ("multiprocessing.popen_fork", "multiprocessing.forkserver"):
+                if caller == "multiprocessing.forkserver":
+                    # Unpickling may import application modules or fail before
+                    # BaseProcess._bootstrap. The fork server then uses os._exit.
+                    from multiprocessing import spawn
+
+                    spawn._main = worker_entry(spawn._main)
+                elif caller == "multiprocessing.popen_fork":
                     observe_workers()
                 else:
                     session.start()
@@ -232,6 +253,7 @@ def install(directory):
         os.fork = fork
 
     def wrap_exec(original):
+        @functools.wraps(original)
         def execute(*args, **kwargs):
             recording = session.recorder is not None and not session.recorder.closed
             if recording:
@@ -248,6 +270,10 @@ def install(directory):
 
     os.execv = wrap_exec(os.execv)
     os.execve = wrap_exec(os.execve)
+    # Close once before PATH lookup. Nested execv/execve attempts then see a
+    # closed recorder and cannot publish a separate run for each missing file.
+    os.execvp = wrap_exec(os.execvp)
+    os.execvpe = wrap_exec(os.execvpe)
 
     original_excepthook = sys.excepthook
 
@@ -261,5 +287,10 @@ def install(directory):
 
     atexit.unregister(sdk._finish_at_exit)
     atexit.register(session.save_at_exit)
-    if not helper:
+    if helper:
+        # Preloaded modules can call the SDK. Keep those calls inert in the
+        # server so they cannot start a standalone prof-run.json capture.
+        sdk._active = sdk.Recorder()
+        sdk._active.closed = True
+    else:
         session.start()
