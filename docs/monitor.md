@@ -62,7 +62,14 @@ privileges.
   100 percent. Multithreaded processes can exceed 100 percent.
 - The captured PID's cumulative disk read/write counters, in bytes.
 
-Child processes are excluded. Disk counters describe OS-accounted physical I/O.
+For [command captures](capture.md#capture-a-python-command), one host monitor tracks
+registered Python processes. Each Run includes only its own process counters
+and the host and GPU readings within its time window. Overlapping Runs can
+contain the same host observations. Do not sum them. A short-lived worker can
+finish between refreshes. Single-script and Cargo captures track only the
+launched process.
+
+Disk counters describe OS-accounted physical I/O.
 Buffered application reads and writes can differ from these counters, which can
 include activity before monitoring began.
 
@@ -86,7 +93,8 @@ prof --trace python --accelerator tpu --output tpu.json train.py
 prof system --input tpu.json --json
 ```
 
-The same options work before `--` in [torchrun captures](capture.md#capture-torchrun-workers).
+The same options work before `--` in [command](capture.md#capture-a-python-command)
+and [torchrun](capture.md#capture-torchrun-workers) captures.
 With the standalone Python SDK, use `configure(accelerator="mps")` or
 `configure(accelerator="tpu")`. Omit the option to leave these collectors
 disabled. It conflicts with `--no-system`.

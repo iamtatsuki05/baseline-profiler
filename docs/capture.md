@@ -1,8 +1,86 @@
 # Capture Python locally
 
-Capture a script with Python 3.9 or later and the [CLI](quickstart.md).
-The CLI launches your interpreter with an embedded SDK, so the target environment
-needs no SDK installation.
+Use the [CLI](quickstart.md) to record a [command and its workers](#capture-a-python-command),
+[a single script](#capture-a-script) or [torchrun ranks](#capture-torchrun-workers).
+The CLI embeds the Python SDK. You can use the application's own environment
+without installing the profiler in it.
+
+## Capture a Python command
+
+Activate the application's environment, then put the command after `--`.
+The launcher uses the command's own interpreter and forwards its arguments,
+standard input and output. It writes diagnostics to standard error.
+
+```sh
+prof run -- pytest tests/
+prof --trace run --output suite.json -- python -m pytest -n 2 tests/
+prof run --output api.json -- uvicorn app:app --workers 2
+prof run --output batch.json -- uv run batch.py
+prof run --output-dir workers -- accelerate launch train.py
+```
+
+These examples use the packages installed for each workload. The `-n` option
+requires pytest-xdist. For a server, stop it gracefully so workers can flush.
+Use `prof run list` and the other [workspace commands](cli-server.md#inspect-recorded-runs)
+to manage saved runs. Workspace options such as `--dry-run` belong to those
+commands. A flag after `--` always goes to the target.
+
+### Read a process tree
+
+The default `prof-run.json` or a new `--output` file contains a single Run
+object for one process and an array for multiple recordings. The launcher's
+recording comes first when available. Each recording has its own clock.
+The viewer and inspection tools accept either form.
+
+```sh
+prof view --input suite.json
+prof hotspots --input suite.json --run-index 1 --json
+prof compare --input suite.json --x args.prof_pid --y metrics.wall_time_s --json
+```
+
+- `--run-index` starts at zero. A process ID (PID) is a separate identifier.
+  Match `args.prof_ppid` to the parent's `args.prof_pid`. A parent can be
+  outside the recording, for example a native launcher or a fork server.
+- Use `--output-dir` with a new directory for large jobs. Each
+  `process-<pid>-<id>.json` holds one recording. You can open several files
+  together or pass one file to the [W&B exporter](integrations.md#export-selected-metrics).
+- The two PID fields leave 62 argument slots for `--metadata` and SDK calls.
+  The profiler does not copy argument values or the environment automatically.
+
+### What gets captured
+
+`prof run` uses a temporary [Python startup hook](https://docs.python.org/3/library/site.html#module-sitecustomize)
+on `PYTHONPATH`. It chains an existing `sitecustomize` and leaves the installed
+environment unchanged. CPython 3.9 and later can record ordinary subprocesses
+and `multiprocessing` workers started by spawn, fork or forkserver, where
+available. After a fork, each worker starts a fresh recorder. The Rust process
+shares one [host monitor](monitor.md) across the session.
+
+The default samples stacks. Put `--trace` before `run` for Python call
+intervals, especially for short commands that can finish between samples.
+Fast loops and generators can produce many trace events. `--max-events` bounds
+timeline detail separately for each process. Whole-run function totals continue.
+
+The command launcher includes observed Python frames from installed packages
+by default. Project source can be recorded. Use `--include-dependencies` to
+also capture bounded dependency source and standard library frames, or
+`--no-source` to exclude all source bodies. Inline code from `python -c` and
+standard input has no source snapshot.
+
+### Limits and failures
+
+- The command actually runs. `-I`, `-E`, `-S`, an embedded interpreter that
+  bypasses `site`, or a wrapper that removes `PYTHONPATH` can prevent capture.
+  A process that never loads the hook cannot report its own absence.
+- The application should wait for its children. After the command exits, the
+  launcher allows up to one second for registered children to finish saving.
+  Detached services, forced kills and `os._exit` can leave gaps.
+- A nonzero command exit is preserved. If the command succeeds but no process
+  records, or registered captures are incomplete, `prof` reports the problem
+  and exits nonzero. Completed records remain available.
+- For ordinary Python children, a waiting Python parent can report an exit
+  that bypassed the exception hook. A saved recording by itself cannot prove
+  that every task or detached child succeeded.
 
 ## Capture a script
 
@@ -34,7 +112,7 @@ or interpreter flags.
 - It retains the current directory, standard input, standard output, standard error, and inherited environment.
 - Script arguments and sibling imports follow direct script execution.
 - Exception tracebacks include launcher frames.
-- Subprocesses are not instrumented automatically.
+- This mode records the script process only. For subprocesses use `prof run -- python app.py`.
 
 The CLI returns the child exit code, including `128 + signal` on Unix. The SDK's
 SIGTERM handler flushes and exits with 143, unless the application replaces it.
@@ -92,7 +170,7 @@ file. Use a fresh directory for the next job.
 | Mode | Enable with | Use the result for |
 | --- | --- | --- |
 | Sampling | Default | Rank observed Python stack frames. |
-| Tracing | `prof --trace python` | Inspect call intervals and nesting. |
+| Tracing | `prof --trace run` or `prof --trace python` | Inspect call intervals and nesting. |
 | Explicit spans | `@profile` or `span()` | Measure selected synchronous operations. |
 
 ### Sampling
@@ -247,7 +325,7 @@ By default, observed project files under the current directory can be captured.
 `--no-source` omits all source bodies while keeping relative file labels and line
 numbers.
 
-`--include-dependencies` includes observed external Python frames and
+For `prof python`, `--include-dependencies` includes observed external Python frames and
 bounded source bodies under interpreter search paths. It is explicit because
 package source can contain private information. Without it, observed project
 calls still carry their callsite and their definition location. Files outside

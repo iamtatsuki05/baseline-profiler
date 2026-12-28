@@ -59,7 +59,14 @@ With Python 3.9 or later installed, you can capture Python calls. Choose a priva
 & $prof hotspots --input .\run.json --json
 ```
 
-File permissions for exported runs follow Windows inheritance.
+For [command capture](capture.md#capture-a-python-command), run the executable from
+the active environment. PowerShell passes the separator to the native CLI.
+
+```powershell
+& $prof run --output .\tests.json -- python -m pytest tests
+```
+
+Choose a private folder for exported recordings.
 
 ### Monitoring on Windows
 
