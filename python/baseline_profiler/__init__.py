@@ -25,6 +25,7 @@ _INTERNAL = str(Path(__file__).resolve().parent)
 class _ThreadIdentity:
     def __init__(self, lane):
         self.lane = lane
+        self.stack = None
 
 
 class Recorder:
@@ -125,7 +126,6 @@ class Recorder:
         self.metric_counts = {}
         self.paths = {}
         self.path_cache = {}
-        self.stacks = {}
         self.thread_local = threading.local()
         self.thread_lanes = weakref.WeakKeyDictionary()
         self.live_threads = weakref.WeakValueDictionary()
@@ -136,7 +136,7 @@ class Recorder:
         self.totals = {}
         self.sample_totals = {}
         self.total_frames = 0
-        self.seen_threads = set()
+        self.thread_count = 0
         self.samples = 0
         self.sample_times = []
         self.closed = False
@@ -221,7 +221,7 @@ class Recorder:
         self.next_thread += 1
         return lane
 
-    def thread_id(self):
+    def _current_thread(self):
         identity = getattr(self.thread_local, "identity", None)
         if identity is None:
             ident = threading.get_ident()
@@ -243,7 +243,10 @@ class Recorder:
             identity = _ThreadIdentity(lane)
             self.thread_local.identity = identity
             self.live_threads[ident] = identity
-        return identity.lane
+        return identity
+
+    def thread_id(self):
+        return self._current_thread().lane
 
     def sample_thread_id(self, ident, thread_ref):
         identity = self.live_threads.get(ident)
@@ -264,21 +267,20 @@ class Recorder:
         with self.lock:
             if self.closed:
                 return None
-            thread = self.thread_id()
-            stack = self.stacks.setdefault(thread, [])
+            thread = self._current_thread()
             file, line = self.location(frame)
             if file == "<unavailable>" and definition is not None:
                 file = self.path(definition.co_filename) or file
                 line = definition.co_firstlineno
             event = {
                 "id": self.next_id,
-                "parent": stack[-1] if stack else None,
+                "parent": thread.stack[-1] if thread.stack else None,
                 "name": str(name)[:256],
                 "file": file,
                 "line": line,
                 "start_ns": self.clock() - self.origin,
                 "duration_ns": 0,
-                "thread": thread,
+                "thread": thread.lane,
                 "kind": "span",
                 "complete": False,
             }
@@ -287,10 +289,12 @@ class Recorder:
                 event["definition_line"] = definition.co_firstlineno
             self.next_id += 1
             self.total_calls += 1
-            self.seen_threads.add(thread)
-            self.open_events[event["id"]] = (event, 0)
+            if thread.stack is None:
+                thread.stack = []
+                self.thread_count += 1
+            self.open_events[event["id"]] = (event, 0, thread.stack)
             self.retain(event)
-            stack.append(event["id"])
+            thread.stack.append(event["id"])
             return event["id"]
 
     def retain(self, event):
@@ -310,10 +314,9 @@ class Recorder:
             item = self.open_events.pop(event_id, None)
             if item is None:
                 return
-            event, children = item
+            event, children, stack = item
             event["duration_ns"] = max(0, self.clock() - self.origin - event["start_ns"])
             event["complete"] = True
-            stack = self.stacks.get(event["thread"], [])
             if not stack or stack[-1] != event_id:
                 # A synchronous region can straddle a coroutine suspension.
                 # Ancestor self time is also unknown once the stack crosses.
@@ -327,8 +330,8 @@ class Recorder:
                 return
             stack.pop()
             if stack:
-                parent, elapsed = self.open_events[stack[-1]]
-                self.open_events[stack[-1]] = (parent, elapsed + event["duration_ns"])
+                parent, elapsed, parent_stack = self.open_events[stack[-1]]
+                self.open_events[stack[-1]] = (parent, elapsed + event["duration_ns"], parent_stack)
             key = (
                 event["name"],
                 event.get("definition_file", event["file"]),
@@ -525,7 +528,7 @@ class Recorder:
             profile_data["span_summary" if self.mode == "sample" else "summary"] = {
                 "total_calls": self.total_calls,
                 "incomplete_calls": incomplete,
-                "threads": len(self.seen_threads),
+                "threads": self.thread_count,
                 "lost_transitions": 0,
                 "functions": [
                     {
