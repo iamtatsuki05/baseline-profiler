@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'preact/hooks'
 import type { FunctionSummary } from '../types'
 import { duration } from './duration'
+import { hasLineInfo } from './profile-index'
 
 export type HotspotSort = 'self' | 'inclusive' | 'count'
 export function rankFunctions(
@@ -131,7 +132,7 @@ export function Hotspots({
                 </td>
                 <td>
                   <button title={f.file} onClick={() => onSelect(f)}>
-                    {f.file === '<no line info>' ? 'No line info' : `${f.file}:${f.line}`}
+                    {hasLineInfo(f.file) ? `${f.file}:${f.line}` : 'No line info'}
                   </button>
                 </td>
                 <td>{f.recorded_count.toLocaleString('en-US')}</td>

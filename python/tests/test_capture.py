@@ -59,6 +59,64 @@ class CaptureTest(unittest.TestCase):
                 )
                 self.assertEqual((root / "run.json").read_bytes(), expected.encode("utf-8"))
 
+    def test_missing_line_labels_are_bounded_and_cannot_alias_a_source_path(self):
+        from baseline_profiler import _source_location
+
+        labels = set()
+        for name in ("a.py", "あ" * 1364 + "a", "あ" * 1364 + "b"):
+            label = _source_location({"line": 0, "file": name})["file"]
+            self.assertIn("//", label)
+            self.assertLessEqual(len(label.encode()), 4096)
+            labels.add(label)
+        self.assertEqual(len(labels), 3)
+
+    def test_missing_lines_keep_functions_distinct_and_valid_locations_intact(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        import baseline_profiler as bp
+
+        for mode in ("spans", "sample"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                rec = bp.Recorder(root=root, mode=mode, output=root / "out.json", no_source=True)
+                caller = SimpleNamespace(
+                    f_code=SimpleNamespace(co_filename=str(root / "app.py")), f_lineno=7
+                )
+                frames = {}
+                expected = set()
+                for file in ("a.py", "b.py"):
+                    for line in (-1, 0, 5):
+                        code = SimpleNamespace(
+                            co_name="work", co_filename=str(root / file), co_firstlineno=line
+                        )
+                        rec.end(rec.begin("work", caller, code))
+                        frames[-1 - len(frames)] = SimpleNamespace(
+                            f_code=code, f_lineno=None, f_back=None
+                        )
+                        expected.add(
+                            (file, line) if line > 0 else (f"<unavailable:{line}>//{file}", 1)
+                        )
+                if mode == "sample":
+                    with (
+                        patch.object(sys, "_current_frames", return_value=frames),
+                        patch.object(rec.stop, "wait", side_effect=[False, True]),
+                    ):
+                        rec.sample()
+                capture = rec.close()["profile"]
+                summaries = ("span_summary", "sample_summary") if mode == "sample" else ("summary",)
+                for key in summaries:
+                    self.assertCountEqual(
+                        [(f["file"], f["line"]) for f in capture[key]["functions"]], expected
+                    )
+                for event in capture["events"]:
+                    self.assertIn((event["definition_file"], event["definition_line"]), expected)
+                    if event["kind"] == "sample":
+                        self.assertTrue(event["file"].startswith("<unavailable:None>//"))
+                        self.assertEqual(event["line"], 1)
+                    else:
+                        self.assertEqual((event["file"], event["line"]), ("app.py", 7))
+
     def test_explicit_finish_does_not_start_a_second_recording(self):
         result, first, root = self.run_script(
             "from baseline_profiler import profile, span, metric, argument, finish, configure\n"
