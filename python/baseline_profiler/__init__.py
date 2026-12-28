@@ -303,42 +303,48 @@ class Recorder:
 
     def begin(self, name, frame, definition=None):
         with self.lock:
-            if self.closed:
-                return None
-            thread = self._current_thread()
-            file, line = self.location(frame)
-            if file == "<unavailable>" and definition is not None:
-                file = self.path(definition.co_filename) or file
-                line = definition.co_firstlineno
-            event = {
-                "id": self.next_id,
-                "parent": thread.stack[-1] if thread.stack else None,
-                "name": str(name)[:256],
-                "file": file,
-                "line": line,
-                "start_ns": self.clock() - self.origin,
-                "duration_ns": 0,
-                "thread": thread.lane,
-                "kind": "span",
-                "complete": False,
-            }
-            if definition is not None:
-                event["definition_file"] = self.path(definition.co_filename) or "<unavailable>"
-                event["definition_line"] = definition.co_firstlineno
-            self.next_id += 1
-            self.total_calls += 1
-            if thread.stack is None:
-                thread.stack = []
-                self.thread_count += 1
-            self.open_events[event["id"]] = (event, 0, thread.stack)
-            self.retain(event)
-            thread.stack.append(event["id"])
-            return event["id"]
+            return self._begin_locked(name, frame, definition)
+
+    def _begin_locked(self, name, frame, definition, trace_file=None):
+        if self.closed:
+            return None
+        thread = self._current_thread()
+        file, line = self.location(frame)
+        if file == "<unavailable>" and definition is not None:
+            file = trace_file or self.path(definition.co_filename) or file
+            line = definition.co_firstlineno
+        event = {
+            "id": self.next_id,
+            "parent": thread.stack[-1] if thread.stack else None,
+            "name": str(name)[:256],
+            "file": file,
+            "line": line,
+            "start_ns": self.clock() - self.origin,
+            "duration_ns": 0,
+            "thread": thread.lane,
+            "kind": "trace" if trace_file is not None else "span",
+            "complete": False,
+        }
+        if definition is not None:
+            event["definition_file"] = (
+                trace_file or self.path(definition.co_filename) or "<unavailable>"
+            )
+            event["definition_line"] = definition.co_firstlineno
+        self.next_id += 1
+        self.total_calls += 1
+        if thread.stack is None:
+            thread.stack = []
+            self.thread_count += 1
+        self.open_events[event["id"]] = [event, 0, thread.stack]
+        self.retain(event)
+        thread.stack.append(event["id"])
+        return event["id"]
 
     def retain(self, event):
         # Only the latest slot is provisional between stride boundaries.
         if self.events and self.events[-1]["id"] % self.detail_stride:
-            self.events.pop()
+            self.events[-1] = event
+            return
         if len(self.events) == self.max_events:
             self.events[:] = self.events[::2] if self.max_events > 1 else []
             if self.max_events > 1:
@@ -347,38 +353,41 @@ class Recorder:
 
     def end(self, event_id):
         with self.lock:
-            if event_id is None or self.closed:
-                return
-            item = self.open_events.pop(event_id, None)
-            if item is None:
-                return
-            event, children, stack = item
-            event["duration_ns"] = max(0, self.clock() - self.origin - event["start_ns"])
-            event["complete"] = True
-            if not stack or stack[-1] != event_id:
-                # A synchronous region can straddle a coroutine suspension.
-                # Ancestor self time is also unknown once the stack crosses.
-                while stack:
-                    orphan = stack.pop()
-                    if orphan != event_id:
-                        self.open_events.pop(orphan, None)
-                        self.interrupted += 1
-                event["complete"] = False
-                self.interrupted += 1
-                return
-            stack.pop()
-            if stack:
-                parent, elapsed, parent_stack = self.open_events[stack[-1]]
-                self.open_events[stack[-1]] = (parent, elapsed + event["duration_ns"], parent_stack)
-            key = (
-                event["name"],
-                event.get("definition_file", event["file"]),
-                event.get("definition_line", event["line"]),
-            )
-            stat = self.totals.setdefault(key, [0, 0, 0])
-            stat[0] += 1
-            stat[1] += event["duration_ns"]
-            stat[2] += max(0, event["duration_ns"] - children)
+            self._end_locked(event_id)
+
+    def _end_locked(self, event_id):
+        if event_id is None or self.closed:
+            return
+        item = self.open_events.pop(event_id, None)
+        if item is None:
+            return
+        event, children, stack = item
+        event["duration_ns"] = max(0, self.clock() - self.origin - event["start_ns"])
+        event["complete"] = True
+        if not stack or stack[-1] != event_id:
+            # A synchronous region can straddle a coroutine suspension.
+            # Ancestor self time is also unknown once the stack crosses.
+            while stack:
+                orphan = stack.pop()
+                if orphan != event_id:
+                    self.open_events.pop(orphan, None)
+                    self.interrupted += 1
+            event["complete"] = False
+            self.interrupted += 1
+            return
+        stack.pop()
+        if stack:
+            parent = self.open_events[stack[-1]]
+            parent[1] += event["duration_ns"]
+        key = (
+            event["name"],
+            event.get("definition_file", event["file"]),
+            event.get("definition_line", event["line"]),
+        )
+        stat = self.totals.setdefault(key, [0, 0, 0])
+        stat[0] += 1
+        stat[1] += event["duration_ns"]
+        stat[2] += max(0, event["duration_ns"] - children)
 
     def start(self):
         if self.mode == "trace":
@@ -407,25 +416,30 @@ class Recorder:
             if sys.getprofile() == self.trace:
                 sys.setprofile(self.previous)
             return
-        if event not in ("call", "return"):
+        if event == "return":
+            key = id(frame)
+            # This callback keeps the frame alive, so no other call can reuse its ID.
+            if key in self.frames:
+                with self.lock:
+                    self._end_locked(self.frames.pop(key, None))
+            return
+        if event != "call":
+            return
+        code = frame.f_code
+        label = self.path(code.co_filename)
+        if label is None:
             return
         with self.lock:
             if self.closed:
                 return
-            if event == "call" and self.path(frame.f_code.co_filename) is not None:
-                if self.wrapped_frames:
-                    pending = self.wrapped_frames.get(self.thread_id())
-                    if pending and pending[-1] is frame.f_code:
-                        pending[-1] = None
-                        return
-                event_id = self.begin(frame.f_code.co_name, frame.f_back, frame.f_code)
-                if event_id is not None:
-                    self.open_events[event_id][0]["kind"] = "trace"
-                    self.frames[id(frame)] = event_id
-            elif event == "return":
-                event_id = self.frames.pop(id(frame), None)
-                if event_id is not None:
-                    self.end(event_id)
+            if self.wrapped_frames:
+                pending = self.wrapped_frames.get(self.thread_id())
+                if pending and pending[-1] is code:
+                    pending[-1] = None
+                    return
+            event_id = self._begin_locked(code.co_name, frame.f_back, code, label)
+            if event_id is not None:
+                self.frames[id(frame)] = event_id
 
     def sample(self):
         own_thread = threading.get_ident()
