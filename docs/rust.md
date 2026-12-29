@@ -332,6 +332,11 @@ If a full buffer stops draining for two seconds, the profiler stops collecting a
 
 ### Timing and benchmark references
 
+For repeat runs, keep the same path to `prof`. When comparing two builds,
+set a separate `CARGO_TARGET_DIR` for each and warm both before timing.
+[Cargo startup and function layout](https://github.com/iamtatsuki05/baseline-profiler/blob/main/research/scale/cargo.md)
+can change the measured overhead even when call counts match.
+
 On Linux, the recorder reads `CLOCK_MONOTONIC` at every instrumented boundary. When a queue is full on Linux x86-64, the producer briefly polls for progress after yielding before checking the stall deadline. This preserves the timestamps of individual calls.
 
 The [clock study](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/native/clocks) compares hardware counters and the effect of reading a clock twice per call. The [per-CPU recalibration study](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/native/clocks/periodic) measured clock agreement on three Xeon models. Frequent updates improved agreement with the system clock. The million-call loop still exceeded 10% overhead.
