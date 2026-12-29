@@ -29,15 +29,16 @@ Input accepts a complete `prof export --json` response, a Run containing `profil
 
 ### Large local recordings
 
-For one trusted Run file, set an explicit read limit in MiB. For example,
-to inspect a recording with many hours of per-core sensor data:
+By default the CLI buffers the input bytes for a single Run and decodes
+its events and sensor points directly. To save more memory or open a
+trusted file over 64 MiB, stream one Run with an explicit size limit.
 
 ```sh
 prof hotspots --input worker.json --single-run-mib 192 --json
 prof system --input worker.json --single-run-mib 192 --json
 ```
 
-This option accepts 1 through 512 MiB and reads the profile directly.
+This option accepts 1 through 512 MiB. Streaming can take longer.
 It requires a single Run with `name`, `args`, `metrics` and `profile`.
 It cannot be combined with `--run-index` or used on arrays, server rows
 or export wrappers. Decoded data also uses memory. Choose the smallest
