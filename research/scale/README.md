@@ -351,6 +351,10 @@ peak memory includes all changes between the two revisions.
 
 ## Rust commands
 
+These comparisons alternated profiler paths in one Cargo project. Changing
+the path can add startup time even after warm-up. See the [separate target
+directories and code layout experiments](cargo.md) for steady-state timings.
+
 [Cargo trials](native.csv) use 4f65d4b as `old` and 815a8d4 as `new`.
 We compared
 `cargo run --release --locked --offline` with `prof cargo` using those
