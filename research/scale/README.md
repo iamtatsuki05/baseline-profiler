@@ -9,7 +9,7 @@ GPT-2 training and 9.49% for the combined command. One of six command
 pairs exceeded 10%. Inference and the single-host runs exceeded 10%.
 
 [CPU commands](#python-cpu-commands) · [Two GPUs](#distributed-gpu-commands) ·
-[HTTP](#http-service) · [Memory](#recording-memory) ·
+[TPU](#one-cloud-tpu) · [HTTP](#http-service) · [Memory](#recording-memory) ·
 [Reading files](#reading-recordings) · [Rust](#rust-commands)
 
 ## Read the timings
@@ -252,6 +252,64 @@ visible. Both replacement ranks completed nine calls per phase, with
 no lost transitions. We checked this on [bcd075e](https://github.com/iamtatsuki05/baseline-profiler/commit/bcd075e6d695044005a0f0bdc4a957ab50e163f2)
 with standard library tracing enabled. Both workers retained CPU, memory,
 disk and GPU readings. This test does not contribute to the timing table.
+
+## One Cloud TPU
+
+We ran [894ce5b](https://github.com/iamtatsuki05/baseline-profiler/commit/894ce5b44fe038d30cc91b873694222f1d67ae98)
+on one Colab v5e-1 with CPython 3.13.18, JAX and jaxlib 0.11.2, and LibTPU
+0.0.50. [All 56 runs](tpu.csv) used synthetic data, a fixed seed and two
+linear layers with a ReLU between them. The model runs inference on the
+initial weights, then trains on the same batch using mean squared error.
+Each step waits for the device to finish.
+
+| Case | Batch | Input / hidden / output | Steps per phase | Plain command | Traced command | Overhead |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| `small` | 1,024 | 512 / 1,024 / 128 | 256 | 5.526 s | 7.027 s | +27.16% |
+| `large` | 4,096 | 2,048 / 4,096 / 512 | 256 | 8.419 s | 9.694 s | +15.14% |
+| `sustained` | 4,096 | 2,048 / 4,096 / 512 | 8,192 | 24.404 s | 26.152 s | +7.17% |
+
+Exclude round −1, the first run of each mode. Each short case used the
+six permutations of plain, sample and trace. We added the sustained case
+after those trials because the short phases lasted less than a second.
+It alternated the order of plain and trace across six pairs. In that
+case, the additional time per command ranged from 5.52% to 7.59%.
+All three cases used the same binary. The longer workload changes the
+fraction of time spent in setup.
+
+- `slot` gives the zero-based position in a round. Divide the median
+  `wall_ns` for trace by that for plain and subtract one. Use `infer_ns`
+  and `train_ns` for the two phases. Each phase excludes five warm-up
+  steps, while the command includes both warm-ups and startup.
+- Within each case, prediction and final weight hashes, initial loss
+  (`first`) and final step loss (`last`) matched across all modes.
+  All 21 traces counted `steps + 5` calls each to `infer_one` and
+  `train_one`, with no lost transitions or incomplete calls. Total
+  Python calls varied by four within each case across two JAX sites.
+  Blank trace counts mean the mode did not collect them.
+- `duty_max` is the highest recorded duty cycle in percent. It stayed
+  at zero in the short traces despite verified TPU results. The six
+  measured sustained traces peaked at 81.68–82.69%. A zero in
+  `tensorcore_points` counts returned values, not device utilization.
+  See [counter availability](../../docs/monitor.md#cloud-tpu).
+
+### Repeat a TPU run
+
+Use an allocated single-chip TPU with the above packages. Run these
+commands in `research/scale`. The [driver](tpu.py) combines the three
+original scripts behind a case argument and labels the prediction hash
+`prediction`. Choose a fresh output directory per round.
+
+```sh
+export JAX_PLATFORMS=tpu OMP_NUM_THREADS=2 PYTHONDONTWRITEBYTECODE=1 PYTHONHASHSEED=0
+out=$(mktemp -d)
+time python tpu.py small
+time prof run --accelerator tpu --no-source --output "$out/sample.json" -- python tpu.py small
+time prof --trace run --accelerator tpu --no-source --output "$out/trace.json" -- python tpu.py small
+```
+
+Use `large` or `sustained` for the larger network. Omit the sampling
+command for `sustained`. For the recorded command times we used
+`time.perf_counter_ns()` around `subprocess.run` in a separate process.
 
 ## HTTP service
 
