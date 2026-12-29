@@ -28,16 +28,16 @@ Python process and stops before the report is written.
 ## Python command times
 
 We compared [4f65d4b](https://github.com/iamtatsuki05/baseline-profiler/commit/4f65d4bf171fe774e81937ea618a27fba5a54bbb)
-and [eb85ac5](https://github.com/iamtatsuki05/baseline-profiler/commit/eb85ac505caaa56ed4418e397dd5b103b36b0d03)
+and [894ce5b](https://github.com/iamtatsuki05/baseline-profiler/commit/894ce5b44fe038d30cc91b873694222f1d67ae98)
 on Linux. The times below are medians of six runs in seconds. **Overhead**
 compares the newer trace with the unprofiled command. **Time saved**
 compares the two tracers on the same inputs.
 
 | Command | Unprofiled | Earlier trace | Newer trace | Overhead | Time saved |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| MkDocs build | 0.984 | 3.851 | 3.039 | +209% | 21.1% |
-| JSON batch | 0.777 | 5.475 | 4.379 | +464% | 20.0% |
-| Two generator workers | 0.699 | 39.567 | 27.354 | +3,816% | 30.9% |
+| MkDocs build | 1.026 | 3.763 | 3.020 | +194% | 19.7% |
+| JSON batch | 0.775 | 5.395 | 4.284 | +453% | 20.6% |
+| Two generator workers | 0.705 | 39.295 | 27.164 | +3,753% | 30.9% |
 
 All three CPU jobs exceeded 10% overhead. Output and per-function counts
 matched across tracers in every round. The generator trace counted
@@ -59,24 +59,26 @@ runs in seconds.
 
 | Hosts | Interval | Unprofiled | Earlier trace | Newer trace | Overhead |
 | ---: | --- | ---: | ---: | ---: | ---: |
-| 1 | Command | 10.749 | 29.483 | 25.498 | +137% |
-| 1 | Inference | 0.356 | 2.742 | 2.105 | +491% |
-| 1 | Training | 1.230 | 3.672 | 2.980 | +142% |
-| 2 | Command | 148.165 | 166.542 | 162.228 | +9.49% |
-| 2 | Inference | 0.471 | 2.751 | 2.141 | +355% |
-| 2 | Training | 103.431 | 104.500 | 104.243 | +0.79% |
+| 1 | Command | 10.768 | 29.478 | 25.216 | +134% |
+| 1 | Inference | 0.356 | 2.749 | 2.090 | +487% |
+| 1 | Training | 1.233 | 3.624 | 3.003 | +143% |
+| 2 | Command | 148.449 | 165.796 | 162.534 | +9.49% |
+| 2 | Inference | 0.473 | 2.742 | 2.160 | +357% |
+| 2 | Training | 103.301 | 104.174 | 104.176 | +0.85% |
 
-Both the two-host command and its training phase stayed below 10%
-overhead in all six rounds. Inference exceeded 10% in both configurations.
+On two hosts, training stayed below 10% overhead in all six rounds.
+The whole command did so in five rounds. Inference exceeded 10% in
+both configurations.
 
 The unprofiled training phase took about 84 times as long on two hosts as
 it did on one. That much longer baseline makes the relative cost of
 tracing small. We did not isolate the cause of the difference. Results
 from these hosts cannot predict overhead on a different cluster.
 
-For the two-host command, paired overhead ranged from 2.32% to 9.92%.
-An [earlier series](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/scale#variation-between-runs)
-measured 10.04% overall, with three of six rounds below 10%.
+The two-host command ranged from −1.70% to +10.48% overhead. The
+negative result coincided with the slowest unprofiled run.
+[Two earlier series](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/scale#variation-between-runs)
+measured +10.04% and +9.49% overall.
 
 The output tokens, loss at each step and a weight update matched across
 variants. The [measurement notes and trial data](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/scale)
@@ -116,6 +118,18 @@ Check `sampling_stride` to see how densely the
 [system monitor](monitor.md) kept readings. It has a separate limit from
 the function timeline.
 
+## Opening saved files
+
+Reading a file takes place after the target program exits. On an M1 Max,
+opening an eight-hour trace with `prof hotspots` went from 108 to 51 ms.
+Peak resident memory fell from 141 to 36 MiB. These are medians of 12
+commands per build.
+
+For multi-worker arrays the CLI checks every row, even after the selected
+one. On a 16-worker file, opening the last row took 113 ms versus 384 ms.
+See the [file sizes, commands and trial data](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/scale#reading-recordings)
+for separate single-run and array measurements.
+
 ## Short API requests
 
 We served a local JSON endpoint with two Uvicorn workers and four clients
@@ -142,8 +156,9 @@ and exited with code 143. In both cases, worker profiles showed
 
 ## Device readings
 
-- In one launcher recording, a failed GPU query left a 1.51 s gap. The
-  next query succeeded. Check both `status` and `error_count` in
+- Across both builds, all 105 GPU recordings in this comparison had zero
+  query errors. In an earlier test a failed query left a 1.51 s gap before
+  the next success. Check both `status` and `error_count` in
   [`prof system`](monitor.md#optional-linux-nvidia-metrics) when a chart
   has gaps.
 - On one Apple M1 Max, two workers ran PyTorch matrix multiplication and
@@ -151,8 +166,8 @@ and exited with code 143. In both cases, worker profiles showed
   series included the values read directly from PyTorch. The parent had no
   MPS readings.
 - [Offline W&B exports](integrations.md#export-selected-metrics) preserved
-  the selected summaries, values and timestamps for 40 MPS readings
-  and 1,372 readings across 14 series on two NVIDIA GPUs. We did
+  the selected summaries, values and timestamps for 36 MPS readings
+  and 1,358 readings across 14 series on two NVIDIA GPUs. We did
   not test online sync.
 
 ## What to check
