@@ -23,7 +23,7 @@ prof cargo --no-system run --release
 | Linux | Aggregate network counters and supported CPU frequency and thermal sensors. |
 | Linux with `nvidia-smi` | Device-wide NVIDIA utilization, memory, power, temperature, and clocks. |
 | PyTorch on Apple silicon | Tensor, driver and recommended working-set memory with `--accelerator mps`. |
-| Cloud TPU with LibTPU | Per-chip duty cycle, TensorCore utilization and HBM counters with `--accelerator tpu`. |
+| Cloud TPU with LibTPU | Available per-chip duty cycle, TensorCore utilization and HBM readings with `--accelerator tpu`. |
 
 Host measurements include other applications and the profiler. Process metrics
 cover only the captured PID. Sensor availability and permissions determine which
@@ -123,9 +123,9 @@ These counters do not measure individual kernel durations, GPU load or power.
 
 ### Cloud TPU
 
-The [TPU Monitoring Library](https://docs.cloud.google.com/tpu/docs/tpu-monitoring-library)
-reports the following measurements for local chip indices such as `tpu:0`
-and `tpu:1`.
+For each local chip (for example, `tpu:0`), the profiler records the
+values the [TPU Monitoring Library](https://docs.cloud.google.com/tpu/docs/tpu-monitoring-library)
+returns for these counters.
 
 | Series | LibTPU metric |
 | --- | --- |
@@ -141,9 +141,15 @@ To avoid querying cloud metadata on CPU-only hosts, it checks for a local
 
 The collector polls once per second. Device counters have their own sampling
 windows. Duty cycle and high-bandwidth memory (HBM) usage can repeat across
-polls within the default five-second window. Empty results before runtime
-initialization are missing observations. A reported zero remains zero.
+polls within the default five-second window. A counter can return an empty
+list even after initialization. The profiler omits missing readings and
+keeps measured zeros.
 Indices are local to this host. Device-wide values can appear in several runs.
+
+On a Colab v5e-1 with JAX 0.11.2 and LibTPU 0.0.50, we recorded duty cycle
+and both HBM counters during computation and at idle. LibTPU listed
+`tensorcore_util` but returned an empty list even without the profiler.
+The recording has no TensorCore series in this case.
 
 ### Timing and limits
 
