@@ -84,6 +84,10 @@ standard input has no source snapshot.
 - A nonzero command exit is preserved. If the command succeeds but no process
   records, or registered captures are incomplete, `prof` reports the problem
   and exits nonzero. Completed records remain available.
+- On Unix, `prof run` forwards SIGTERM to the running command's process
+  group. It exits with 143 and marks the launcher's recording, if present,
+  as interrupted. If you signal the application directly, its own exit
+  status determines the result.
 - For ordinary Python children, a waiting Python parent can report an exit
   that bypassed the exception hook. A saved recording by itself cannot prove
   that every task or detached child succeeded.
@@ -183,13 +187,16 @@ file. Use a fresh directory for the next job.
 
 The default samples Python thread stacks using `sys._current_frames()` at a
 requested interval of 10 ms. `--interval-ms 2` changes that request. The sampler
-needs the GIL, so native code holding the GIL can delay or starve it.
+shares the global interpreter lock (GIL) with the workload. Native code
+holding the lock can delay or starve it. In a loop with short bursts of
+Python work, the sampler can also run only during the gaps between calls.
 
 Actual observation timestamps are retained in `profile.sampling.timestamps_ns`. There
 is no interpolation across missing observations. Sample events have
 `kind: "sample"` and `duration_ns: 0`. Each event records a stack observation.
 It does not measure calls or execution duration. Use observation counts for a sample flame graph.
-A short run may contain no observations.
+Even a long-running service can have no samples in a busy handler.
+Use `--trace` to count calls. See the [HTTP test](performance.md#short-api-requests).
 
 ### Tracing
 
@@ -384,6 +391,11 @@ validation. These traced loopback times are diagnostic only. Import the batch
 record and follow a `score_batch` call to its definition in `workload_helpers.py`.
 
 ## Long Python captures
+
+For long jobs with many CPU cores, sensor data can push one recording past
+64 MiB. Save separate files with `--output-dir` and inspect each trusted
+file with [`--single-run-mib`](inspect.md#large-local-recordings). See the
+[long-run measurements](performance.md#long-recordings).
 
 Trace and explicit-span captures aggregate completed calls through shutdown in
 `profile.summary`. The timeline budget limits saved individual intervals.

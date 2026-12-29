@@ -112,6 +112,18 @@ try {
   await page.locator('[data-bs-target="#toc-collapse"]').click()
   await page.locator('#toc-collapse').getByText('アプリをビルドする', { exact: true }).waitFor()
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await page.goto(base + 'docs/performance.html')
+  const hosts = page.getByRole('columnheader', { name: 'Hosts', exact: true })
+  for (const width of [375, 800]) {
+    await page.setViewportSize({ width, height: 812 })
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    const lines = await hosts.evaluate((cell) => {
+      const text = document.createRange()
+      text.selectNodeContents(cell)
+      return text.getClientRects().length
+    })
+    assert.equal(lines, 1, `Hosts should stay on one line at ${width}px`)
+  }
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.emulateMedia({ colorScheme: 'light' })
   await page.goto(base + 'docs/agent.html')

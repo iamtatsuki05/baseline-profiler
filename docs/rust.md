@@ -98,6 +98,14 @@ The [server profile limit](cli-server.md#import-sizes) defaults to 4 MiB. A larg
 
 Use Rust 1.100.1 with LLVM 23 as tested here. The [additional LLVM passes](https://doc.rust-lang.org/rustc/codegen-options/index.html#passes) used for tracing depend on the compiler version. Other toolchains may reject these flags.
 
+If `rustc` rejects `-sanitizer-coverage-trace-pc-entry-exit`, run `rustc -vV`
+in the target project and check the LLVM version. With rustup and Rust
+1.100.1 installed, you can select it for a single command in a POSIX shell.
+
+```sh
+RUSTUP_TOOLCHAIN=1.100.1 prof cargo run --release
+```
+
 The command checks inherited Cargo settings and rejects unsupported compiler, wrapper, runner and target overrides. It manages the host target, target directory, compiler wrapper and [Cargo runner](https://doc.rust-lang.org/cargo/reference/config.html#targettuplerunner). Use a native project without custom wrappers, runners or cross compilation.
 
 - macOS needs Xcode Command Line Tools with `atos`. The runner starts `atos` during execution and sends the recorded addresses through one pipe after capture. See the [symbol resolution measurements](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/native/hardware/resolve).

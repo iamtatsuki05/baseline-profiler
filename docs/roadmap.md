@@ -8,11 +8,16 @@ The guides describe current behavior. These questions remain open. No release da
 
 ## Capture quality and cost
 
-Measure coverage, missing calls, memory, output preservation and failure behavior across interpreters, operating systems and workloads. Include long native calls, waits and long recordings. [Existing benchmarks](rust.md#timing-and-benchmark-references) do not establish a general overhead bound.
+[Python and GPU measurements](performance.md) and the
+[native studies](rust.md#timing-and-benchmark-references) show how
+overhead varies by workload. Reduce per-call cost while checking
+output, call counts, timing and memory on each supported platform.
 
 ## System measurements
 
-Validate device IDs, GPU assignments, temperatures, power and utilization against independent physical readings. Check unavailable sensors and timestamp alignment on multi-GPU servers.
+[Multi-GPU checks](performance.md#device-readings) covered device
+assignments and recovery after a failed query. Compare temperature,
+power and utilization against independent measurements on more devices.
 
 ## Question-answering evidence
 

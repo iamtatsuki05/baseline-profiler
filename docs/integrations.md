@@ -145,7 +145,9 @@ tracking-server URI. Add `--dry-run` to preview without installing the SDK.
 
 ## Offline checks
 
-The following tests use local fixtures or SDK doubles.
+The [offline W&B checks](performance.md#device-readings) compared saved
+values and timestamps with the original recordings. The following tests
+use local fixtures or SDK doubles.
 
 ```sh
 python3 -m unittest discover -s integrations -p 'test_*.py'

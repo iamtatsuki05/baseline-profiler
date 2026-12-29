@@ -202,11 +202,17 @@ footer {
     padding: 0.9rem;
     font-size: 0.82rem;
   }
+}
+
+@media (max-width: 991.98px) {
   [role='main'] .table {
     display: block;
     overflow-x: auto;
+    font-size: 0.9rem;
+    overflow-wrap: normal;
   }
   [role='main'] .table :is(th, td) {
-    min-width: 7rem;
+    padding: 0.6rem;
+    min-width: 5rem;
   }
 }
