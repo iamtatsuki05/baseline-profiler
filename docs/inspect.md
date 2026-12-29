@@ -23,7 +23,7 @@ Input accepts a complete `prof export --json` response, a Run containing `profil
 - `--run-index N` selects a zero-based array element and defaults to 0.
 - Single runs and object wrappers have a default 64 MiB limit.
 - A top-level array may be larger. Each element has a 64 MiB read budget, including its separator and surrounding whitespace. Leading and trailing whitespace each have a separate 64 MiB budget.
-- All array elements and the end of the file must be valid JSON, even after the selected run.
+- For a top-level array, the CLI keeps only the selected row and checks all other rows for valid JSON, including the end of the file.
 - Only profile schema 1 is supported. A selected run without a profile fails.
 - Invalid IDs, parent cycles, missing parent IDs, out-of-range timestamps, and nonpositive source line numbers are rejected.
 

@@ -1,12 +1,14 @@
+mod array;
+
+use array::read_array;
 use clap::{Args, Subcommand, ValueEnum};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    cell::Cell,
     collections::BTreeMap,
     error::Error,
     fs::File,
-    io::{self, BufRead, BufReader, Read},
+    io::{BufRead, BufReader, Read},
     path::PathBuf,
 };
 
@@ -289,6 +291,9 @@ impl<'de> serde::de::Visitor<'de> for SingleProfile {
 fn parse(bytes: &[u8], index: usize) -> Result<Profile> {
     // Skip the intermediate JSON tree for single runs. Other inputs still
     // need run_entries for envelope precedence and the original diagnostics.
+    if bytes.trim_ascii_start().starts_with(b"[") {
+        return array::from_slice(bytes, index);
+    }
     let mut json = serde_json::Deserializer::from_slice(bytes);
     if index == 0
         && let Ok(profile) = serde::Deserializer::deserialize_map(&mut json, SingleProfile)
@@ -554,90 +559,6 @@ fn validate_summary(profile: &Profile, summary: &Summary, spans: bool) -> Result
         return Err("retained timeline exceeds summary counts".into());
     }
     Ok(())
-}
-
-struct BoundedInput<'a, R> {
-    reader: R,
-    remaining: &'a Cell<u64>,
-}
-
-impl<R: Read> Read for BoundedInput<'_, R> {
-    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
-        let length = bytes.len().min(self.remaining.get() as usize);
-        if length == 0 && !bytes.is_empty() {
-            if self.reader.read(&mut [0])? == 0 {
-                return Ok(0);
-            }
-            return Err(io::Error::other("array element exceeds 64 MiB limit"));
-        }
-        let read = self.reader.read(&mut bytes[..length])?;
-        self.remaining.set(self.remaining.get() - read as u64);
-        Ok(read)
-    }
-}
-
-fn read_array(reader: impl Read, index: usize, limit: u64) -> Result<Profile> {
-    struct SelectedRow<'a> {
-        index: usize,
-        limit: u64,
-        remaining: &'a Cell<u64>,
-    }
-    impl<'de> serde::de::Visitor<'de> for SelectedRow<'_> {
-        type Value = Option<Value>;
-        fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
-            formatter.write_str("an array of runs")
-        }
-        fn visit_seq<A: serde::de::SeqAccess<'de>>(
-            self,
-            mut rows: A,
-        ) -> std::result::Result<Self::Value, A::Error> {
-            let mut selected = None;
-            let mut index = 0;
-            loop {
-                self.remaining.set(self.limit);
-                let Some(row) = rows.next_element::<Value>()? else {
-                    break;
-                };
-                if index == self.index {
-                    selected = Some(row);
-                }
-                index += 1;
-            }
-            Ok(selected)
-        }
-    }
-    let mut reader = BufReader::new(reader);
-    let mut leading = 0;
-    loop {
-        match reader.fill_buf()?.first() {
-            Some(b' ' | b'\t' | b'\r' | b'\n') if leading < limit => {
-                reader.consume(1);
-                leading += 1;
-            }
-            Some(b'[') => break,
-            _ => {
-                return Err(
-                    "input exceeds 64 MiB limit; for one local Run, set --single-run-mib".into(),
-                );
-            }
-        }
-    }
-    let remaining = Cell::new(limit);
-    let mut deserializer = serde_json::Deserializer::from_reader(BoundedInput {
-        reader,
-        remaining: &remaining,
-    });
-    let mut row = serde::Deserializer::deserialize_seq(
-        &mut deserializer,
-        SelectedRow {
-            index,
-            limit,
-            remaining: &remaining,
-        },
-    )?;
-    remaining.set(limit);
-    deserializer.end()?;
-    parse_row(row.as_mut().ok_or("run index is out of range")?)
 }
 
 fn load(input: &Input) -> Result<Profile> {
@@ -1258,6 +1179,7 @@ mod tests {
         assert!(bytes.len() as u64 > row_size + 16);
         let profile = read_array(bytes.as_slice(), 1, row_size + 16).unwrap();
         assert_eq!(profile.duration_ns, 200);
+        assert_eq!(parse(&bytes, 1).unwrap().duration_ns, 200);
         assert!(
             read_array(bytes.as_slice(), 3, row_size + 16)
                 .unwrap_err()
@@ -1273,15 +1195,38 @@ mod tests {
         for tail in [",]", ", {", "] false", ", 1e999]", ", \"bad\\uD800\"]"] {
             let bytes = format!("[{run}{tail}");
             assert!(read_array(bytes.as_bytes(), 0, 4096).is_err(), "{tail}");
+            assert!(parse(bytes.as_bytes(), 0).is_err(), "{tail}");
         }
         let mut bytes = format!("[{run},\"").into_bytes();
         bytes.extend_from_slice(&[0xff, b'"', b']']);
         assert!(read_array(bytes.as_slice(), 0, 4096).is_err());
+        assert!(parse(&bytes, 0).is_err());
         let nested = format!("[{run},{}0{}]", "[".repeat(200), "]".repeat(200));
         assert!(read_array(nested.as_bytes(), 0, 4096).is_err());
+        assert!(parse(nested.as_bytes(), 0).is_err());
         let scalars = format!("[null,true,123,\"text\",{run}]");
         assert!(read_array(scalars.as_bytes(), 4, 4096).is_ok());
         assert!(read_array(scalars.as_bytes(), 0, 4096).is_err());
+    }
+
+    #[test]
+    fn array_selection_validates_nested_tokens_before_and_after_the_run() {
+        let run = serde_json::to_string(&fixture()).unwrap();
+        for (value, valid) in [
+            (r#"[null, true, -2, 3.5, {"k":"text"}]"#, true),
+            ("1e999", false),
+            (r#""\uD800""#, false),
+            (r#"{"\uD800":0}"#, false),
+        ] {
+            let other = format!(r#"{{"metadata":[{value}]}}"#);
+            for (bytes, index) in [
+                (format!("[{other},{run}]"), 1),
+                (format!("[{run},{other}]"), 0),
+            ] {
+                assert_eq!(parse(bytes.as_bytes(), index).is_ok(), valid);
+                assert_eq!(read_array(bytes.as_bytes(), index, 4096).is_ok(), valid);
+            }
+        }
     }
 
     #[test]
