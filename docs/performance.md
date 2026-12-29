@@ -84,6 +84,30 @@ The output tokens, loss at each step and a weight update matched across
 variants. The [measurement notes and trial data](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/scale)
 give the execution order and per-function checks.
 
+## One Cloud TPU
+
+On a Colab v5e-1, we ran two sizes of a two-layer JAX network with
+synthetic data. Each run included five warm-up calls per phase. We waited
+for each device operation to finish before starting the next step.
+The table compares full Python tracing with unprofiled execution using
+the ratio of median times over six rounds.
+
+| Network | Steps per phase | Whole command | Inference | Training |
+| --- | ---: | ---: | ---: | ---: |
+| Small | 256 | +27.16% | +29.32% | +23.86% |
+| Large | 256 | +15.14% | +5.06% | +3.91% |
+| Large | 8,192 | +7.17% | +4.09% | +1.90% |
+
+Only the longer run stayed below 10% for the whole command in all
+six rounds. The unprofiled command took 24.40 s and the trace took
+26.15 s. Both include startup and compilation. The trace also includes
+saving. The phase times cover just the synchronized steps after warm-up.
+
+Each trace counted every call to the two Python step functions. These
+counts do not describe individual operations inside compiled JAX code.
+See the [trial data and workload](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/scale#one-cloud-tpu)
+and [available TPU counters](monitor.md#cloud-tpu).
+
 ## Concurrent workers
 
 With [`prof run`](capture.md#capture-a-python-command), each observed
