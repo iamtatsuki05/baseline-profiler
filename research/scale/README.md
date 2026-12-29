@@ -4,22 +4,24 @@
 
 Full Python tracing cut the three CPU command times by 20–31% relative
 to the earlier tracer. The cost relative to unprofiled execution remained
-high. On two hosts, GPT-2 training and the combined command were within
-10% of unprofiled time. Inference and the single-host runs exceeded 10%.
+high. Comparing median times on two hosts, tracing added 0.85% for
+GPT-2 training and 9.49% for the combined command. One of six command
+pairs exceeded 10%. Inference and the single-host runs exceeded 10%.
 
 [CPU commands](#python-cpu-commands) · [Two GPUs](#distributed-gpu-commands) ·
-[HTTP](#http-service) · [Memory](#recording-memory) · [Rust](#rust-commands)
+[HTTP](#http-service) · [Memory](#recording-memory) ·
+[Reading files](#reading-recordings) · [Rust](#rust-commands)
 
 ## Read the timings
 
-Each row of [timings.csv](timings.csv) gives one round in nanoseconds.
+Each row of [repeat.csv](repeat.csv) gives one round in nanoseconds.
 The `order` column lists commands in execution order.
 
 | Label | Timing column | Invocation |
 | --- | --- | --- |
 | `plain` | `plain_ns` | Original command |
 | `old` | `trace_before_ns` | [4f65d4b](https://github.com/iamtatsuki05/baseline-profiler/commit/4f65d4bf171fe774e81937ea618a27fba5a54bbb) with `prof --trace run` |
-| `new` | `trace_after_ns` | [eb85ac5](https://github.com/iamtatsuki05/baseline-profiler/commit/eb85ac505caaa56ed4418e397dd5b103b36b0d03) with `prof --trace run` |
+| `new` | `trace_after_ns` | [894ce5b](https://github.com/iamtatsuki05/baseline-profiler/commit/894ce5b44fe038d30cc91b873694222f1d67ae98) with `prof --trace run` |
 
 We ran each variant once to warm up. GPU jobs also had a sampling warm-up.
 We then ran the commands in all six possible orders. Both builds kept
@@ -148,11 +150,15 @@ longer host command time. The two phase times omit startup and warm-up.
 We compared output token IDs and every step's loss against the unprofiled
 run, checked that a weight tensor changed and agreed across ranks, and
 verified 29 calls per phase per worker in each trace. Both configurations
-reported all seven counters per GPU.
+reported all seven counters per GPU. In the 894ce5b comparison we
+checked 45 single-host and 60 two-host recordings across all variants.
+These included 49 traces from each build and seven warm-up recordings
+in sampling mode. All reported zero GPU query errors.
 
-We kept a single-host trace with a sensor gap in round two (execution
-8, `new`). The launcher recorded one failed query. All 14 GPU series
-went 1.51 seconds between readings, then received 80 more readings.
+In the [eb85ac5 series](timings.csv), we kept a single-host trace with a
+sensor gap in round two (execution 8, `new`). The launcher recorded one
+failed query. All 14 GPU series went 1.51 seconds between readings,
+then received 80 more readings.
 The final state was `available`, with `error_count` equal to 1. The
 specific error was no longer present. Both worker records had zero
 errors. We verified the recorded values, timestamps
@@ -220,22 +226,22 @@ buffers during initialization.
 
 ### Variation between runs
 
-[The earlier series](earlier.csv) used [815a8d4](https://github.com/iamtatsuki05/baseline-profiler/commit/815a8d45858924afac94b0bdef8de3fd97438d8c)
-as `new`. The inputs, GPU placement, reference build and execution
-order matched [the later series](timings.csv). Both series keep all six
-rounds. The early and late measurements were separate allocations.
-Their difference alone cannot show how much time a specific patch saved.
+We kept the inputs, GPU placement, reference build and execution order
+fixed. Each series used a separate allocation and includes all six rounds.
+Differences between series cannot isolate the effect of a patch.
 
 | Two-host command | Overall overhead | Paired range | Rounds at or below 10% |
 | --- | ---: | ---: | ---: |
-| 815a8d4 | +10.043% | +8.64% to +17.96% | 3 of 6 |
-| eb85ac5 | +9.491% | +2.32% to +9.92% | 6 of 6 |
+| [815a8d4](earlier.csv) | +10.043% | +8.64% to +17.96% | 3 of 6 |
+| [eb85ac5](timings.csv) | +9.491% | +2.32% to +9.92% | 6 of 6 |
+| [894ce5b](repeat.csv) | +9.488% | −1.70% to +10.48% | 5 of 6 |
 
-Unprofiled training took about 84 times as long on two hosts as on one.
-We did not isolate the cause. The lowest paired overhead in the later
-series came from its slowest
-unprofiled command (158.54 s). In the other five rounds, that command
-took 147.59 to 148.45 s.
+In the 894ce5b series the unprofiled command took 165.45 seconds
+in round six, compared with 147.14 to 148.86 seconds in the first five.
+The negative overhead in that round does not establish a speedup. The
+median of the six paired overheads was 9.38%. When we left out one
+round at a time and recomputed overhead from the two medians, it
+ranged from 9.39% to 9.59%.
 
 ### Restarting a worker
 
@@ -301,6 +307,45 @@ excluded that series and repeated both builds with the same launcher.
 
 In two smaller macOS tests, an HTTP recording and a 201-process recording,
 the differences between the two builds were below 0.1 MiB.
+
+## Reading recordings
+
+The [inspection trials](inspection.csv) measured the time and memory to
+open existing files. They include CLI startup and JSON output. We used
+release builds on an M1 Max and a Xeon Gold 6226R. Each output matched
+the earlier command byte for byte.
+
+- **Single runs** compare [3966922](https://github.com/iamtatsuki05/baseline-profiler/commit/3966922ccd97e5173981b8371b49e77828899081)
+  with [9068468](https://github.com/iamtatsuki05/baseline-profiler/commit/9068468eb56869770cf46c060051cc753e8651d1).
+  On the Mac, `trace` and `sample` are individual files from eight-hour
+  recordings. We also checked a ripgrep trace and a small Rust program.
+  The third Mac command (`stream`) used the earlier CLI with
+  `--single-run-mib 64`. Linux used the smallest and largest of 28 files
+  from the two-host GPU test at eb85ac5.
+- **Arrays** compare 9068468 with 894ce5b. The Mac arrays have a parent
+  and 16 or 32 workers, each calling a test function 25,000 times.
+  The Linux arrays contain four or all 28 of the GPU recordings.
+  `index` is the zero-based position passed to `--run-index`.
+
+Run `prof COMMAND --input FILE --json` with the `command` in the CSV.
+Warm up each build and follow the listed order. We timed 12 rounds per
+single file and eight per array position with a monotonic clock around
+the command. The CSV gives elapsed nanoseconds and peak resident bytes.
+We obtained memory readings from `time` and kept the filesystem cache
+warm. The table gives medians.
+
+| Host and input | Command | Before, ms | After, ms | Before, MiB | After, MiB |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Mac, eight-hour trace | `hotspots` | 108.08 | 50.86 | 141.48 | 36.10 |
+| Mac, eight-hour sample | `system` | 108.88 | 51.05 | 141.23 | 36.55 |
+| Linux, largest GPU file | `hotspots` | 140.57 | 48.71 | 74.50 | 21.00 |
+| Mac, 16 workers, index 16 | `hotspots` | 384.44 | 112.61 | 508.64 | 81.88 |
+| Mac, 32 workers, index 32 | `hotspots` | 1,269.68 | 850.10 | 41.72 | 41.39 |
+| Linux, 28 files, index 27 | `hotspots` | 3,477.46 | 2,162.65 | 70.96 | 70.00 |
+
+The 32-worker file already exceeded the 64 MiB threshold for streaming.
+The reader still checks the entire array. The last row took less time
+to open, with little change in peak memory.
 
 ## Long recordings
 
