@@ -117,8 +117,11 @@ impl Fixture {
     }
 
     fn prof(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_prof"))
+        let scratch = tempfile::tempdir().unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_prof"))
             .current_dir(self.root.path())
+            .env("TMPDIR", scratch.path())
+            .env("TMP", scratch.path())
             .env("CARGO_NET_OFFLINE", "true")
             .env("CARGO_TARGET_DIR", self.root.path().join("target"))
             .env_remove("RUSTFLAGS")
@@ -127,7 +130,15 @@ impl Fixture {
             .env_remove("RUSTC_WORKSPACE_WRAPPER")
             .args(args)
             .output()
-            .unwrap()
+            .unwrap();
+        if let Some(entry) = fs::read_dir(scratch.path()).unwrap().next() {
+            panic!(
+                "temporary entry left behind: {:?}\nstderr={}",
+                entry.unwrap().file_name(),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        output
     }
 
     fn record(&self, name: &str) -> Value {

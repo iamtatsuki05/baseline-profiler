@@ -53,7 +53,16 @@ pub(crate) struct CaptureOptions {
 pub(crate) struct Scratch(pub(crate) PathBuf);
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        // NFS can report a directory as nonempty just after unlink. Retry
+        // only rmdir so a file created after the first pass stays untouched.
+        let mut result = fs::remove_dir_all(&self.0);
+        for delay in [1, 4, 16] {
+            if !result.is_err_and(|e| e.kind() == std::io::ErrorKind::DirectoryNotEmpty) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(delay));
+            result = fs::remove_dir(&self.0);
+        }
     }
 }
 
@@ -558,6 +567,7 @@ mod tests {
         drop(file);
         drop(dir);
         assert!(!path.exists());
+        assert!(!path.parent().unwrap().exists());
     }
 
     #[test]
