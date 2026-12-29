@@ -45,6 +45,12 @@ prof cargo --no-source --no-system --max-events 5000 \
 Locations identify the function entry reported by the symbolizer. `<no line info>`
 marks an unresolved location whose schema-required line value is a placeholder.
 
+On macOS, a hook can survive when the compiler inlines its function into
+a caller. The profiler assigns each recorded entry address to the innermost
+frame reported by `atos`. It cannot recover calls whose hooks were removed.
+When the linker merges identical code and `atos` cannot name a unique
+function, `<deduplicated +0x…>` identifies the offset in that binary.
+
 ### Explicit experiment metadata
 
 Add `--metadata experiment.json` before `run` to save typed arguments and the
@@ -108,7 +114,7 @@ RUSTUP_TOOLCHAIN=1.100.1 prof cargo run --release
 
 The command checks inherited Cargo settings and rejects unsupported compiler, wrapper, runner and target overrides. It manages the host target, target directory, compiler wrapper and [Cargo runner](https://doc.rust-lang.org/cargo/reference/config.html#targettuplerunner). Use a native project without custom wrappers, runners or cross compilation.
 
-- macOS needs Xcode Command Line Tools with `atos`. The runner starts `atos` during execution and sends the recorded addresses through one pipe after capture. See the [symbol resolution measurements](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/native/hardware/resolve).
+- macOS needs Xcode Command Line Tools with [`atos -i -d`](https://man.freebsd.org/cgi/man.cgi?apropos=0&manpath=macOS+13.6.5&query=atos&sektion=1) support. The runner starts `atos` during execution and sends the recorded addresses through one pipe after capture.
 - Linux GNU needs binutils with `addr2line` and `readelf`.
 - Windows x64 MSVC requires `llvm-symbolizer` on PATH and a project whose selected profile already uses `panic = "abort"`. The LLVM pass does not support MSVC unwinding. The profiler does not change panic behavior.
 
@@ -334,6 +340,7 @@ The benchmark reports cover different workloads and timing boundaries.
 
 - [Clock and queue benchmark](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/native/transport) compares full capture at different call rates.
 - [Linux measurements](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/native/linux) include Cargo startup and symbol resolution.
+- [Mac symbol resolution](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/native/hardware/resolve) compares batch and streaming lookups before inline frame support.
 - [Native benchmark](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/native) covers source search, Markdown rendering, and a million-call loop.
 - [Reader measurements](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/native/reader) separate target time from command latency on Linux and macOS.
 - [GPT-2 benchmark](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/gpu/torch-2.15) covers Rust inference and training on a Linux GPU with PyTorch 2.15 and CUDA 13.2.

@@ -46,7 +46,10 @@ fn frame(symbol: &str, position: &str, pc: u64) -> Frame {
     Frame { name, location }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
+const ATOS_END: &str = "<end-of-offset>";
+
+#[cfg(any(target_os = "macos", test))]
 fn rows(mut output: impl std::io::BufRead, addresses: &[u64]) -> std::io::Result<Vec<Frame>> {
     use std::io::{Error, ErrorKind};
     let unexpected = || {
@@ -63,12 +66,35 @@ fn rows(mut output: impl std::io::BufRead, addresses: &[u64]) -> std::io::Result
             return Err(unexpected());
         }
         let row = line.trim_end_matches(['\r', '\n']);
+        if row == ATOS_END {
+            return Err(unexpected());
+        }
+        // With -i, atos can emit a single blank line for an unresolved address.
+        let blank = row.is_empty();
         let (name, suffix) = row.split_once(" (in ").unwrap_or((row, ""));
         let position = suffix
             .split_once(") (")
             .and_then(|(_, p)| p.strip_suffix(')'))
             .unwrap_or("");
-        frames.push(frame(name, position, pc));
+        // A linker-folded symbol has no unique name. Keep unrelated offsets
+        // separate in summaries keyed by name and location.
+        let mut entry = frame(name, position, pc);
+        if name == "<deduplicated_symbol>" {
+            entry.name = format!("<deduplicated +0x{pc:x}>");
+        }
+        frames.push(entry);
+        // The first frame owns the hook. Its inline callers are not extra calls.
+        loop {
+            line.clear();
+            output.read_line(&mut line)?;
+            let caller = line.trim_end_matches(['\r', '\n']);
+            if caller == ATOS_END {
+                break;
+            }
+            if blank || caller.is_empty() {
+                return Err(unexpected());
+            }
+        }
     }
     if !output.fill_buf()?.is_empty() {
         return Err(unexpected());
@@ -154,7 +180,7 @@ impl Resolver {
     pub fn new(binary: &Path) -> Result<Self> {
         use std::process::Stdio;
         let child = Command::new(TOOL)
-            .args(["-offset", "-fullPath", "-o"])
+            .args(["-offset", "-fullPath", "-i", "-d", ATOS_END, "-o"])
             .arg(binary)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -260,21 +286,65 @@ mod tests {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
-mod macos_tests {
+#[cfg(test)]
+mod atos_tests {
     use super::*;
 
     #[test]
     fn rows_preserve_order_locations_and_unresolved_addresses() {
-        let frames = rows(&b"alpha (in app) (/tmp/main.rs:7)\r\n0x20"[..], &[10, 32]).unwrap();
+        let output = b"alpha (in app) (/tmp/main.rs:7)\r\n<end-of-offset>\r\n\
+                       0x20\n<end-of-offset>\n\n<end-of-offset>\n\
+                       beta (in app) (/tmp/lib.rs:8)\n<end-of-offset>";
+        let frames = rows(&output[..], &[10, 32, 48, 64]).unwrap();
         assert_eq!(frames[0].name, "alpha");
         assert_eq!(frames[0].location, Some((PathBuf::from("/tmp/main.rs"), 7)));
         assert_eq!(frames[1].name, "<unresolved +0x20>");
+        assert_eq!(frames[2].name, "<unresolved +0x30>");
+        assert_eq!(frames[3].name, "beta");
+    }
+
+    #[test]
+    fn distinct_offsets_do_not_share_a_placeholder_in_hotspots() {
+        let line = "<deduplicated_symbol> (in app) + 67\n<end-of-offset>\n";
+        let frames = rows(line.repeat(2).as_bytes(), &[0x10f7, 0x31e7]).unwrap();
+        assert_eq!(frames[0].name, "<deduplicated +0x10f7>");
+        assert_eq!(frames[1].name, "<deduplicated +0x31e7>");
+        assert!(frames.iter().all(|f| f.location.is_none()));
+    }
+
+    #[test]
+    fn nested_hooks_keep_the_innermost_frame_per_address() {
+        let output = b"leaf (in app) (/tmp/lib.rs:8)\nwrapper (in app) (/tmp/main.rs:5)\n\
+                       caller (in app) (/tmp/main.rs:9)\n<end-of-offset>\n\
+                       caller (in app) (/tmp/main.rs:12)\n<end-of-offset>\n";
+        let frames = rows(&output[..], &[1, 2]).unwrap();
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0].name, "leaf");
+        assert_eq!(frames[0].location, Some((PathBuf::from("/tmp/lib.rs"), 8)));
+        assert_eq!(frames[1].name, "caller");
+        assert_eq!(
+            frames[1].location,
+            Some((PathBuf::from("/tmp/main.rs"), 12))
+        );
+    }
+
+    #[test]
+    fn rows_reject_partial_or_extra_groups() {
         assert!(rows(&b"alpha\n"[..], &[10, 32]).is_err());
         assert!(rows(&b"alpha\nbeta\n"[..], &[10]).is_err());
+        assert!(rows(&b"<end-of-offset>\n"[..], &[10]).is_err());
+        assert!(rows(&b"a\n<end-of-offset>\nb\n"[..], &[10, 20]).is_err());
+        assert!(rows(&b"a\n<end-of-offset>\nb\n<end-of-offset>\n"[..], &[10]).is_err());
+        assert!(rows(&b"a\n\n<end-of-offset>\n"[..], &[10]).is_err());
+        assert!(rows(&b"a\n\xff\n<end-of-offset>\n"[..], &[10]).is_err());
         assert!(rows(&b"\xff\n"[..], &[10]).is_err());
         assert!(rows(&b""[..], &[]).unwrap().is_empty());
     }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod macos_tests {
+    use super::*;
 
     fn resolver(script: &str) -> Resolver {
         use std::process::Stdio;
@@ -297,6 +367,8 @@ mod macos_tests {
         let pcs: Vec<_> = (1..12000).collect();
         let script = r#"while IFS= read -r pc; do
             echo "symbol_$pc (in app) (/tmp/main.rs:7)"
+            echo 'outer (in app) (/tmp/main.rs:10)'
+            echo '<end-of-offset>'
             echo 'diagnostic diagnostic diagnostic' >&2
         done"#;
         let frames = resolver(script).resolve(pcs.clone()).unwrap();

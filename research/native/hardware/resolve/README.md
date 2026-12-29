@@ -1,5 +1,8 @@
 # Symbol resolution on Apple silicon
 
+These measurements predate inline frame support. The [current runner](../../../../docs/rust.md#trace-a-cargo-project-without-editing-source)
+keeps the innermost frame from each group of lines returned by `atos -i`.
+
 The macOS runner starts one `atos` process while the target runs. After capture, it streams the addresses in the summary and timeline through [standard input](https://man.freebsd.org/cgi/man.cgi?apropos=0&manpath=macOS+26.7&query=atos&sektion=1). The previous runner started a new process after exit for each batch of up to 4,096 addresses. Both pass the same image-relative offsets with `-offset -fullPath -o`.
 
 The reader parses one line at a time so it can discard the original text of each source path after parsing it. A missing or extra line fails the report. Writes, responses and diagnostics drain concurrently. The runner still keeps the resolved frames and the tool's diagnostics in memory. Clock reads, the recorded function set, queue capacity and host monitor are unchanged.
