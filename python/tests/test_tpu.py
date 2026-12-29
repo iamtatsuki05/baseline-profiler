@@ -52,6 +52,24 @@ class TpuTest(unittest.TestCase):
             [],
         )
 
+    def test_empty_tensorcore_metric_preserves_idle_chip_and_memory(self):
+        readings = self.readings(
+            {
+                "duty_cycle_pct": ["0.00"],
+                "tensorcore_util": [],
+                "hbm_capacity_usage": ["9022976"],
+                "hbm_capacity_total": ["16909336064"],
+            }
+        )
+        self.assertCountEqual(
+            readings,
+            [
+                ("TPU duty cycle", "%", "tpu:0", 0.0),
+                ("TPU HBM used", "bytes", "tpu:0", 9022976.0),
+                ("TPU HBM total", "bytes", "tpu:0", 16909336064.0),
+            ],
+        )
+
     def test_empty_runtime_and_unavailable_hardware(self):
         self.assertEqual(self.readings({}), [])
         self.assertEqual(self.readings({"duty_cycle_pct": ["30"]}, visible=False), [])
