@@ -45,6 +45,7 @@ The [0.1.0 release preview](docs/release-notes.md) describes the first planned d
 
 ### Fixed
 
+- On macOS, `prof cargo` attributes a recorded hook to the innermost function reported by `atos` and separates offsets that share a deduplicated symbol label.
 - Retry removal of empty temporary directories when a network filesystem briefly reports them as nonempty. The CLI never repeats recursive deletion.
 - The monitor timestamps host memory at collection. On Linux, it reads a single target's memory and disk counters before CPU initialization, so more short runs keep their first reading.
 - Generated Python code with missing line numbers stays readable. The viewer links only the available locations.

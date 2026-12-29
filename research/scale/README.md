@@ -381,8 +381,11 @@ On the Mac, we also searched the 384 files in the Tokio 1.55.0 crate's
 `src` directory using ripgrep 14.1.1 with four workers. We ran
 `-j4 -c --no-heading --no-config --no-ignore --color never 'pub|async|await'`
 followed by the input directory. Sorted output matched across commands.
-Each trace counted 22,677 calls to `Regex::search_half`. Only command
-times are available for this workload.
+Both builds attributed 22,677 entries to `Regex::search_half`. Of those,
+7,581 came from its entry on line 975. Two inlined hooks accounted for
+the other 15,096 on line 979. The [original comparison](../native/hardware/methods.md#real-application)
+kept the two source lines separate. Only command times are available
+for this workload.
 
 These results include host scheduling and other activity. The two builds
 use the same native function hooks. The timings do not establish a
