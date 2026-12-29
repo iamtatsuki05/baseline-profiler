@@ -31,6 +31,7 @@ The [0.1.0 release preview](docs/release-notes.md) describes the first planned d
 
 ### Changed
 
+- The inspection commands decode a single recorded Run directly to reduce time and peak memory when opening profiles with many events or sensor readings.
 - Python tracing reuses resolved source paths and updates timing totals with fewer lookups. It writes events and function summaries in batches. The CLI avoids a second in-memory copy of function summaries and preserves extension fields.
 - System measurements stay in a compact numeric format until the CLI writes the report.
 - Cargo and Python pass temporary settings to the child without forcing a disk sync. Final reports still request one.

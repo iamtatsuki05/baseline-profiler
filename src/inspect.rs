@@ -254,7 +254,49 @@ fn read_observation<'de, D: serde::Deserializer<'de>>(
     serde_json::from_value(Value::deserialize(d)?).map_err(serde::de::Error::custom)
 }
 
+struct SingleProfile;
+
+impl<'de> serde::de::Visitor<'de> for SingleProfile {
+    type Value = Profile;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a single recording")
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(
+        self,
+        mut fields: A,
+    ) -> std::result::Result<Profile, A::Error> {
+        use serde::de::Error;
+        let mut profile = None;
+        while let Some(key) = fields.next_key::<String>()? {
+            match key.as_str() {
+                "profile" => profile = Some(fields.next_value()?),
+                // A sorted export puts the entire data array before its ok flag.
+                "data" | "ok" | "runs" | "run" => {
+                    return Err(A::Error::custom("wrapped recording"));
+                }
+                _ => {
+                    // IgnoredAny can skip invalid numbers and malformed UTF-8.
+                    fields.next_value::<Value>()?;
+                }
+            }
+        }
+        profile.ok_or_else(|| A::Error::missing_field("profile"))
+    }
+}
+
 fn parse(bytes: &[u8], index: usize) -> Result<Profile> {
+    // Skip the intermediate JSON tree for single runs. Other inputs still
+    // need run_entries for envelope precedence and the original diagnostics.
+    let mut json = serde_json::Deserializer::from_slice(bytes);
+    if index == 0
+        && let Ok(profile) = serde::Deserializer::deserialize_map(&mut json, SingleProfile)
+    {
+        json.end()?;
+        validate(&profile)?;
+        return Ok(profile);
+    }
     let value: Value = serde_json::from_slice(bytes)?;
     let mut rows = crate::model::run_entries(value)?;
     let row = rows.get_mut(index).ok_or("run index is out of range")?;
@@ -1154,16 +1196,24 @@ mod tests {
         let run = read_single(bytes.as_slice(), size).unwrap();
         assert_eq!(run.series[0].points, [(10, 3.0), (20, 8.0)]);
         assert_eq!(run.events.len(), 4);
+        assert_eq!(
+            parse(&bytes, 0).unwrap().series[0].points,
+            run.series[0].points
+        );
+        assert!(parse(&bytes, 1).is_err());
         assert!(read_single(bytes.as_slice(), size - 1).is_err());
         let mut trailing = bytes.clone();
         trailing.extend_from_slice(b" null");
         assert!(read_single(trailing.as_slice(), size + 5).is_err());
+        assert!(parse(&trailing, 0).is_err());
         let original = value.clone();
         value["profile"]["series"][0]["points"][0][0] = json!(101);
+        assert!(profile(value.clone()).is_err());
         assert!(read_single(serde_json::to_vec(&value).unwrap().as_slice(), 4096).is_err());
         for key in ["ok", "runs", "run"] {
             let mut wrapper = original.clone();
             wrapper[key] = json!(null);
+            assert!(profile(wrapper.clone()).is_err());
             assert!(read_single(serde_json::to_vec(&wrapper).unwrap().as_slice(), 4096).is_err());
         }
         let array = serde_json::to_vec(&json!([
@@ -1177,21 +1227,25 @@ mod tests {
         ]))
         .unwrap();
         assert!(read_single(array.as_slice(), 4096).is_err());
+        assert!(parse(&array, 0).is_err());
     }
 
     #[test]
     fn single_run_rejects_corruption_in_unknown_fields() {
-        for path in ["/profile", "/profile/events/0", "/profile/series/0"] {
+        for path in ["", "/profile", "/profile/events/0", "/profile/series/0"] {
             let mut run =
                 json!({"name":"app","args":{},"metrics":{},"profile":fixture()["profile"]});
             run.pointer_mut(path).unwrap()["extra"] = json!("marker");
             let text = serde_json::to_string(&run).unwrap();
-            assert!(read_single(text.as_bytes(), 4096).is_ok());
+            assert!(parse(text.as_bytes(), 0).is_ok());
+            assert_eq!(read_single(text.as_bytes(), 4096).is_ok(), !path.is_empty());
             let invalid_number = text.replace("\"marker\"", "1e999");
             assert!(read_single(invalid_number.as_bytes(), 4096).is_err());
+            assert!(parse(invalid_number.as_bytes(), 0).is_err());
             let mut invalid_text = text.clone().into_bytes();
             invalid_text[text.find("marker").unwrap()] = 0xff;
             assert!(read_single(invalid_text.as_slice(), 4096).is_err());
+            assert!(parse(&invalid_text, 0).is_err());
         }
     }
 
@@ -1420,10 +1474,21 @@ mod tests {
             json!([run.clone()]),
             json!({"run":run.clone()}),
             json!({"runs":[{"id":1,"run":run.clone()}]}),
+            json!({"data":[run.clone()],"ok":true,"schema":1}),
         ] {
             assert_eq!(profile(v).unwrap().events.len(), 4);
         }
         assert!(parse(&serde_json::to_vec(&json!([run])).unwrap(), 1).is_err());
+    }
+
+    #[test]
+    fn later_wrapper_keys_take_precedence_over_a_profile() {
+        let mut row = fixture();
+        row["profile"]["duration_ns"] = json!(200);
+        row["run"] = fixture();
+        assert_eq!(profile(row.clone()).unwrap().duration_ns, 100);
+        row["runs"] = json!([]);
+        assert!(profile(row).is_err());
     }
     #[test]
     fn rejects_invalid_graph_and_intervals() {
