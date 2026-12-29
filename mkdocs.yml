@@ -36,6 +36,7 @@ nav:
       - Integrations: integrations.md
   - Reference:
       - Data format: data-format.md
+      - Performance measurements: performance.md
       - Architecture: architecture.md
       - 0.1.0 preview: release-notes.md
       - Packaging and publishing: releasing.md

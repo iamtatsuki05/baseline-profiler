@@ -19,6 +19,7 @@ Version 0.1.0 is in preparation. Use the source build until the packages are pub
 | Relate calls to CPU, memory, I/O or GPU measurements | [System monitoring](monitor.md) |
 | Find a slow call and its source | [Browser](web.md) · [Terminal](inspect.md) |
 | Compare arguments and check a speedup | [Agent workflow](agent.md) |
+| Estimate tracing cost and plan a large capture | [Performance measurements](performance.md) |
 | Organize runs and share selected fields | [Server commands](cli-server.md) · [Integrations](integrations.md) |
 
 Use separate unprofiled runs to judge speed changes. Treat a missing measurement as unknown.

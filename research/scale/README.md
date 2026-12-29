@@ -1,5 +1,7 @@
 # Profiling benchmarks
 
+[User guide](../../docs/performance.md)
+
 Full Python tracing cut the three CPU command times by 20–31% relative
 to the earlier tracer. The cost relative to unprofiled execution remained
 high. On two hosts, GPT-2 training and the combined command were within
@@ -302,6 +304,8 @@ the differences between the two builds were below 0.1 MiB.
 
 ## Long recordings
 
+### Thread lifetimes
+
 On macOS we ran a six-hour trace with the [thread stack fix](https://github.com/iamtatsuki05/baseline-profiler/commit/d130620ed50b0e4f2262c3772babf90750fb4dbd).
 The program created and joined a thread roughly once per second. Each
 thread processed 128 values. We checked every result, the final thread
@@ -309,6 +313,41 @@ count (21,474 including the main thread) and the totals of the request,
 batch and inner functions. Python's `tracemalloc` reported a peak of
 11.6 MiB for traced allocations. This excludes native allocations and
 memory allocated before tracking began.
+
+### Two-worker recordings
+
+A parent launched two Python workers and waited for both. Each worker
+repeated a batch of 128 function calls followed by a 200 ms pause.
+A separate counter and checksum gave the expected call count for that
+run. This fixed-duration workload measures coverage and memory. Faster
+runs can complete more batches.
+
+We checked trace totals, first and last event IDs, retained parent links,
+sensor timestamps and each worker's result. Sampling counts observed
+frames. Each process has a separate 20,000-entry timeline and each
+sensor a 100,000-point limit. We inspected all three JSON files from
+each run with `prof system` and `prof hotspots` at eb85ac5.
+
+We sampled resident set size (RSS) every 30 seconds with `ps`. Summing
+the CLI, parent and two workers can count shared pages more than once.
+The highest sampled sum can miss short peaks during saving. The
+`wait4` high-water mark covers a single process and includes shutdown.
+It is unavailable for the first two Mac runs.
+
+On a 64-logical-CPU Linux host, each 15-hour run stored 110 sensor series
+per recording. The first run saved all three files, then failed during
+inspection because each file exceeded the 64 MiB default. We verified
+the original files using the explicit limit in the
+[large-recording reader](../../docs/inspect.md#large-local-recordings).
+The second run used that option during its closing checks.
+
+| Revision | Calls | Largest file | Peak sampled RSS sum | Single-process peak |
+| --- | ---: | ---: | ---: | ---: |
+| 744774c | 68,630,585 | 138.7 MiB | 299.2 MiB | 1,329.0 MiB |
+| 815a8d4 | 68,914,514 | 138.5 MiB | 298.6 MiB | 323.3 MiB |
+
+These are single observations of different builds. The difference in
+peak memory includes all changes between the two revisions.
 
 ## Rust commands
 

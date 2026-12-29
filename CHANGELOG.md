@@ -8,6 +8,9 @@ The [0.1.0 release preview](docs/release-notes.md) describes the first planned d
 
 ### Added
 
+- [`prof run`](docs/capture.md#capture-a-python-command) follows Python commands and their child interpreters. Use `--output-dir` to keep one file per observed process.
+- Open a [large local recording](docs/inspect.md#large-local-recordings) with `--single-run-mib`. The default limit remains 64 MiB.
+- [Performance measurements](docs/performance.md) for Python commands, concurrent workers and distributed GPU workloads.
 - [Explicit run metadata](docs/capture.md#explicit-experiment-metadata) for Python and Rust, export round trips, workspace summary pages, and on-demand run details.
 - [GPU observation status](docs/monitor.md), recovery after transient query failures, and keyboard navigation of dense charts.
 - [Measured span totals alongside Python samples](docs/inspect.md), separate sample and task outcome counts, and hotspot sorting in the viewer and CLI.
@@ -28,6 +31,9 @@ The [0.1.0 release preview](docs/release-notes.md) describes the first planned d
 
 ### Changed
 
+- Python tracing reuses resolved source paths and updates timing totals with fewer lookups. It writes events and function summaries in batches. The CLI avoids a second in-memory copy of function summaries and preserves extension fields.
+- System measurements stay in a compact numeric format until the CLI writes the report.
+- Cargo and Python pass temporary settings to the child without forcing a disk sync. Final reports still request one.
 - Hotspots defaults to self time for complete timed summaries and count for sampled frames. Use `--sort inclusive` for the previous timed ranking. Typed run filters and small values now retain their meaning in the viewer.
 - Confirmation plans check context and interval feasibility before proposing work. A gain exactly on the threshold is no longer a candidate.
 - On Apple silicon, Rust capture stores the initial thread ID once and reuses one of the eight queues for that thread. On macOS, the runner now streams all recorded addresses through one `atos` process. See the [boundary measurements](research/native/hardware/README.md) and [symbol checks](research/native/hardware/resolve/README.md).
@@ -39,6 +45,10 @@ The [0.1.0 release preview](docs/release-notes.md) describes the first planned d
 
 ### Fixed
 
+- The monitor timestamps host memory at collection. On Linux, it reads a single target's memory and disk counters before CPU initialization, so more short runs keep their first reading.
+- Generated Python code with missing line numbers stays readable. The viewer links only the available locations.
+- Inspect a worker in a top-level JSON array larger than 64 MiB with [`--run-index`](docs/inspect.md#input-and-limits). The per-record limit still applies.
+- Python releases completed threads' stacks during long recordings. Open calls keep the stack they need until they close.
 - Python metric thinning now preserves the latest value without inflating event loss or hiding self time. A source lookup finishing during shutdown can no longer change the source list.
 - Workspace reads can proceed during a pending write. After an import succeeds, a failed list refresh prompts a reload and closes the registration form.
 - The viewer preserves the selected call and zoom between **Profile** and **System** on the same run. Decoded measurements use the same numeric range as local JSON imports.

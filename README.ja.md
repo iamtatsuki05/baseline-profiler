@@ -68,6 +68,7 @@ prof run --output batch.json -- uv run batch.py
 
 `prof view --input api.json` で記録を開き、Pythonプロセスごとのタイムラインを確認できます。
 子プロセスの計測範囲、ソースの扱い、保存形式は[コマンドとワーカーの計測（英語）](docs/capture.md#capture-a-python-command)を参照してください。
+トレースの負荷や、複数ワーカー・複数GPUでの検証結果は[性能測定（英語）](docs/performance.md)にまとめています。
 
 ## 計測方法を選ぶ
 

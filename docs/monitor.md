@@ -32,8 +32,14 @@ series appear. Missing series never imply zero activity.
 ### Read sample timing
 
 The host monitor targets a 250 ms cycle, including collection time. Slow sensors and
-scheduling can extend the cycle. CPU utilization requires two refreshes, so a
-short run can have memory samples without CPU samples.
+scheduling can extend the cycle. CPU utilization requires two refreshes.
+A short run may have memory samples without CPU samples, or end before
+the first reading.
+
+The monitor timestamps host RAM and swap as soon as it reads them.
+On Linux, when monitoring one target process, it also reads that process's
+memory and disk counters before initializing CPU measurements. The
+multi-process `prof run` launcher uses a shared monitor.
 
 Each series has `name`, `unit`, `device`, and `points` with `[relative_ns, value]`
 pairs. Capture and monitoring use an aligned monotonic origin. Host and process
@@ -258,4 +264,10 @@ utilization or power on macOS, or invoke privileged `powermetrics`.
 
 The CLI starts the monitor with the child process and stops it on exit. It discards samples beyond the recorded duration. Shutdown can wait for a native refresh or an in-flight NVIDIA query.
 
-Live-host tests check CPU, memory, I/O and monotonic timestamps. NVIDIA tests cover multiple devices, missing fields, retry and cleanup using fixtures. Confirm counters against the target hardware before interpreting GPU activity.
+Live tests cover CPU, memory, I/O, monotonic timestamps and two NVIDIA RTX 2080 Ti
+GPUs on one or two hosts. Fixtures also cover missing fields, retries and
+cleanup. See [performance measurements](performance.md) for the workloads
+and an example of a failed query followed by recovery.
+
+Check counters against your hardware before interpreting GPU activity.
+The profiler does not independently calibrate the sensors.

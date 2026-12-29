@@ -70,6 +70,8 @@ prof run --output batch.json -- uv run batch.py
 Open a recording with `prof view --input api.json`. Each observed Python
 process has its own timeline. See [Python commands and workers](docs/capture.md#capture-a-python-command)
 for subprocess coverage, source privacy and output options.
+See [performance measurements](docs/performance.md) for tracing costs and
+tests with concurrent workers and multiple GPUs.
 
 ## Choose how much to record
 

@@ -14,7 +14,11 @@ prof hotspots --input run.json --limit 5 --json
 
 The timeline shows nested Python calls. Select one to see its call site, jump to a recorded definition and inspect system measurements from the same period. The default `prof python` samples stacks. Add `@profile`, `span`, `argument` and `metric` to focus on particular regions and record comparison data.
 
+Use [`prof run`](capture.md#capture-a-python-command) to launch a Python command and follow its workers. For example, `prof --trace run --output-dir workers -- uvicorn app:app --workers 2` saves a separate recording for each observed process.
+
 For Rust, run `prof cargo run --release` in a supported project. See [Rust recording](rust.md) for toolchain requirements, dependency coverage and the optional async SDK.
+
+Use [`--run-index`](inspect.md#input-and-limits) to read one process in a large array. For a single trusted recording above 64 MiB, set [`--single-run-mib`](inspect.md#large-local-recordings).
 
 ## Compare the work behind a result
 
@@ -32,5 +36,5 @@ If you used the earlier workspace prototype, [back up and migrate the stopped wo
 ## Measurement and privacy
 
 - Sampling can miss long native calls while the interpreter lock is held. Gaps do not establish idle time. Trace mode adds overhead. Its timeline is bounded, while whole-run summaries retain completed call totals. Use separate unprofiled measurements to evaluate speed.
-- NVIDIA counters have fixture coverage. Verification on multi-GPU hardware and a general overhead target are still outstanding.
+- [Performance measurements](performance.md) cover multiple workers and two NVIDIA GPUs on one or two hosts. Tracing costs depend on the workload.
 - Captures can include code. Pass `--no-source` before the script path to omit source bodies. Review names, arguments and metrics before sharing.
