@@ -8,6 +8,9 @@ from . import _trace as _lib
 
 
 class Trace:
+    monitoring = sys.version_info >= (3, 12)
+    tool_name = "baseline-profiler"
+
     def __init__(self, recorder):
         self.recorder = weakref.proxy(recorder)
         self.keys = [None]
@@ -31,14 +34,73 @@ class Trace:
         return self.hook().__self__
 
     def install(self):
+        if self.monitoring:
+            self._install_monitor()
+            return
         hook = self.hook()
         _lib.activate(hook)
         if sys.getprofile() is not hook:
             raise RuntimeError("unable to install the CPython profile hook")
 
+    def _install_monitor(self):
+        m = sys.monitoring
+        tool = m.PROFILER_ID
+        sensor = self.recorder.accelerator
+        if sensor is not None:
+            self.pause(sensor.worker.ident, True)
+        events = m.events
+        starts = (events.PY_START, events.PY_RESUME, events.PY_THROW)
+        ends = (events.PY_RETURN, events.PY_YIELD, events.PY_UNWIND)
+        self.registered = {}
+        try:
+            m.use_tool_id(tool, self.tool_name)
+        except ValueError as error:
+            raise RuntimeError("the sys.monitoring profiler ID is in use") from error
+        try:
+            for event in starts + ends:
+                callback = _lib.monitor(self.handle, event in starts)
+                m.register_callback(tool, event, callback)
+                self.registered[event] = weakref.ref(callback)
+            m.set_events(tool, sum(self.registered))
+        except BaseException:
+            self.detach()
+            raise
+
+    def pause(self, ident, paused):
+        _lib.pause(self.handle, ident, paused)
+
     def detach(self):
-        if sys.getprofile() is self.hook():
-            sys.setprofile(None)
+        if not self.monitoring:
+            if sys.getprofile() is self.hook():
+                sys.setprofile(None)
+            return
+        m = sys.monitoring
+        tool = m.PROFILER_ID
+        callbacks, self.registered = self.registered, None
+        # A later owner may reuse both the ID and its display name.
+        if callbacks is None or m.get_tool(tool) is not self.tool_name:
+            return False
+        active = m.get_events(tool)
+        mask = sum(callbacks)
+        owned = not (active & ~mask)
+        # On 3.12 and 3.13, freeing an ID leaves callbacks installed.
+        for event, ref in callbacks.items():
+            expected = ref()
+            if expected is None:
+                owned = False
+                continue
+            # register_callback is the only way to read the current handler.
+            # A replacement may still hold a reference to the original one.
+            actual = m.register_callback(tool, event, None)
+            if actual is not expected:
+                if actual is not None:
+                    m.register_callback(tool, event, actual)
+                owned = False
+        if owned:
+            if active:
+                m.set_events(tool, 0)
+            m.free_tool_id(tool)
+        return owned and active == mask
 
     def clear_codes(self):
         _lib.clear_codes(self.handle)
@@ -50,6 +112,9 @@ class Trace:
         return self.recorder.clock() - self.recorder.origin
 
     def lane(self):
+        thread = getattr(self.recorder.thread_local, "identity", None)
+        if thread is not None and thread.stack is not None:
+            return thread.lane
         with self.recorder.lock:
             thread = self.recorder._current_thread()
             if thread.stack is None:
@@ -99,8 +164,12 @@ class Trace:
         # Freeze before reading the end clock. Decode only once sensor polling
         # has stopped, so a long timeline does not extend device sampling.
         self.counts = _lib.freeze(self.handle, 2)
+        if self.monitoring:
+            self.intact = self.detach()
 
     def collect(self, recorder):
+        if self.monitoring and not self.intact:
+            raise RuntimeError("sys.monitoring registration changed during capture")
         from struct import iter_unpack, unpack
 
         recorder.total_calls, recorder.interrupted = unpack("QQ", self.counts)

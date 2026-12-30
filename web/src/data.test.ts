@@ -354,6 +354,7 @@ it('accepts a summary with no retained event and a run containing only incomplet
 it('accepts Python trace and SDK completed summaries', () => {
   for (const [collector, mode] of [
     ['python-sys.setprofile', 'trace'],
+    ['python-sys.monitoring', 'trace'],
     ['python-explicit-spans', 'spans'],
     ['rust-instrumented', 'spans'],
     ['rust-explicit-spans', 'spans'],
@@ -362,6 +363,16 @@ it('accepts Python trace and SDK completed summaries', () => {
     r.profile.collector = collector
     r.profile.mode = mode
     expect(parseFile(JSON.stringify(r))[0].profile?.summary?.total_calls).toBe(103)
+  }
+})
+it('rejects non-trace modes for Python trace collector summaries', () => {
+  for (const collector of ['python-sys.setprofile', 'python-sys.monitoring']) {
+    for (const mode of ['sample', 'spans']) {
+      const r = structuredClone(continuousRecord)
+      r.profile.collector = collector
+      r.profile.mode = mode
+      expect(() => parseFile(JSON.stringify(r))).toThrow()
+    }
   }
 })
 it('validates sample totals independently from completed durations', () => {

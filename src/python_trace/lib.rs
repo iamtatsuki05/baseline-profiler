@@ -11,9 +11,9 @@ const CACHE: usize = 8192;
 const PROFILE_CALL: i32 = 0;
 const PROFILE_RETURN: i32 = 3;
 struct Entry {
-    lines: [(i32, i32); 4],
     code: Owned,
     id: u64,
+    generation: u64,
 }
 
 struct Trace {
@@ -24,36 +24,49 @@ struct Trace {
     origin: u64,
     custom_clock: Cell<bool>,
     stopped: Cell<bool>,
+    paused: RefCell<Vec<u64>>,
     codes: RefCell<Vec<Option<Entry>>>,
+    generation: Cell<u64>,
+    lines: Vec<Cell<(u64, i32, i32)>>,
     recording: RefCell<Recording>,
 }
 
-fn code_slot(code: Object) -> usize {
-    ((code as usize) >> 4).wrapping_mul(0x9e3779b97f4a7c15) >> (64 - CACHE.trailing_zeros())
+fn slot(key: usize) -> usize {
+    key.wrapping_mul(0x9e3779b97f4a7c15) >> (64 - CACHE.trailing_zeros())
 }
 
 impl Trace {
-    fn identify(&self, code: Object) -> Result<u64> {
-        let k = code_slot(code);
+    #[inline(always)]
+    fn identify(&self, code: Object) -> Result<(u64, u64)> {
+        let k = slot(code as usize >> 4);
         if let Some(entry) = &self.codes.borrow()[k] {
             // A code address can be reused. A weak reference validates a hit
             // without pinning constants in a dynamically unloaded module.
             let live = Owned(unsafe { ffi::PyObject_CallNoArgs(entry.code.0) }).checked()?;
             if live.0 == code {
-                return Ok(entry.id);
+                return Ok((entry.id, entry.generation));
             }
         }
+        self.resolve(code, k)
+    }
+
+    #[cold]
+    fn resolve(&self, code: Object, k: usize) -> Result<(u64, u64)> {
         let id = Owned(unsafe {
             ffi::PyObject_CallMethod(self.control.0, c"resolve".as_ptr(), c"O".as_ptr(), code)
         })
         .integer()?;
         let weak = Owned(unsafe { ffi::PyWeakref_NewRef(code, null_mut()) }).checked()?;
+        // The same path, name and first line can refer to different bytecode.
+        // A fresh generation also invalidates line hits after code eviction.
+        let generation = self.generation.get().checked_add(1).ok_or(())?;
+        self.generation.set(generation);
         self.codes.borrow_mut()[k] = Some(Entry {
             code: weak,
             id,
-            lines: [(-2, 0); 4],
+            generation,
         });
-        Ok(id)
+        Ok((id, generation))
     }
 
     fn detach(&self) -> Result<()> {
@@ -64,6 +77,7 @@ impl Trace {
         Ok(())
     }
 
+    #[inline(always)]
     fn timestamp(&self) -> Result<u64> {
         if self.custom_clock.get() {
             Owned(unsafe {
@@ -75,6 +89,7 @@ impl Trace {
         }
     }
 
+    #[inline(always)]
     fn select(&self, tid: u64) -> Result<()> {
         if self.recording.borrow().current != tid {
             let n = Owned(unsafe {
@@ -86,22 +101,22 @@ impl Trace {
         Ok(())
     }
 
+    #[inline(always)]
     fn location(&self, frame: Object) -> Result<(u64, i64)> {
         let mut caller = Owned(unsafe { ffi::PyFrame_GetBack(frame) });
         while !caller.0.is_null() {
             let code = Owned(unsafe { ffi::PyFrame_GetCode(caller.0) }).checked()?;
-            let id = self.identify(code.0)?;
+            let (id, generation) = self.identify(code.0)?;
             if id != 0 {
-                // Each entry belongs to a live code object, even if two code
-                // objects share a source label and first line.
                 let offset = unsafe { ffi::PyFrame_GetLasti(caller.0) };
-                let mut codes = self.codes.borrow_mut();
-                let entry = codes[code_slot(code.0)].as_mut().ok_or(())?;
-                let slot = &mut entry.lines[(offset as usize >> 1) & 3];
-                if slot.0 != offset {
-                    *slot = (offset, unsafe { ffi::PyFrame_GetLineNumber(caller.0) });
+                let cell = &self.lines[slot(code.0 as usize >> 4) ^ slot(offset as usize)];
+                let (key, last, line) = cell.get();
+                if key == generation && last == offset {
+                    return Ok((id, i64::from(line)));
                 }
-                return Ok((id, i64::from(slot.1)));
+                let line = unsafe { ffi::PyFrame_GetLineNumber(caller.0) };
+                cell.set((generation, offset, line));
+                return Ok((id, i64::from(line)));
             }
             caller = Owned(unsafe { ffi::PyFrame_GetBack(caller.0) });
         }
@@ -114,14 +129,19 @@ impl Trace {
 
     fn enter(&self, frame: Object) -> Result<()> {
         let code = Owned(unsafe { ffi::PyFrame_GetCode(frame) }).checked()?;
-        let function = self.identify(code.0)?;
+        self.enter_code(frame, code.0)
+    }
+
+    #[inline(always)]
+    fn enter_code(&self, frame: Object, code: Object) -> Result<()> {
+        let (function, _) = self.identify(code)?;
         if function == 0 {
             return Ok(());
         }
         let (site, line) = self.location(frame)?;
         let tid = ffi::thread();
         self.select(tid)?;
-        if self.recording.borrow_mut().suppressed(code.0 as usize) {
+        if self.recording.borrow_mut().suppressed(code as usize) {
             return Ok(());
         }
         let start = self.timestamp()?;
@@ -145,6 +165,7 @@ impl Trace {
         Ok(())
     }
 
+    #[inline(always)]
     fn exit(&self, frame: Object) -> Result<()> {
         let tid = ffi::thread();
         if !self.recording.borrow().active(tid) {
@@ -177,7 +198,12 @@ fn using(cap: Object, action: impl FnOnce(&Trace) -> Result<Object>) -> Result<O
     if !std::ptr::fn_addr_eq(destructor, destroy as ffi::Destructor) {
         return Err(());
     }
-    // Only a capsule created here has both the expected name and destructor.
+    bound(cap, action)
+}
+
+// Only called after validating the capsule or from the immutable builtin
+// created with that capsule as its receiver.
+fn bound<T>(cap: Object, action: impl FnOnce(&Trace) -> Result<T>) -> Result<T> {
     let p = unsafe { ffi::PyCapsule_GetPointer(cap, NAME.as_ptr()) };
     let trace = unsafe { p.cast::<Trace>().as_ref() }.ok_or(())?;
     action(trace)
@@ -212,6 +238,85 @@ unsafe extern "C" fn callback(cap: Object, args: *const Object, n: isize) -> Obj
     })
 }
 
+// Monitoring dispatches these six events for the entire interpreter. Get the
+// live frame from CPython so recursive calls and resumes stay distinct.
+unsafe extern "C" fn boundary<const START: bool>(
+    cap: Object,
+    args: *const Object,
+    n: isize,
+) -> Object {
+    let owner = unsafe { Owned::retain(cap) };
+    ffi::protect(null_mut(), || {
+        bound(owner.0, |trace| {
+            if trace.stopped.get() {
+                return Ok(trace.none.new_ref());
+            }
+            {
+                let paused = trace.paused.borrow();
+                if !paused.is_empty()
+                    && paused.contains(&unsafe { ffi::PyThread_get_thread_ident() })
+                {
+                    return Ok(trace.none.new_ref());
+                }
+            }
+            if n < 2 {
+                return Err(());
+            }
+            let frame = unsafe { ffi::PyEval_GetFrame() };
+            if frame.is_null() {
+                if !unsafe { ffi::PyErr_Occurred() }.is_null() {
+                    return Err(());
+                }
+                return Ok(trace.none.new_ref());
+            }
+            // Extensions can emit monitoring events without pushing a Python
+            // frame. A synthetic return must never close its Python caller.
+            let code = Owned(unsafe { ffi::PyFrame_GetCode(frame) }).checked()?;
+            if code.0 != unsafe { *args } {
+                return Ok(trace.none.new_ref());
+            }
+            if START {
+                trace.enter_code(frame, code.0)?;
+            } else {
+                trace.exit(frame)?;
+            }
+            Ok(trace.none.new_ref())
+        })
+    })
+}
+
+unsafe extern "C" fn monitor(_: Object, args: *const Object, n: isize) -> Object {
+    static mut START: ffi::Method = ffi::method(c"enter", Some(boundary::<true>));
+    static mut END: ffi::Method = ffi::method(c"exit", Some(boundary::<false>));
+    ffi::protect(null_mut(), || {
+        let [cap, start] = unsafe { ffi::arguments(args, n) }?;
+        let method = if number(start)? == 1 {
+            &raw mut START
+        } else {
+            &raw mut END
+        };
+        using(cap, |_| {
+            Ok(unsafe { ffi::PyCFunction_NewEx(method, cap, null_mut()) })
+        })
+    })
+}
+
+unsafe extern "C" fn pause(_: Object, args: *const Object, n: isize) -> Object {
+    ffi::protect(null_mut(), || {
+        let [cap, thread, paused] = unsafe { ffi::arguments(args, n) }?;
+        let (thread, paused) = (number(thread)?, number(paused)?);
+        using(cap, |trace| {
+            let mut threads = trace.paused.borrow_mut();
+            if paused == 1 {
+                threads.push(thread);
+            } else if let Some(i) = threads.iter().position(|id| *id == thread) {
+                threads.swap_remove(i);
+            }
+            Ok(trace.none.new_ref())
+        })
+    })
+}
+
 // The initial thread can use the numeric CPython events directly. Threads
 // started by threading and restored hooks receive the same callable above.
 unsafe extern "C" fn profile(hook: Object, frame: Object, event: i32, _: Object) -> i32 {
@@ -219,18 +324,18 @@ unsafe extern "C" fn profile(hook: Object, frame: Object, event: i32, _: Object)
     ffi::protect(-1, || {
         // activate() checked this same immutable builtin before installation.
         let cap = unsafe { ffi::PyCFunction_GetSelf(owner.0) };
-        let ptr = unsafe { ffi::PyCapsule_GetPointer(cap, NAME.as_ptr()) };
-        let trace = unsafe { ptr.cast::<Trace>().as_ref() }.ok_or(())?;
-        if trace.stopped.get() {
-            trace.detach()?
-        } else {
-            match event {
-                PROFILE_CALL => trace.enter(frame)?,
-                PROFILE_RETURN => trace.exit(frame)?,
-                _ => {}
+        bound(cap, |trace| {
+            if trace.stopped.get() {
+                trace.detach()?
+            } else {
+                match event {
+                    PROFILE_CALL => trace.enter(frame)?,
+                    PROFILE_RETURN => trace.exit(frame)?,
+                    _ => {}
+                }
             }
-        }
-        Ok(0)
+            Ok(0)
+        })
     })
 }
 
@@ -269,7 +374,10 @@ unsafe extern "C" fn create(_: Object, args: *const Object, n: isize) -> Object 
             origin,
             custom_clock: Cell::new(custom),
             stopped: Cell::new(false),
+            paused: RefCell::new(Vec::new()),
             codes: RefCell::new(std::iter::repeat_with(|| None).take(CACHE).collect()),
+            generation: Cell::new(0),
+            lines: vec![Cell::new((0, 0, 0)); CACHE],
             recording: RefCell::new(Recording::new(limit)),
         };
         let raw = Box::into_raw(Box::new(record));
@@ -364,7 +472,7 @@ unsafe extern "C" fn freeze(_: Object, args: *const Object, n: isize) -> Object 
 
 #[unsafe(no_mangle)]
 pub extern "C" fn PyInit__trace() -> Object {
-    static mut METHODS: [ffi::Method; 8] = [
+    static mut METHODS: [ffi::Method; 10] = [
         ffi::method(c"new_trace", Some(create)),
         ffi::method(c"begin_span", Some(begin)),
         ffi::method(c"end_span", Some(end)),
@@ -372,6 +480,8 @@ pub extern "C" fn PyInit__trace() -> Object {
         ffi::method(c"clear_codes", Some(clear)),
         ffi::method(c"custom_clock", Some(clock)),
         ffi::method(c"activate", Some(activate)),
+        ffi::method(c"monitor", Some(monitor)),
+        ffi::method(c"pause", Some(pause)),
         ffi::method(c"", None),
     ];
     unsafe { ffi::module((&raw mut METHODS).cast()) }

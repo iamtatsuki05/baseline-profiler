@@ -493,11 +493,13 @@ fn validate_summary(profile: &Profile, summary: &Summary, spans: bool) -> Result
     } else {
         matches!(
             (profile.collector.as_deref(), profile.mode.as_str()),
-            (Some("rust-llvm" | "python-sys.setprofile"), "trace")
-                | (
-                    Some("rust-instrumented" | "rust-explicit-spans" | "python-explicit-spans"),
-                    "spans"
-                )
+            (
+                Some("rust-llvm" | "python-sys.setprofile" | "python-sys.monitoring"),
+                "trace"
+            ) | (
+                Some("rust-instrumented" | "rust-explicit-spans" | "python-explicit-spans"),
+                "spans"
+            )
         )
     };
     if !valid_collector {
@@ -1342,6 +1344,19 @@ mod tests {
             .push(function);
         duplicate["profile"]["summary"]["total_calls"] = json!(36);
         assert!(profile(duplicate).is_err());
+    }
+
+    #[test]
+    fn python_trace_collectors_require_trace_mode_for_summaries() {
+        for collector in ["python-sys.setprofile", "python-sys.monitoring"] {
+            let mut value = summary_fixture();
+            value["profile"]["collector"] = json!(collector);
+            assert!(profile(value.clone()).is_ok(), "{collector}");
+            for mode in ["sample", "spans"] {
+                value["profile"]["mode"] = json!(mode);
+                assert!(profile(value.clone()).is_err(), "{collector} {mode}");
+            }
+        }
     }
 
     #[test]

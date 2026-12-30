@@ -213,15 +213,33 @@ def install(directory):
         original_fork = os.fork
         saved_profile = None
 
+        def fork_monitor():
+            recorder = session.recorder
+            if recorder is not None and recorder._monitoring and not recorder.closed:
+                return recorder._native
+            return None
+
         def before_fork():
             nonlocal saved_profile
+            if monitor := fork_monitor():
+                # The child must not enter a lock held by a vanished thread.
+                # Disabling events globally would also silence unrelated workers.
+                monitor.pause(threading.get_ident(), True)
+                return
             saved_profile = sys.getprofile()
             sys.setprofile(None)
 
         def parent_after_fork():
-            sys.setprofile(saved_profile)
+            if monitor := fork_monitor():
+                monitor.pause(threading.get_ident(), False)
+            else:
+                sys.setprofile(saved_profile)
 
         def child_after_fork():
+            if monitor := fork_monitor():
+                monitor.detach()
+                session.reset_child()
+                return
             recorder = session.recorder
             thread_profile = getattr(threading, "_profile_hook", None)
             if recorder is not None and thread_profile == recorder.trace:

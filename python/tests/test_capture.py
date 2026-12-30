@@ -40,6 +40,21 @@ class CaptureTest(unittest.TestCase):
         )
         return result, json.loads(output.read_text(encoding="utf-8")), root
 
+    def test_source_labels_respect_resolved_directory_boundaries(self):
+        from baseline_profiler import Recorder
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "app"
+            root.mkdir()
+            rec = Recorder(root=root)
+            self.assertEqual(rec.path(str(root)), ".")
+            self.assertEqual(rec.path(str(root / "lib" / "入力.py")), "lib/入力.py")
+            self.assertIsNone(rec.path(str(root.parent / "app2" / "private.py")))
+            self.assertIsNone(rec.path(str(root / ".." / "private.py")))
+            if os.name == "posix":
+                (root / "alias").symlink_to(root.parent, target_is_directory=True)
+                self.assertIsNone(rec.path(str(root / "alias" / "private.py")))
+
     def test_native_tracing_requires_compatible_python_and_executable_temp_storage(self):
         from types import SimpleNamespace
         from unittest.mock import patch
