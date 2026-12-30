@@ -1,20 +1,25 @@
 # Baseline Profiler walkthrough
 
-[Watch with captions](https://iamtatsuki05.github.io/baseline-profiler/#watch) · [Download MP4](https://iamtatsuki05.github.io/baseline-profiler/demo.mp4) · [Open the QA example](https://iamtatsuki05.github.io/baseline-profiler/demo/?sample=qa)
+[Watch with captions](https://iamtatsuki05.github.io/baseline-profiler/#watch) · [Download MP4](https://iamtatsuki05.github.io/baseline-profiler/demo.mp4) · [Replay the reversals](https://iamtatsuki05.github.io/baseline-profiler/demo/?sample=reversal)
 
-The video runs for 2 minutes 20 seconds. Choose English or Japanese captions in the player. The MP4 includes both subtitle tracks and 11 chapter markers. English narration uses the ElevenLabs Bella stock voice.
+The video runs for 2 minutes 27 seconds. Choose English or Japanese captions in the player. The MP4 includes both subtitle tracks and 13 chapter markers. English narration uses the ElevenLabs Bella stock voice.
 
 | Start | Follow along |
 | --- | --- |
-| 0:00 | Compare two recorded runs on the same two authored questions. |
-| 0:37 | Restore the three windows of `synthetic-late` and inspect the winning answer. |
-| 1:03 | Open the Python code that selects windows. |
-| 1:17 | Replay the same decision with the CLI. |
-| 1:28 | Check the [separate predictions on 10,570 SQuAD questions](../research/qa/RESULTS.md). |
-| 1:46 | Trace a Python batch job and select the call to `compress`. |
-| 1:56 | Compare [tracing costs on two GPUs](../research/scale/python.md#reusing-the-active-caller). |
+| 0:00 | See why the correct year disappears when a third window enters the comparison. |
+| 0:10 | Compare two recorded runs on the same two authored questions. |
+| 0:37 | Restore the third window in the [observatory example](https://iamtatsuki05.github.io/baseline-profiler/demo/?sample=qa). |
+| 0:57 | Open the Python code that selects windows. |
+| 1:10 | Replay the same decision with the CLI. |
+| 1:22 | Inspect the [separate predictions on 10,570 SQuAD questions](../research/qa/RESULTS.md). |
+| 1:31 | Open [Q4268](https://iamtatsuki05.github.io/baseline-profiler/demo/?sample=reversal&question=4268&k=2) at 2003. Add the third window and watch 2009 win. |
+| 1:44 | Open [Q4265](https://iamtatsuki05.github.io/baseline-profiler/demo/?sample=reversal&question=4265&k=2) and see why the 94-character answer fails exact match. |
+| 1:54 | Trace a Python batch job and select the call to `compress`. |
+| 2:03 | Compare [tracing costs on two GPUs](../research/scale/python.md#reusing-the-active-caller). |
 
-The edit uses captured interface states, cursor movements and zooms. The terminal shows selected fields from the CLI response. The QA runner supplied the saved answers and processing stages. Replaying a candidate does not rerun the model. The GPU timings come from a separate GPT-2 workload.
+The year and span examples come from SQuAD v1.1 (Rajpurkar et al., 2016). The public replay loads [two excerpts with attribution and license information](../web/project/demo/squad/README.md). The video shows candidate results and scores. A separate inference check confirmed both intermediate answers. Moving the slider ranks saved candidates without running the model.
+
+The observatory recording uses authored text and measured stages. The edit uses captured interface states, cursor movements and zooms. The terminal shows selected CLI fields. The GPU timings come from a separate GPT-2 workload.
 
 ## Repeat the two commands
 
