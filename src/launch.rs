@@ -147,7 +147,7 @@ fn publish(path: &Path, write: impl FnOnce(&mut BufWriter<File>) -> Result<()>) 
 
 fn prepare(args: &Args, trace: bool, arguments: Value) -> Result<Scratch> {
     let temporary = scratch()?;
-    let package = python_sdk(&temporary, args.accelerator.as_deref())?;
+    let (package, trace_arch) = python_sdk(&temporary, args.accelerator.as_deref(), trace)?;
     fs::write(
         package.join("_process.py"),
         include_str!("../python/baseline_profiler/_process.py"),
@@ -161,6 +161,7 @@ fn prepare(args: &Args, trace: bool, arguments: Value) -> Result<Scratch> {
     let settings = json!({
         "root": std::env::current_dir()?, "mode": if trace { "trace" } else { "sample" },
         "clock_origin": true, "no_source": args.no_source,
+        "_trace_arch": trace_arch,
         "include_dependencies": args.include_dependencies,
         "interval_ms": args.interval_ms.unwrap_or(10), "max_events": args.max_events.unwrap_or(20_000),
         "accelerator": args.accelerator, "args": arguments,

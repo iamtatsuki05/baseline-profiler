@@ -40,6 +40,38 @@ class CaptureTest(unittest.TestCase):
         )
         return result, json.loads(output.read_text(encoding="utf-8")), root
 
+    def test_native_tracing_requires_compatible_python_and_executable_temp_storage(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        import baseline_profiler as bp
+
+        runtime = SimpleNamespace(
+            implementation=SimpleNamespace(name="cpython"),
+            version_info=(3, 12),
+            maxsize=2**63 - 1,
+            abiflags="",
+            platform="linux",
+        )
+        machine = SimpleNamespace(
+            uname=lambda: SimpleNamespace(machine="aarch64"),
+            statvfs=lambda _: SimpleNamespace(f_flag=machine.flags),
+            flags=0,
+            ST_NOEXEC=8,
+        )
+        with patch.object(bp, "sys", runtime), patch.object(bp, "os", machine):
+            self.assertTrue(bp._supports_native_trace("aarch64"))
+            self.assertFalse(bp._supports_native_trace("x86_64"))
+            self.assertFalse(bp._supports_native_trace(None))
+            with patch.object(runtime, "abiflags", "t"):
+                self.assertFalse(bp._supports_native_trace("aarch64"))
+            with patch.object(runtime, "getobjects", create=True):
+                self.assertFalse(bp._supports_native_trace("aarch64"))
+            machine.flags = machine.ST_NOEXEC
+            with patch.object(runtime, "stderr", create=True) as warning:
+                self.assertFalse(bp._supports_native_trace("aarch64"))
+                self.assertIn("noexec", str(warning.write.call_args_list))
+
     def test_large_recording_preserves_compact_utf8_json(self):
         for size in (0, 63, 64, 65, 256):
             with self.subTest(size=size):

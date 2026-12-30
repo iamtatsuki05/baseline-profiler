@@ -200,12 +200,25 @@ Use `--trace` to count calls. See the [HTTP test](performance.md#short-api-reque
 
 ### Tracing
 
-`--trace` uses `sys.setprofile` for Python call and return events, including
-threads started after capture begins. It rejects a pre-existing profile hook.
+`--trace` uses Python profile events for calls and returns, including threads
+started after capture begins. It rejects a pre-existing profile hook.
 It does not instrument C/native function interiors. Generator and coroutine
 resume/yield segments appear as separate intervals. Trace time includes profiling
 overhead and is not an unbiased performance comparison. An application replacing
 the profile hook interrupts collection. Integration with existing third-party profilers is unsupported.
+
+The CLI uses a Rust recorder on 64-bit CPython 3.11–3.15 with the standard
+GIL build on Linux (glibc) and macOS. The interpreter and CLI must have
+matching x86-64 or Arm64 architectures. The recorder installs the
+[CPython profile hook](https://docs.python.org/3.12/c-api/init.html#c.PyEval_SetProfile)
+in the launching thread. New threads use the same recorder through
+`threading.setprofile`.
+
+The standalone SDK, other platforms, free-threaded and trace-reference
+builds use the Python recorder. On Linux a `noexec` temporary filesystem
+also selects the Python recorder before startup. Both record the same
+calls, locations and timing fields. Neither switches to sampling.
+If the selected recorder fails to load, capture fails.
 
 ### Recording size
 

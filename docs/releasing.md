@@ -11,7 +11,7 @@ The distribution contains the Python SDK, the `prof` executable, and its embedde
 | Wheel installation | Python 3.9 or later |
 | Source archive build | Python 3.10 or later, Rust, and a C toolchain |
 
-Other operating systems and architectures have no prepared binary wheel. Each platform wheel supports all listed Python versions because the executable does not link to Python's extension ABI. The release workflows build on Python 3.13 and check installation on Python 3.9 and 3.13.
+Other operating systems and architectures have no prepared binary wheel. The SDK is pure Python. The executable embeds a trace library that loads only in [compatible CPython processes](capture.md#tracing). It resolves symbols in the running interpreter, so building a wheel never binds it to the build machine's Python. The release workflows build on Python 3.13 and check installation on Python 3.9 and 3.13.
 
 ## Build and inspect locally
 
