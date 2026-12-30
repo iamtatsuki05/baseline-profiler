@@ -48,6 +48,7 @@ MACRO_MANIFEST = crates/baseline-profiler-macros/Cargo.toml
 TASKS_MANIFEST = examples/rust-tasks/Cargo.toml
 
 format-rust:
+	rustfmt --edition 2024 src/python_trace/lib.rs
 	$(BUILD_ENV) cargo fmt --all
 	$(BUILD_ENV) cargo fmt --manifest-path $(MACRO_MANIFEST)
 	$(BUILD_ENV) cargo fmt --manifest-path $(TASKS_MANIFEST)
@@ -70,6 +71,8 @@ check-sdk: lint-sdk
 	$(BUILD_ENV) cargo test --locked --manifest-path $(SDK_MANIFEST) --all-features
 
 lint-rust: build-web lint-sdk
+	rustfmt --edition 2024 --check src/python_trace/lib.rs
+	clippy-driver --edition=2024 --crate-type=cdylib --emit=metadata -o - -Dwarnings src/python_trace/lib.rs > /dev/null
 	$(BUILD_ENV) cargo fmt --all --check
 	find research -name target -prune -o -name '*.rs' -exec rustfmt --edition 2024 --check {} +
 	$(BUILD_ENV) cargo clippy --locked --all-targets -- -D warnings

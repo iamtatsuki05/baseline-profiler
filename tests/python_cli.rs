@@ -540,3 +540,36 @@ fn terminal_input_and_interrupts_reach_the_command_once() {
         .arg(env!("CARGO_BIN_EXE_prof"));
     success(&output(command));
 }
+
+#[cfg(python_trace)]
+#[test]
+fn embedded_trace_matches_python_counts_times_locations_and_compaction() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("work.py"),
+        include_str!("fixtures/trace_contract.py"),
+    )
+    .unwrap();
+    let result = output(prof(
+        dir.path(),
+        &[
+            "--trace",
+            "python",
+            "--no-system",
+            "--python",
+            python(),
+            "work.py",
+        ],
+    ));
+    success(&result);
+    // Importing ctypes during setup would erase its initialization from
+    // applications that ask to trace their dependencies.
+    let mut plain = Command::new(python());
+    plain
+        .current_dir(dir.path())
+        .env("PYTHONPATH", dir.path())
+        .args(["-c", "import sys; print('ctypes' in sys.modules)"]);
+    let expected = output(plain);
+    success(&expected);
+    assert_eq!(result.stdout, expected.stdout);
+}

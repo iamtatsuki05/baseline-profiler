@@ -60,6 +60,23 @@ def _source_location(row, file_key="file", line_key="line"):
     return row
 
 
+def _supports_native_trace(arch):
+    if (
+        not arch
+        or sys.implementation.name != "cpython"
+        or not (3, 11) <= sys.version_info < (3, 16)
+        or sys.maxsize <= 2**32
+        or "t" in sys.abiflags
+        or hasattr(sys, "getobjects")
+        or os.uname().machine != arch
+    ):
+        return False
+    if sys.platform == "linux" and os.statvfs(_INTERNAL).f_flag & os.ST_NOEXEC:
+        print("prof: using Python tracing on a noexec temporary filesystem", file=sys.stderr)
+        return False
+    return True
+
+
 class _ThreadIdentity:
     def __init__(self, lane):
         self.lane = lane
@@ -81,6 +98,7 @@ class Recorder:
         clock_origin=False,
         accelerator=None,
         _capture_dependencies=False,
+        _trace_arch=None,
     ):
         if accelerator not in (None, "mps", "tpu"):
             raise ValueError("accelerator must be mps or tpu")
@@ -104,6 +122,8 @@ class Recorder:
         self.no_source = no_source
         self.include_dependencies = include_dependencies
         self._capture_dependencies = _capture_dependencies
+        self._trace_arch = _trace_arch
+        self._native = None
         self._inline = None
         if _capture_dependencies and sys.argv:
             if sys.argv[0] == "-c":
@@ -195,6 +215,16 @@ class Recorder:
                 accelerator, self.clock, self.origin, self.max_events
             )
 
+    @property
+    def clock(self):
+        return self._clock
+
+    @clock.setter
+    def clock(self, clock):
+        self._clock = clock
+        if self._native is not None:
+            self._native.custom_clock()
+
     def path(self, filename):
         cached = self.path_cache.get(filename, _PATH_MISS)
         if cached is not _PATH_MISS:
@@ -243,6 +273,8 @@ class Recorder:
                     result = None
             if len(self.path_cache) >= 8192:
                 self.path_cache.clear()
+                if self._native is not None:
+                    self._native.clear_codes()
             self.path_cache[filename] = result
         return result
 
@@ -301,11 +333,11 @@ class Recorder:
             self.thread_lanes[thread] = lane
         return lane
 
-    def begin(self, name, frame, definition=None):
+    def begin(self, name, frame, definition=None, *, suppress=False):
         with self.lock:
-            return self._begin_locked(name, frame, definition)
+            return self._begin_locked(name, frame, definition, suppress=suppress)
 
-    def _begin_locked(self, name, frame, definition, trace_file=None):
+    def _begin_locked(self, name, frame, definition, trace_file=None, suppress=False):
         if self.closed:
             return None
         thread = self._current_thread()
@@ -320,6 +352,8 @@ class Recorder:
         if file == "<unavailable>" and definition is not None:
             file = trace_file or self.path(definition.co_filename) or file
             line = definition.co_firstlineno
+        if self._native is not None:
+            return self._native.begin(name, file, line, definition, suppress)
         event_id = self.next_id
         event = {
             "id": event_id,
@@ -365,6 +399,9 @@ class Recorder:
 
     def _end_locked(self, event_id):
         if event_id is None or self.closed:
+            return
+        if self._native is not None:
+            self._native.end(event_id)
             return
         item = self.open_events.pop(event_id, None)
         if item is None:
@@ -413,11 +450,19 @@ class Recorder:
             )
             if self.previous is not None or self.previous_thread is not None:
                 raise RuntimeError("an existing Python profile hook is active")
-            self.frames = {}
+            if _supports_native_trace(self._trace_arch):
+                from ._native import Trace
+
+                self._native = Trace(self)
+            else:
+                self.frames = {}
         if self.accelerator is not None:
             self.accelerator.start()
         if self.mode == "trace":
-            sys.setprofile(self.trace)
+            if self._native is None:
+                sys.setprofile(self.trace)
+            else:
+                self._native.install()
             threading.setprofile(self.trace)
         elif self.mode == "sample":
             self.worker = threading.Thread(target=self.sample, name="baseline-sampler", daemon=True)
@@ -531,6 +576,8 @@ class Recorder:
             if self.closed:
                 return None
             self.closed = True
+            if self._native is not None:
+                self._native.stop()
             ended = self.clock() - self.origin
         if self.mode == "trace":
             if sys.getprofile() == self.trace:
@@ -548,6 +595,8 @@ class Recorder:
         accelerator_series = self.accelerator.close() if self.accelerator is not None else []
         for series in accelerator_series:
             ended = max(ended, series["points"][-1][0])
+        if self._native is not None:
+            self._native.collect(self)
         retained = {event["id"] for event in self.events}
         for event in self.events:
             _source_location(event)
@@ -735,9 +784,10 @@ def profile(function):
         if tracing and not native_wrapper:
             return function(*args, **kwargs)
         frame = inspect.currentframe().f_back
-        event_id = recorder.begin(function.__qualname__, frame, code)
+        event_id = recorder.begin(function.__qualname__, frame, code, suppress=tracing)
         del frame
-        if tracing:
+        pending_python_call = tracing and recorder._native is None
+        if pending_python_call:
             # A native cache wrapper needs an interval even on a cache hit.
             # Its first Python body call belongs to that same interval.
             with recorder.lock:
@@ -747,7 +797,7 @@ def profile(function):
         try:
             return function(*args, **kwargs)
         finally:
-            if tracing:
+            if pending_python_call:
                 with recorder.lock:
                     pending.pop()
                     if not pending:

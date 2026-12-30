@@ -155,10 +155,19 @@ pub(crate) fn save_recording(path: &Path, value: &impl serde::Serialize) -> std:
     private_write(path, value)?.sync_all()
 }
 
+#[cfg(python_trace)]
+const TRACE_LIBRARY: Option<(&str, &[u8])> = Some((
+    env!("PROF_PYTHON_ARCH"),
+    include_bytes!(concat!(env!("OUT_DIR"), "/_trace.so")),
+));
+#[cfg(not(python_trace))]
+const TRACE_LIBRARY: Option<(&str, &[u8])> = None;
+
 pub(crate) fn python_sdk(
     temporary: &Scratch,
     accelerator: Option<&str>,
-) -> std::io::Result<PathBuf> {
+    trace: bool,
+) -> std::io::Result<(PathBuf, Option<&'static str>)> {
     let package = temporary.0.join("baseline_profiler");
     fs::create_dir(&package)?;
     fs::write(
@@ -169,6 +178,14 @@ pub(crate) fn python_sdk(
         package.join("export.py"),
         include_str!("../python/baseline_profiler/export.py"),
     )?;
+    let native = TRACE_LIBRARY.filter(|_| trace);
+    if let Some((_, library)) = native {
+        fs::write(
+            package.join("_native.py"),
+            include_str!("python_trace/adapter.py"),
+        )?;
+        fs::write(package.join("_trace.so"), library)?;
+    }
     if let Some(backend) = accelerator {
         fs::write(
             package.join("_accelerators.py"),
@@ -181,7 +198,7 @@ pub(crate) fn python_sdk(
             )?;
         }
     }
-    Ok(package)
+    Ok((package, native.map(|(arch, _)| arch)))
 }
 
 // A timeline can repeat the same keys a million times. Typed rows avoid
@@ -301,7 +318,7 @@ pub(crate) fn run_with_metadata(
     }
     let root = std::env::current_dir()?;
     let temporary = scratch()?;
-    let package = python_sdk(&temporary, args.options.accelerator.as_deref())?;
+    let (package, trace_arch) = python_sdk(&temporary, args.options.accelerator.as_deref(), trace)?;
     fs::write(
         package.join("_runner.py"),
         include_str!("../python/baseline_profiler/_runner.py"),
@@ -321,7 +338,7 @@ pub(crate) fn run_with_metadata(
         "output":raw_output,"clock_origin":true,"mode":if trace {"trace"} else {"sample"},"root":root,
         "no_source":args.options.no_source,"include_dependencies":args.options.include_dependencies,
         "interval_ms":args.options.interval_ms,"max_events":args.options.max_events,
-        "name":name,
+        "name":name, "_trace_arch":trace_arch,
     });
     if let Some(backend) = &args.options.accelerator {
         config["accelerator"] = json!(backend);
