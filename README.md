@@ -32,6 +32,7 @@ Record Python and Rust calls, find time-consuming work, and inspect its source. 
 | [Batch job](https://iamtatsuki05.github.io/baseline-profiler/demo/) | Select `make_csv` and follow the highlighted call to its definition. |
 | [Web API](https://iamtatsuki05.github.io/baseline-profiler/demo/?sample=api) | Choose **Scatter** and plot `args.compact` against `response_bytes`. The two runs return the same decoded records. |
 | [Question answering](https://iamtatsuki05.github.io/baseline-profiler/demo/?sample=qa) | Choose `all_fixed` in **Run** and `synthetic-late` in **Question**, then press **3** under **KEEP THE FIRST**. The saved prediction changes to "Mira Chen" without rerunning the model. |
+| [Answer reversals](https://iamtatsuki05.github.io/baseline-profiler/demo/?sample=reversal) | Press **Replay**. Only the middle step is correct. Switch between the year and span examples. [Data credits](web/project/demo/squad/README.md) |
 | [Rust tasks](https://iamtatsuki05.github.io/baseline-profiler/demo/?sample=rust) | Inspect nested futures, time inside and outside polls, and jump to the recorded source. |
 
 The examples run in your browser. [Download the standalone viewer](https://iamtatsuki05.github.io/baseline-profiler/baseline-profiler.html) to inspect your own files offline. Save the HTML file, open it locally, then select **Import** to replace the bundled example with your recordings.

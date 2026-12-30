@@ -3,6 +3,7 @@ import { lstat, readFile } from 'node:fs/promises'
 import { chromium } from 'playwright'
 import { preview } from 'vite'
 import { parseFile } from '../src/data'
+import squad from '../project/demo/squad/examples.json'
 
 for (const file of ['report', 'api']) {
   const runs = parseFile(await readFile('project/' + file + '.json', 'utf8'))
@@ -23,6 +24,8 @@ assert.deepEqual(rust.profile?.sources, {
 })
 const remote = process.env.PROF_SITE_URL
 if (!remote) {
+  const offline = await readFile('../pages/baseline-profiler.html', 'utf8')
+  for (const example of squad.examples) assert(!offline.includes(example.id))
   await assert.rejects(
     lstat('../pages/docs/.vite'),
     { code: 'ENOENT' },
@@ -109,6 +112,53 @@ try {
     .locator('..')
     .getByText('Mira Chen')
     .waitFor()
+  // Only the reversal view needs the two licensed passages.
+  const dataRequests = () =>
+    page.evaluate(
+      () =>
+        performance
+          .getEntriesByType('resource')
+          .filter((r) => /assets\/examples-.*\.js/.test(r.name)).length,
+    )
+  assert.equal(await dataRequests(), 0)
+  await page.getByRole('link', { name: 'Answer reversals' }).click()
+  const prediction = page.getByRole('status', { name: 'Selected answer' })
+  const extent = page.getByRole('slider', { name: 'Retained windows' })
+  await page.getByRole('heading', { name: /Which year/ }).waitFor()
+  assert.equal(await dataRequests(), 1)
+  for (const example of squad.examples) {
+    await page.getByRole('button', { name: new RegExp('Q' + example.number) }).click()
+    await page.getByRole('heading', { name: example.question }).waitFor()
+    const chars = Array.from(example.context)
+    assert.equal(await extent.inputValue(), '1')
+    for (const [index, window] of example.windows.entries()) {
+      if (index > 0) await extent.press('ArrowRight')
+      const answer = chars.slice(window.answer_start, window.answer_end).join('')
+      await prediction.getByText(answer, { exact: true }).waitFor()
+      await prediction.getByText(index === 1 ? 'Correct' : 'Incorrect', { exact: true }).waitFor()
+      assert.equal(await extent.inputValue(), String(index + 1))
+      const selected = page.locator('.rv-grid button[data-winner="true"]')
+      assert.equal(await selected.count(), 1)
+      assert((await selected.innerText()).includes(window.score.toFixed(4)))
+    }
+    await page.reload()
+    assert.equal(await extent.inputValue(), '3')
+    await page.getByRole('button', { name: 'Keep first 2 windows' }).click()
+    await prediction.getByText('Correct', { exact: true }).waitFor()
+    await page.setViewportSize({ width: 320, height: 812 })
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  }
+  await page.getByRole('button', { name: 'Keep first window' }).click()
+  await page.getByRole('button', { name: 'Play replay' }).click()
+  await page.waitForFunction(
+    () => document.querySelector<HTMLInputElement>('input[type=range]')?.value === '3',
+  )
+  await page.locator('summary').click()
+  await page.locator('.rv-selected').filter({ hasText: '2009' }).waitFor()
+  await page.locator('.rv-reference').filter({ hasText: '2003' }).waitFor()
+  await prediction.getByText('Incorrect', { exact: true }).waitFor()
+  await page.getByRole('link', { name: 'Question answering' }).click()
+  await page.locator('#qa-example').waitFor()
   await page.setViewportSize({ width: 320, height: 812 })
   assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth))
   await page.getByRole('link', { name: 'Baseline Profiler' }).click()
@@ -181,7 +231,7 @@ try {
   assert.deepEqual(await palette(), dark)
   assert.deepEqual(errors, [])
   console.log(
-    'Project page passed: source links, API axes, QA replay, mobile navigation and documentation themes.',
+    'Project page passed: source links, API axes, QA replay, answer reversals, mobile navigation and documentation themes.',
   )
 } finally {
   await browser.close()

@@ -62,6 +62,17 @@ Exactly 35 questions required three windows. For each, we ran just its first two
 
 On two questions the first and final answers were both wrong, yet the two-window answer was correct. That reversal is invisible when comparing only Full and First. These 35 three-window questions and the 35 changes in correctness reported above count different groups.
 
+Try the two reversals in the public demo. The numbers identify questions in the original file, starting at one.
+
+| Question | One window | Two windows | Three windows |
+| --- | --- | --- | --- |
+| [4268 · Year](https://iamtatsuki05.github.io/baseline-profiler/demo/?sample=reversal&question=4268&k=1) | Case name | 2003, correct | 2009, wrong |
+| [4265 · Span](https://iamtatsuki05.github.io/baseline-profiler/demo/?sample=reversal&question=4265&k=1) | Case name | 9 characters, correct | 94 characters, wrong |
+
+For Q4268, the second window already includes both years. The third window contributes a candidate scoring 22.1392, above the earlier 21.3680. In Q4265 both predictions begin at character 2,366. The longer prediction ends at 2,460, beyond both annotated spans. The scores are sums of logits. They are not probabilities.
+
+[Reproduce the two examples](README.md#regenerate-the-two-answer-reversals) · [Data credits](../../web/project/demo/squad/README.md)
+
 ## Separate timing pilot
 
 The [pilot table](table.md) reports medians and ranges over five repetitions of four configurations on each of three workloads. The 60 timed runs used a different software environment and shared CPU. Keep their times separate from the development predictions above and from the browser example.
