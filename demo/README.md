@@ -1,17 +1,41 @@
-# Baseline Profiler demo
+# Baseline Profiler walkthrough
 
-[Watch the narrated walkthrough](https://iamtatsuki05.github.io/baseline-profiler/demo.mp4) · [Try the example](https://iamtatsuki05.github.io/baseline-profiler/demo/?sample=qa)
+[Watch with captions](https://iamtatsuki05.github.io/baseline-profiler/#watch) · [Download MP4](https://iamtatsuki05.github.io/baseline-profiler/demo.mp4) · [Open the QA example](https://iamtatsuki05.github.io/baseline-profiler/demo/?sample=qa)
 
-The public video runs for 1 minute 59 seconds. It uses the ElevenLabs Bella stock voice for English narration. The on-screen notes highlight key steps. The MP4 contains English subtitles and nine chapters. The project page also serves the subtitles as WebVTT for browsers that use a separate captions track.
+The video runs for 2 minutes 20 seconds. Choose English or Japanese captions in the player. The MP4 includes both subtitle tracks and 11 chapter markers. English narration uses the ElevenLabs Bella stock voice.
 
-The video follows the recorded `synthetic-late` example from a run comparison into the selected windows, model predictions and Python source. It uses captured UI states with edited cursor movements and zooms. The terminal sequence presents selected fields from the actual CLI output. Restoring a window ranks saved candidates without rerunning the model. The 24-question stress test is separate from the two-question example. See the [pilot results](../research/qa/RESULTS.md).
+| Start | Follow along |
+| --- | --- |
+| 0:00 | Compare two recorded runs on the same two authored questions. |
+| 0:37 | Restore the three windows of `synthetic-late` and inspect the winning answer. |
+| 1:03 | Open the Python code that selects windows. |
+| 1:17 | Replay the same decision with the CLI. |
+| 1:28 | Check the [separate predictions on 10,570 SQuAD questions](../research/qa/RESULTS.md). |
+| 1:46 | Trace a Python batch job and select the call to `compress`. |
+| 1:56 | Compare [tracing costs on two GPUs](../research/scale/python.md#reusing-the-active-caller). |
 
-## Check a public cut
+The edit uses captured interface states, cursor movements and zooms. The terminal shows selected fields from the CLI response. The QA runner supplied the saved answers and processing stages. Replaying a candidate does not rerun the model. The GPU timings come from a separate GPT-2 workload.
 
-Keep `baseline-profiler-demo.mp4`, its matching `.vtt` and `preview.png` together. Extract the web captions from the final MP4 using FFmpeg, verify the streams and decode the recording. Run from the repository root.
+## Repeat the two commands
+
+Build the CLI with the [quick start](../docs/quickstart.md) and run from the repository root. Use a fresh filename for the batch job.
 
 ```sh
-ffmpeg -i demo/baseline-profiler-demo.mp4 -map 0:s:0 -f webvtt demo/baseline-profiler-demo.vtt
+prof qa replay --input research/qa/demo.json \
+  --run all_fixed --example synthetic-late --prefix 3 --json --text
+prof --trace run --output batch.json -- python python/examples/report.py
+prof view --input batch.json
+```
+
+The first command returns `Mira Chen` at `[3071, 3080)`. In the batch recording, open **Profile** and select `compress` in the timeline. The highlighted line calls `compress(data)`. Stop the viewer with Ctrl+C.
+
+## Verify a narrated edit
+
+Keep the MP4, both WebVTT files and `preview.png` together. Export captions from a new MP4 to unused paths. The check decodes the audio, checks the peak level of each chapter, and matches each web track to its embedded subtitles.
+
+```sh
+ffmpeg -i demo/baseline-profiler-demo.mp4 -map 0:s:m:language:eng -f webvtt demo/baseline-profiler-demo.vtt
+ffmpeg -i demo/baseline-profiler-demo.mp4 -map 0:s:m:language:jpn -f webvtt demo/baseline-profiler-demo.ja.vtt
 python3 demo/verify.py demo/baseline-profiler-demo.mp4
 ffmpeg -v error -xerror -i demo/baseline-profiler-demo.mp4 -f null -
 ```

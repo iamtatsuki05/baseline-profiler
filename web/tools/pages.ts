@@ -28,6 +28,7 @@ for (const [source, file] of [
   ['../demo/preview.png', 'poster.png'],
   ['../demo/baseline-profiler-demo.mp4', 'demo.mp4'],
   ['../demo/baseline-profiler-demo.vtt', 'demo.vtt'],
+  ['../demo/baseline-profiler-demo.ja.vtt', 'demo.ja.vtt'],
   ['offline/baseline-profiler.html', 'baseline-profiler.html'],
   ['node_modules/@fontsource-variable/manrope/LICENSE', 'Manrope-LICENSE.txt'],
   ['node_modules/@fontsource/ibm-plex-mono/LICENSE', 'Plex-LICENSE.txt'],
