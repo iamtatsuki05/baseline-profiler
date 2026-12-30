@@ -161,12 +161,19 @@ class ProcessTest(unittest.TestCase):
 
         for method in multiprocessing.get_all_start_methods():
             with self.subTest(method=method):
+                # A failed subtest must not leak its worker records into the next one.
+                for directory in ("active", "records"):
+                    for path in (self.session / directory).iterdir():
+                        path.unlink()
                 result, records = self.run_target(
-                    "import multiprocessing as mp, os\n"
+                    "import multiprocessing as mp\n"
                     "def work(value):\n    return value + 1\n"
                     "if __name__ == '__main__':\n"
                     f"    with mp.get_context({method!r}).Pool(2, maxtasksperchild=1) as pool:\n"
                     "        assert pool.map(work, [1, 2, 3, 4]) == [2, 3, 4, 5]\n"
+                    # Pool.__exit__ can terminate a worker after map returns but before it saves.
+                    "        pool.close()\n"
+                    "        pool.join()\n"
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 workers = [
@@ -182,10 +189,6 @@ class ProcessTest(unittest.TestCase):
                 self.assertTrue(all(record["status"] == "completed" for record in workers))
                 if os.name == "posix":
                     self.assertFalse(list((self.session / "active").iterdir()))
-                # Windows can forcibly kill idle replacement workers.
-                for directory in ("active", "records"):
-                    for path in (self.session / directory).iterdir():
-                        path.unlink()
 
     @unittest.skipUnless(hasattr(os, "fork"), "requires fork")
     def test_fork_reinitializes_locked_sampler(self):
