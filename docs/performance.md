@@ -29,7 +29,8 @@ Python process and stops before the report is written.
 
 We compared [4f65d4b](https://github.com/iamtatsuki05/baseline-profiler/commit/4f65d4bf171fe774e81937ea618a27fba5a54bbb)
 and [894ce5b](https://github.com/iamtatsuki05/baseline-profiler/commit/894ce5b44fe038d30cc91b873694222f1d67ae98)
-on Linux. The times below are medians of six runs in seconds. **Overhead**
+on Linux before the Rust recorder was introduced. Times are medians of
+six runs in seconds. **Overhead**
 compares the newer trace with the unprofiled command. **Time saved**
 compares the two tracers on the same inputs.
 
@@ -51,11 +52,45 @@ frames. Time inside a native function contributes to its Python caller.
 
 ## Two GPUs
 
-We ran GPT-2 on two RTX 2080 Ti GPUs. One configuration used both
-devices on one host. The other used one device per host. Each GPU used
-one PyTorch worker. The command includes setup, warm-up, both measured
-phases and saving. Each phase covers 24 steps. Times are medians of six
-runs in seconds.
+We ran GPT-2 with one PyTorch worker per RTX 2080 Ti. Each phase covers
+24 steps after five warm-ups. The model stayed in evaluation mode to
+disable dropout. Training includes the forward pass, backpropagation and
+an optimizer update.
+
+### One host with two GPUs
+
+On CPython 3.12, the [CLI tracer](capture.md#tracing) added **27.58%**
+for inference. The table compares the current trace with an unprofiled
+run of the same command. Times are medians across 12 rounds.
+Overhead uses unrounded times.
+
+| Interval | Plain | Traced | Overhead |
+| --- | ---: | ---: | ---: |
+| Inference | 0.360 s | 0.460 s | +27.58% |
+| Training | 1.233 s | 1.260 s | +2.20% |
+| Full command | 17.151 s | 19.449 s | +13.40% |
+
+Each phase uses the slower worker's time. The full command includes
+startup, warm-up, both phases and saving. Training stayed within 10%
+in all 12 pairs. Inference and the full command never did.
+
+The largest gain came from moving call accounting into Rust. That cut
+traced inference time by 75% in a separate comparison. Switching to
+`sys.monitoring` cut it by 11.5% in another comparison.
+Reusing the caller helped in a test of PyTorch tree operations. The
+full-command medians differed by less than 4 ms. Reuse was faster in
+seven pairs and slower in five.
+
+PyTorch tree helpers accounted for 77% of recorded inference calls.
+All timed GPU traces used the default timeline limit and kept system
+monitoring on. See the [trial data and checks](https://github.com/iamtatsuki05/baseline-profiler/blob/main/research/scale/python.md)
+for the cost of event delivery, clocks and caller lookup.
+
+### Earlier comparison across hosts
+
+Both traces below used the Python recorder. The +487% result comes
+from this earlier series. Times are medians of six runs in seconds.
+Baseline times changed between series, so compare columns within each table.
 
 | Hosts | Interval | Unprofiled | Earlier trace | Newer trace | Overhead |
 | ---: | --- | ---: | ---: | ---: | ---: |
@@ -186,14 +221,16 @@ and exited with code 143. In both cases, worker profiles showed
 
 ## Device readings
 
-- Across both builds, all 105 GPU recordings in this comparison had zero
-  query errors. In an earlier test a failed query left a 1.51 s gap before
-  the next success. Check both `status` and `error_count` in
-  [`prof system`](monitor.md#optional-linux-nvidia-metrics) when a chart
-  has gaps.
+- In the first six rounds of the one-host test, three GPU queries failed
+  across the two builds. All commands finished and we kept their
+  timings. The repeat had no query errors. If a GPU chart has gaps,
+  check both `status` and `error_count` in
+  [`prof system`](monitor.md#optional-linux-nvidia-metrics).
 - On one Apple M1 Max, two workers ran PyTorch matrix multiplication and
   backward passes on Metal Performance Shaders (MPS). Each worker's three memory
-  series included the values read directly from PyTorch. The parent had no
+  series included the values read directly from PyTorch. In a repeat with
+  `sys.monitoring`, each worker recorded its three direct memory queries
+  once each. The sampler added no calls to these totals. The parent had no
   MPS readings.
 - [Offline W&B exports](integrations.md#export-selected-metrics) preserved
   the selected summaries, values and timestamps for 36 MPS readings

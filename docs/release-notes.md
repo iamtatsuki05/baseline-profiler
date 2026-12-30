@@ -16,6 +16,11 @@ The timeline shows nested Python calls. Select one to see its call site, jump to
 
 Use [`prof run`](capture.md#capture-a-python-command) to launch a Python command and follow its workers. For example, `prof --trace run --output-dir workers -- uvicorn app:app --workers 2` saves a separate recording for each observed process.
 
+On supported CPython 3.12–3.15 builds, the [CLI tracer](capture.md#tracing)
+uses `sys.monitoring`. It sees threads that started before capture and
+reserves the interpreter's profiler ID. If another tool holds that ID,
+stop its profiling session before starting a trace.
+
 For Rust, run `prof cargo run --release` in a supported project. See [Rust recording](rust.md) for toolchain requirements, dependency coverage and the optional async SDK.
 
 Use [`--run-index`](inspect.md#input-and-limits) to read one process in a large array. For a single trusted recording above 64 MiB, set [`--single-run-mib`](inspect.md#large-local-recordings).
