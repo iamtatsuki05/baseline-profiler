@@ -10,7 +10,8 @@ pairs exceeded 10%. Inference and the single-host runs exceeded 10%.
 
 [CPU commands](#python-cpu-commands) · [Two GPUs](#distributed-gpu-commands) ·
 [TPU](#one-cloud-tpu) · [HTTP](#http-service) · [Memory](#recording-memory) ·
-[Reading files](#reading-recordings) · [Rust](#rust-commands)
+[Reading files](#reading-recordings) · [Long runs](#long-recordings) ·
+[Rust](#rust-commands)
 
 ## Read the timings
 
@@ -428,14 +429,34 @@ runs can complete more batches.
 We checked trace totals, first and last event IDs, retained parent links,
 sensor timestamps and each worker's result. Sampling counts observed
 frames. Each process has a separate 20,000-entry timeline and each
-sensor a 100,000-point limit. We inspected all three JSON files from
-each run with `prof system` and `prof hotspots` at eb85ac5.
+sensor a 100,000-point limit. Across [ten runs](long.csv), `prof system`
+and `prof hotspots` produced matching JSON at eb85ac5 and 894ce5b for
+all 30 files. We set an explicit per-file limit for the large Linux
+recordings.
 
 We sampled resident set size (RSS) every 30 seconds with `ps`. Summing
 the CLI, parent and two workers can count shared pages more than once.
 The highest sampled sum can miss short peaks during saving. The
 `wait4` high-water mark covers a single process and includes shutdown.
-It is unavailable for the first two Mac runs.
+It is unavailable for the two eight-hour Mac runs at 4f65d4b.
+
+On one M1 Max, we started all four 15-hour jobs together. We checked
+each worker's inner function count against its own batch counter in
+both traces. Neither trace reported lost transitions or incomplete calls.
+
+| Revision | Mode | Calls or sampled frames | Peak sampled RSS sum | Single-process peak |
+| --- | --- | ---: | ---: | ---: |
+| 4f65d4b | Trace | 67,539,761 calls | 125.11 MiB | 190.3 MiB |
+| eb85ac5 | Trace | 67,618,580 calls | 125.05 MiB | 56.6 MiB |
+| 4f65d4b | Sample | 21,084,684 frames | 139.33 MiB | 194.9 MiB |
+| eb85ac5 | Sample | 21,088,244 frames | 137.78 MiB | 61.2 MiB |
+
+The sampled RSS sums changed little even though the single-process
+peaks fell. Each combination ran once on the same machine. We measured
+the eight-hour runs separately, so their memory readings are a separate
+series. In the CSV, `last_observation_lag_ms` is the largest gap across
+the three processes between the last sensor reading and the end of
+that process's recording.
 
 On a 64-logical-CPU Linux host, each 15-hour run stored 110 sensor series
 per recording. The first run saved all three files, then failed during

@@ -127,6 +127,12 @@ A six-hour test started 21,473 short-lived threads. The trace counted
 It kept 10,864 individual intervals and reported no incomplete calls
 or lost transitions.
 
+On macOS, a [15-hour trace](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/scale#two-worker-recordings)
+counted 67,618,580 calls across three processes and retained 33,021
+timeline intervals. Each worker's call count matched its own batch
+counter. When budgeting memory, allow for saving the recording.
+Periodic memory readings can miss a short peak at shutdown.
+
 On Linux, a [15-hour trace](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/scale#two-worker-recordings)
 counted 68,914,514 calls across a parent and two workers. All three
 recordings exceeded 64 MiB, largely from the 110 system series per
