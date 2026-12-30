@@ -114,9 +114,16 @@ try {
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   await page.goto(base + 'docs/performance.html')
   const hosts = page.getByRole('columnheader', { name: 'Hosts', exact: true })
+  const gpuTimings = page.getByRole('table').filter({
+    has: page.getByRole('columnheader', { name: 'Traced', exact: true }),
+  })
   for (const width of [375, 800]) {
     await page.setViewportSize({ width, height: 812 })
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    assert(
+      await gpuTimings.evaluate((table) => table.scrollWidth <= table.clientWidth),
+      `GPU overhead should be visible without scrolling at ${width}px`,
+    )
     const lines = await hosts.evaluate((cell) => {
       const text = document.createRange()
       text.selectNodeContents(cell)

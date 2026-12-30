@@ -1,0 +1,13 @@
+workload,round,order,plain_ns,profile_ns,monitoring_ns,calls
+batch,1,plain-profile-monitoring,572581583,878550208,842673042,720247
+batch,2,monitoring-profile-plain,574587083,873244667,878425041,720247
+batch,3,profile-monitoring-plain,564525708,856958959,839066875,720247
+batch,4,plain-monitoring-profile,662389916,881668959,980151791,720247
+batch,5,monitoring-plain-profile,573318875,840095875,983158125,720247
+batch,6,profile-plain-monitoring,591155750,829307917,837788750,720247
+pipeline,1,plain-profile-monitoring,525073208,1856282750,2013430542,14407225
+pipeline,2,monitoring-profile-plain,540326958,1911955292,1882007833,14407225
+pipeline,3,profile-monitoring-plain,522409750,1832702042,1882492458,14407225
+pipeline,4,plain-monitoring-profile,519026750,1856549417,1811316042,14407225
+pipeline,5,monitoring-plain-profile,521190458,1829805958,1807807042,14407225
+pipeline,6,profile-plain-monitoring,532184833,1843183167,1820901208,14407225

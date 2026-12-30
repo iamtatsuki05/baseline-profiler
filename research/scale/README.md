@@ -2,11 +2,11 @@
 
 [User guide](../../docs/performance.md)
 
-Full Python tracing cut the three CPU command times by 20–31% relative
-to the earlier tracer. The cost relative to unprofiled execution remained
-high. Comparing median times on two hosts, tracing added 0.85% for
-GPT-2 training and 9.49% for the combined command. One of six command
-pairs exceeded 10%. Inference and the single-host runs exceeded 10%.
+On one Linux host with two GPUs, the [latest CLI comparison](python.md#reusing-the-active-caller)
+measured 27.58% overhead for GPT-2 inference, 2.20% for training and
+13.40% for the full command. Only training met the 10% target.
+[Earlier comparisons](python.md) isolate the effect of changing the recorder
+and the Python event source.
 
 [CPU commands](#python-cpu-commands) · [Two GPUs](#distributed-gpu-commands) ·
 [TPU](#one-cloud-tpu) · [HTTP](#http-service) · [Memory](#recording-memory) ·
@@ -15,7 +15,8 @@ pairs exceeded 10%. Inference and the single-host runs exceeded 10%.
 
 ## Read the timings
 
-Each row of [repeat.csv](repeat.csv) gives one round in nanoseconds.
+Each row of [repeat.csv](repeat.csv) gives one round in nanoseconds
+for the earlier comparison of two Python recorders.
 The `order` column lists commands in execution order.
 
 | Label | Timing column | Invocation |
@@ -171,6 +172,10 @@ backward pass and optimizer step, and compared counts by file, line and
 name for all 31 definitions in the driver and GPT-2 module. Import and
 launcher counts can vary with scheduling. We do not assume that their
 totals are constant.
+
+The [Python trace comparison](python.md) repeats the one-host commands
+with the Rust recorder. It covers both event sources, call counts by
+thread, sensor timeouts and separate timing probes.
 
 ### Run the GPU workload
 
