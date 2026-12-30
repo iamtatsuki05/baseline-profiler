@@ -1,0 +1,221 @@
+{
+  "model": "distilbert/distilbert-base-cased-distilled-squad",
+  "revision": "564e9b582944a57a3e586bbb98fd6f0a4118db7f",
+  "dataset_sha256": "95aa6a52d5d6a735563366753ca50492a658031da74f301ac5238b03966972c9",
+  "evaluator_sha256": "c88b2ba8b2048a6ebdc9a661a921297d39c983e9fc6c424c05d6f285df4d45fe",
+  "python": "3.12.12",
+  "torch": "2.13.0",
+  "transformers": "5.25.0",
+  "questions": 10570,
+  "conditions": {
+    "all_fixed": {
+      "windows": 10822,
+      "actual_tokens": 1956801,
+      "padding_tokens": 2198847,
+      "exact_match": 79.64049195837275,
+      "f1": 87.02095850548538,
+      "input_hash": "63227d68860870258f3eaafc810f7abbd4852f039ae0e002b560d46d34f49d42",
+      "prediction_hash": "120d5419f5b9f707c4958ba98a91bd321e284c1281d12051c0e2bc7e93ac37f9",
+      "prefix_checks": 10822,
+      "replay_mismatches": 0
+    },
+    "all_dynamic": {
+      "windows": 10822,
+      "actual_tokens": 1956801,
+      "padding_tokens": 428275,
+      "exact_match": 79.64049195837275,
+      "f1": 87.02095850548538,
+      "input_hash": "63227d68860870258f3eaafc810f7abbd4852f039ae0e002b560d46d34f49d42",
+      "prediction_hash": "120d5419f5b9f707c4958ba98a91bd321e284c1281d12051c0e2bc7e93ac37f9",
+      "prefix_checks": 10822,
+      "replay_mismatches": 0
+    },
+    "first_fixed": {
+      "windows": 10570,
+      "actual_tokens": 1896641,
+      "padding_tokens": 2162239,
+      "exact_match": 79.47965941343425,
+      "f1": 86.83073176120517,
+      "input_hash": "22bd2345b9dc2865151292a876005ab5832133497297e3223324fe85cac0ab46",
+      "prediction_hash": "dc85ab3c326276566e9c2e48cb194c79f9b2a8d409ae87168bedc345e9cd3e33",
+      "prefix_checks": 10570,
+      "replay_mismatches": 0
+    },
+    "first_dynamic": {
+      "windows": 10570,
+      "actual_tokens": 1896641,
+      "padding_tokens": 393379,
+      "exact_match": 79.47965941343425,
+      "f1": 86.83073176120517,
+      "input_hash": "22bd2345b9dc2865151292a876005ab5832133497297e3223324fe85cac0ab46",
+      "prediction_hash": "dc85ab3c326276566e9c2e48cb194c79f9b2a8d409ae87168bedc345e9cd3e33",
+      "prefix_checks": 10570,
+      "replay_mismatches": 0
+    }
+  },
+  "fixed_examples": [
+    {
+      "number": 254,
+      "gold": [
+        [
+          1404,
+          1422
+        ],
+        [
+          1404,
+          1422
+        ],
+        [
+          1414,
+          1422
+        ]
+      ],
+      "windows": [
+        {
+          "start": 0,
+          "end": 1786,
+          "answer_start": 442,
+          "answer_end": 456,
+          "score": -7.600968360900879
+        },
+        {
+          "start": 1163,
+          "end": 2060,
+          "answer_start": 1404,
+          "answer_end": 1422,
+          "score": 12.436766147613525
+        }
+      ],
+      "full": {
+        "id": "56beb4e43aeaaa14008c9268",
+        "context_hash": "0a143121b5ccbe43e3f76b701c83857a27e153ddcc921d1eb5150a7384df0409",
+        "start": 1404,
+        "end": 1422,
+        "text_hash": "fe6831375eef617cb94512fc1d2092e2c7bed54f61c650771ab38f01904b6d0d"
+      },
+      "first": {
+        "id": "56beb4e43aeaaa14008c9268",
+        "context_hash": "0a143121b5ccbe43e3f76b701c83857a27e153ddcc921d1eb5150a7384df0409",
+        "start": 442,
+        "end": 456,
+        "text_hash": "d15e2129296ce9f5718efbe683444661dadb4ac8c00fa19d40c24720b1c37b60"
+      }
+    },
+    {
+      "number": 266,
+      "gold": [
+        [
+          179,
+          187
+        ],
+        [
+          179,
+          187
+        ],
+        [
+          184,
+          187
+        ]
+      ],
+      "windows": [
+        {
+          "start": 0,
+          "end": 1786,
+          "answer_start": 179,
+          "answer_end": 187,
+          "score": 0.42037978768348694
+        },
+        {
+          "start": 1163,
+          "end": 2060,
+          "answer_start": 1640,
+          "answer_end": 1653,
+          "score": 4.193008661270142
+        }
+      ],
+      "full": {
+        "id": "56d99b7bdc89441400fdb5c8",
+        "context_hash": "0a143121b5ccbe43e3f76b701c83857a27e153ddcc921d1eb5150a7384df0409",
+        "start": 1640,
+        "end": 1653,
+        "text_hash": "88b4c44a3b3ee9df9dd22c793f186fb19e4646049f32ab68510e67b65e1a6bd3"
+      },
+      "first": {
+        "id": "56d99b7bdc89441400fdb5c8",
+        "context_hash": "0a143121b5ccbe43e3f76b701c83857a27e153ddcc921d1eb5150a7384df0409",
+        "start": 179,
+        "end": 187,
+        "text_hash": "e125dc4b432c06a35e3f67dbb4b212033f5b228540b2a952288bc3445103145b"
+      }
+    }
+  ],
+  "full_to_first": {
+    "fixed": {
+      "transitions": {
+        "single": {
+          "both_correct": 8255,
+          "both_wrong": 2098,
+          "right_to_wrong": 0,
+          "wrong_to_right": 0
+        },
+        "multi_kept": {
+          "both_correct": 137,
+          "both_wrong": 35,
+          "right_to_wrong": 5,
+          "wrong_to_right": 9
+        },
+        "multi_lost": {
+          "both_correct": 0,
+          "both_wrong": 10,
+          "right_to_wrong": 21,
+          "wrong_to_right": 0
+        }
+      },
+      "flips_with_full_prediction_in_first": 10,
+      "position_changed": 55,
+      "answer_changed": 54,
+      "normalized_answer_changed": 54,
+      "first_score_differences": 0,
+      "first_replay_mismatches": 0
+    },
+    "dynamic": {
+      "transitions": {
+        "single": {
+          "both_correct": 8255,
+          "both_wrong": 2098,
+          "right_to_wrong": 0,
+          "wrong_to_right": 0
+        },
+        "multi_kept": {
+          "both_correct": 137,
+          "both_wrong": 35,
+          "right_to_wrong": 5,
+          "wrong_to_right": 9
+        },
+        "multi_lost": {
+          "both_correct": 0,
+          "both_wrong": 10,
+          "right_to_wrong": 21,
+          "wrong_to_right": 0
+        }
+      },
+      "flips_with_full_prediction_in_first": 10,
+      "position_changed": 55,
+      "answer_changed": 54,
+      "normalized_answer_changed": 54,
+      "first_score_differences": 812,
+      "first_replay_mismatches": 0
+    }
+  },
+  "middle_prefix": {
+    "checked": 35,
+    "position_mismatches": 0,
+    "exact_match_paths": {
+      "111": 18,
+      "000": 7,
+      "011": 7,
+      "010": 2,
+      "001": 1
+    }
+  }
+}
