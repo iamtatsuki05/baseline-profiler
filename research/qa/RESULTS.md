@@ -1,25 +1,75 @@
-# Pilot observations
+# What changed when the model read less text?
 
-Five randomized repetitions completed for each of four conditions on each of three separately reported datasets (60 measured runs). Execution completed without inference errors. A prior three-repeat exploratory attempt failed during aggregation because the baseline profile was removed before comparison; that bug was corrected before this final five-repeat run. Those failed/partial measurements are not in the final artifact.
+Keeping just the first window cost DistilBERT 17 correct answers across 10,570 SQuAD v1.1 development questions. The net count hides changes in both directions. **26 answers became wrong and 9 became correct.** For 14 of those 35 questions, the first window still contained an annotated answer.
 
-- Original SQuAD subset: 24/24 questions have a single window. All conditions give EM 83.33 and F1 86.34. Dynamic padding reduces padding from 5,273 to 2,561 tokens with identical unpadded model input and predictions. This small sample contains no natural multiwindow counterexample.
-- Four-paragraph reconstruction of the same 24 questions: full evaluation uses 59 windows; first-only uses 24. First-only loses all annotated answer spans for 10/24 questions and changes predicted offsets for 11/24 and raw answer text for 10/24. EM changes from 79.17 to 62.50 and F1 from 84.77 to 63.33. Reconstruction is a stress test, not an original SQuAD score.
-- Authored synthetic set: 2 questions, 4 full windows versus 2 first windows. First-only loses annotations for 1/2 and changes 1/2 predictions. EM/F1 changes from 100 to 50. The public demo contains actual model outputs and stage measurements on these two questions in a separate pre-study run.
-- Fixed versus dynamic padding preserves all input fingerprints and predictions within each window policy. Reconstructed full runs have exactly the same 2,437 padding tokens under both padding modes. Their timing differences therefore do not demonstrate a padding optimization. Shared-machine timing varies substantially; report all timings descriptively, without a speed-winner claim.
-- Independent linear replay agrees with the main candidate selector at all 1,370 checked prefixes across all conditions/repetitions. This is a recorded-candidate selection check, not an independent neural decoder or new inference. The actual first-window candidates agree in answer position with the full-run first-window candidates for all compared questions and conditions; no claim about bit-identical logits is made.
+[Run the study](README.md#reproduce-the-development-results) · [Development results](development.json) · [Try the two-question demo](https://iamtatsuki05.github.io/baseline-profiler/demo/?sample=qa)
 
-See `table.md` for five-repeat medians and ranges. `summary.json` provides input equality, prediction changes (summed across repetitions), per-repetition annotation losses, padding counts and replay denominators. `results.json` preserves all per-run measurements, hashes and predicted offsets. The 24-row `reconstruction-manifest.json` maps original and reconstructed offsets to article/paragraph indices without including passages.
+## Predictions on the original passages
 
-Final `results.json` SHA256: `53f6e2fb374ac72764feb258fe2ee69711e32a5c9ac38a9db822ace4fbaadbf7`.
+We ran each configuration once in file order. Full uses every window. First uses the first window of each question. Fixed padding extends each input to 384 tokens. Dynamic padding uses the longest input in its batch.
 
-These exploratory results do not complete the planned study. Missing work includes full validation-set inference, independent decoding, separate diagnostic measurement, tracing overhead and peak memory, fault injection, unseen reference failures, and third-party evaluation. No inferential confidence interval or acceptance verdict is reported.
+| Windows | Padding | Inputs | Unpadded tokens | Padding tokens | Exact match (%) | F1 (%) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Full | Fixed | 10,822 | 1,956,801 | 2,198,847 | 79.64 | 87.02 |
+| Full | Dynamic | 10,822 | 1,956,801 | 428,275 | 79.64 | 87.02 |
+| First | Fixed | 10,570 | 1,896,641 | 2,162,239 | 79.48 | 86.83 |
+| First | Dynamic | 10,570 | 1,896,641 | 393,379 | 79.48 | 86.83 |
 
-## Per-question audit
+Under Full, dynamic padding removed 80.5% of the padding tokens. Within each window policy, the unpadded input hashes, answer strings and offsets agreed across padding policies. Agreement on a prediction does not require identical scores. These passes check predictions and input counts. They do not establish a runtime improvement.
 
-Run `research/qa/.venv/bin/python research/qa/audit.py` after reproducing the pilot. This needs the evaluation's cached SQuAD and tokenizer. It reads the stored results and does not run the model. See `audit.json` for full counts.
+## Why the aggregate score hides changes
 
-In the reconstructed set, restricting inference to the first window removed every annotated occurrence for 10 of the 24 questions. Five of those answers changed from correct to wrong, four were already wrong and one remained correct through another occurrence of the same string. Of the 14 with an annotation still present, one answer became correct and 13 remained correct. Predicted offsets changed on 11 questions and raw answer strings changed on 10. These counts agree across both padding modes and all five repetitions. They describe the same 24 questions each time.
+An annotation is retained if one window contains an entire annotated answer span. Exact match compares the normalized prediction with the reference strings. The same string can occur at a different position.
 
-## Input coverage across the validation set
+| Input after switching from Full to First | Questions | Correct in both | Correct to wrong | Wrong to correct | Wrong in both |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Already one window | 10,353 | 8,255 | 0 | 0 | 2,098 |
+| Multiple windows, annotation retained | 186 | 137 | 5 | 9 | 35 |
+| Multiple windows, all annotations lost | 31 | 0 | 21 | 0 | 10 |
+| Total | 10,570 | 8,392 | 26 | 9 | 2,143 |
 
-With all windows available, at least one annotated answer fits inside a window for each of the 10,570 questions in both settings. In the original contexts, 217 questions use multiple windows (10,822 windows total). Keeping only the first window excludes every annotated occurrence for 31 questions (0.29%). After grouping consecutive paragraphs in blocks of up to four, 9,943 questions use multiple windows (28,216 windows total) and the same restriction excludes every annotation for 3,865 questions (36.57%). This tokenizer-only audit measures the availability of annotated spans. The model was evaluated on the pilot subset only. See [coverage.json](coverage.json) for counts and the pinned tokenizer revision.
+First removed 252 windows across 217 questions. It changed the predicted interval on 55 questions and the answer string on 54. The table counts each question once. Both padding policies gave the same counts.
+
+### A tie on two questions
+
+Questions 254 and 266 in file order share a passage and the same windows, `[0, 1786)` and `[1163, 2060)`. Both questions have an annotated answer fully inside the first window. We chose this pair after inspecting the results to show how two runs can each score one out of two.
+
+| Question | Full prediction | First prediction |
+| --- | --- | --- |
+| 254 | `[1404, 1422)` correct | `[442, 456)` wrong |
+| 266 | `[1640, 1653)` wrong | `[179, 187)` correct |
+
+Both winning spans from the second window also lie inside the first. Removing that window removes its candidate and score even when the text remains in view. See `fixed_examples` in [development.json](development.json) for the offsets and scores. Positions count Unicode code points, with the end excluded.
+
+## Replay checks
+
+- `replay_mismatches` compares two ways to rank recorded candidates. A linear scan and the main selector agreed on all 42,784 prefixes across the four passes. Only 504 prefixes contain more than one window.
+- `first_replay_mismatches` compares the saved first-window candidate under Full with a separate First inference. Their predicted intervals agreed on all 10,570 questions under each padding policy.
+
+In dynamic batches, 812 first-window scores differed between runs even though the selected intervals matched. Fixed batches produced no such differences.
+
+### What a comparison of the endpoints misses
+
+Exactly 35 questions required three windows. For each, we ran just its first two windows together as a new batch and independently scored all valid spans up to 30 tokens using a matrix of start and end logits. All 35 winning intervals matched the two-window replay from Full with fixed padding. This follow-up tests the intermediate choice. It does not time intermediate prefixes.
+
+| Correct after one, two and three windows | Questions |
+| --- | ---: |
+| Yes, yes, yes | 18 |
+| No, no, no | 7 |
+| No, yes, yes | 7 |
+| No, no, yes | 1 |
+| No, yes, no | 2 |
+
+On two questions the first and final answers were both wrong, yet the two-window answer was correct. That reversal is invisible when comparing only Full and First. These 35 three-window questions and the 35 changes in correctness reported above count different groups.
+
+## Separate timing pilot
+
+The [pilot table](table.md) reports medians and ranges over five repetitions of four configurations on each of three workloads. The 60 timed runs used a different software environment and shared CPU. Keep their times separate from the development predictions above and from the browser example.
+
+- **24 original passages.** All questions fit one window. Dynamic padding reduced padding from 5,273 to 2,561 tokens. Exact match stayed at 83.33% and F1 at 86.34%.
+- **24 reconstructed passages.** We joined up to four neighboring paragraphs for the same questions. First retained 24 of 59 windows. Of the ten questions that lost all annotated spans, five became wrong, four stayed wrong and one remained correct at another occurrence of the same string. One other answer became correct. Exact match fell from 79.17% to 62.50%. This stress test changes the original passages.
+- **Two authored questions.** First retained two of four windows and lost one correct answer. The [browser recording](demo.json) uses the same authored text in a separate run.
+
+The two selectors also agreed on all 1,370 pilot prefixes, including 370 longer than one window. The [audit](audit.json) checks repeated predictions against regenerated inputs. [Results](results.json), [summary](summary.json) and the [reconstruction manifest](reconstruction-manifest.json) preserve the historical evidence. An earlier three-repeat attempt failed during aggregation. It contributes no observations to these results.
+
+The [tokenizer audit](coverage.json) independently checks both sets of 10,570 inputs. Grouping paragraphs produced 28,216 windows. First removed every annotation on 3,865 reconstructed examples. Only the 24-question pilot has model predictions on reconstructed passages.
