@@ -32,6 +32,7 @@ Python と Rust の呼び出しを記録し、時間のかかった処理とソ�
 | [バッチ処理](https://iamtatsuki05.github.io/baseline-profiler/demo/) | `make_csv` を選び、強調された呼び出し元から関数の定義へ移動します。 |
 | [Web API](https://iamtatsuki05.github.io/baseline-profiler/demo/?sample=api) | **Scatter** で `args.compact` と `response_bytes` を選びます。返すデータの中身が同じでも、応答のサイズが変わることを確認できます。 |
 | [質問応答](https://iamtatsuki05.github.io/baseline-profiler/demo/?sample=qa) | **Run** で `all_fixed`、**Question** で `synthetic-late` を選び、**KEEP THE FIRST** の **3** を押します。保存済みの予測が「Mira Chen」に変わります。再推論は行いません。 |
+| [正誤の逆転](https://iamtatsuki05.github.io/baseline-profiler/demo/?sample=reversal) | **Replay** を押すと、入力窓が2つのときだけ正解します。年を取り違える例と、回答が長くなりすぎる例を切り替えられます。[データの出典](web/project/demo/squad/README.md) |
 | [Rust の非同期タスク](https://iamtatsuki05.github.io/baseline-profiler/demo/?sample=rust) | タスクの親子関係と poll 内外の時間を確認し、記録されたコードへ移動します。 |
 
 デモはブラウザだけで動きます。手元の記録をオフラインで見るには、[単体版ビューアー](https://iamtatsuki05.github.io/baseline-profiler/baseline-profiler.html)を HTML ファイルとして保存し、ブラウザで開きます。**Import** でサンプルを自分の記録に差し替えられます。

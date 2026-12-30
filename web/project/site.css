@@ -353,7 +353,7 @@ em {
 }
 .examples-row {
   display: grid;
-  grid-template-columns: 1fr 1fr 1fr 1.4fr 1fr;
+  grid-template-columns: 1fr 1fr 0.95fr 1.4fr 1fr 1.15fr;
   padding-block: 34px;
 }
 .examples h2 {
@@ -363,17 +363,17 @@ em {
   font-weight: 750;
   font-size: 17px;
   border-left: 1px solid #c6cfc5;
-  padding: 6px 0 6px 8%;
+  padding: 6px 0 6px 6%;
   letter-spacing: -0.03em;
 }
 .examples-row small {
   color: #69796d;
-  margin-right: 15px;
+  margin-right: 8px;
   font: 12px var(--mono);
 }
 .examples-row span {
   color: var(--green);
-  margin-left: 12px;
+  margin-left: 5px;
 }
 .guide,
 .walkthrough {
@@ -468,6 +468,15 @@ video {
   .bars button {
     font-size: 11px;
     padding-inline: 4px;
+  }
+}
+@media (881px <= width <= 1090px) {
+  .examples-row {
+    grid-template-columns: 1fr 1fr 1.5fr 1fr 1.15fr;
+    row-gap: 12px;
+  }
+  .examples h2 {
+    grid-column: 1 / -1;
   }
 }
 @media (max-width: 880px) {

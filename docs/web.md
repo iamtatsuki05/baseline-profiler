@@ -65,6 +65,16 @@ prof qa replay --input research/qa/demo.json --run all_fixed \
 
 This command runs from the repository root. The winner is window three. The span covers code points 3071 through 3079. Omit `--text` to return offsets without the answer string. The measured run covers two authored questions.
 
+### Replay a correct answer that disappears
+
+In [Answer reversals](https://iamtatsuki05.github.io/baseline-profiler/demo/?sample=reversal), select **Q4268 · Year**. Choose **2** and then **3** under **Windows kept**. The predicted year switches from 2003 to 2009. Both years were already in the second window.
+
+Select **Q4265 · Span** to see the other failure. The answer starts at the same character but grows from 9 to 94 characters. The longer span fails exact match.
+
+Use **Replay** or the arrow keys on the slider. Select a row to keep the windows through that row. The bars show the window spans and the white ticks mark their candidates. **Original passage** highlights the prediction and underlines reference spans. Copy the URL to share the current step.
+
+This public example loads [two licensed SQuAD excerpts](https://github.com/iamtatsuki05/baseline-profiler/tree/main/web/project/demo/squad). Each step ranks the saved scores. It does not run inference or estimate elapsed time.
+
 ## Store and share results
 
 Check for source bodies, paths, and sensitive input before sending data to the server.

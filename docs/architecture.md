@@ -66,4 +66,4 @@ The [roadmap](roadmap.md) keeps planned capture coverage and evaluation claims s
 
 ## License and data
 
-The software and authored example text use the MIT license. The separately downloaded SQuAD data and DistilBERT model are not bundled or relicensed. The evaluation directory includes fixed model identifiers, input digests, aggregate measurements and prediction offsets. The replay demo uses authored text.
+The code and authored QA example use the MIT license. The [answer reversal demo](https://iamtatsuki05.github.io/baseline-profiler/demo/?sample=reversal) loads two SQuAD v1.1 examples as a separate, on-demand asset under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The CLI, self-hosted viewer and offline file exclude those passages. See the [source and credits](https://github.com/iamtatsuki05/baseline-profiler/tree/main/web/project/demo/squad). The full dataset and model weights stay outside the distribution.

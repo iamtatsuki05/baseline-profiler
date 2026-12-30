@@ -15,7 +15,7 @@ The example, development-set predictions and timing pilot answer different quest
 Run from the repository root with Python 3.12 and uv. The lock file describes a macOS arm64 CPU environment. Other platforms may need different packages. The first model run downloads the public DistilBERT checkpoint, tokenizer and SQuAD data. Keep the cache and environment private.
 
 ```sh
-uv venv research/qa/.venv --python 3.12
+uv venv research/qa/.venv --python 3.12.12
 uv pip install --python research/qa/.venv/bin/python -r research/qa/environment.lock.txt
 research/qa/.venv/bin/python -m pytest research/qa -q
 ```
@@ -34,6 +34,21 @@ We used an Apple M1 Max, CPython 3.12.12, PyTorch 2.13.0 and Transformers 5.25.0
 The report omits times and benchmark text. Use the versions of [development.py](development.py), [evaluate.py](evaluate.py) and [audit.py](audit.py) from the same commit as the report.
 
 Check the software versions and input hashes before comparing predictions. The prediction hashes cover the ordered question identifiers, context hashes, answer positions and text hashes. Small differences in floating-point scores can occur even when the selected spans agree. The two cases in `fixed_examples` use one-based question numbers. They illustrate a pattern selected after the analysis.
+
+## Regenerate the two answer reversals
+
+[Open Q4268](https://iamtatsuki05.github.io/baseline-profiler/demo/?sample=reversal&question=4268&k=2) or [open Q4265](https://iamtatsuki05.github.io/baseline-profiler/demo/?sample=reversal&question=4265&k=2) at the correct intermediate answer. Switch to three windows. The first example changes the year. The second extends the answer beyond both reference spans.
+
+After the development run, use its environment and cached files. The exporter checks the dataset and model pins and runs just these two questions with all windows and fixed padding. Run from the repository root with a new output path.
+
+```sh
+research/qa/.venv/bin/python research/qa/export_reversals.py research/qa/.cache/dev-v1.1.json --output reversals-local.json
+diff -u web/project/demo/squad/examples.json reversals-local.json
+```
+
+Both examples have three windows. The Web demo ranks their saved scores with the same selector as the QA viewer. The exact-match labels come from the Python evaluator. The six candidates, intervals and scores in this export matched a separate full-set run on the recorded environment. No new timings appear in the replay.
+
+Only the public demo loads these [two excerpts under CC BY-SA 4.0](../../web/project/demo/squad/README.md). They are separate from the authored examples used by the local viewer.
 
 ## Reproduce the timing pilot
 
@@ -63,7 +78,7 @@ For every retained prefix, one implementation uses `max` over scored window cand
 
 Each full-set configuration has one prediction pass. The five-repeat timing pilot used a shared CPU. Neither experiment establishes which implementation runs fastest on another workload. Reconstructed inputs can contain ambiguous or repeated answers. A complete annotated span can remain available even when the model selects another answer.
 
-Intermediate prefixes in the browser have replayed predictions only. Use fresh measurements for latency. The code and authored demo text use the MIT license. The SQuAD passages and model weights have their own terms and are not redistributed here.
+Intermediate prefixes in the browser have replayed predictions only. Use fresh measurements for latency. The code and authored demo text use the MIT license. The two public SQuAD examples have [separate terms](../../web/project/demo/squad/README.md). The repo excludes the full dataset and model weights.
 
 ## Licensing correction and source provenance
 

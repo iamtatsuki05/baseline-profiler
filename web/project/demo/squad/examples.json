@@ -1,0 +1,103 @@
+{
+  "dataset_sha256": "95aa6a52d5d6a735563366753ca50492a658031da74f301ac5238b03966972c9",
+  "model": "distilbert/distilbert-base-cased-distilled-squad",
+  "revision": "564e9b582944a57a3e586bbb98fd6f0a4118db7f",
+  "license": "CC-BY-SA-4.0",
+  "source_url": "https://rajpurkar.github.io/SQuAD-explorer/dataset/dev-v1.1.json",
+  "article_title": "European_Union_law",
+  "attribution": "SQuAD v1.1: Pranav Rajpurkar, Jian Zhang, Konstantin Lopyrev, and Percy Liang; passages by Wikipedia contributors, European Union law. Two examples extracted unchanged, with model windows and exact-match labels added. https://creativecommons.org/licenses/by-sa/4.0/",
+  "examples": [
+    {
+      "id": "5726b718dd62a815002e8dc2",
+      "question": "In Schmidberger v Austria, the Court of Justice came to the conclusion that Austria didn't infringe upon article 34 by failing to ban a what?",
+      "context": "Free movement of goods within the European Union is achieved by a customs union, and the principle of non-discrimination. The EU manages imports from non-member states, duties between member states are prohibited, and imports circulate freely. In addition under the Treaty on the Functioning of the European Union article 34, ‘Quantitative restrictions on imports and all measures having equivalent effect shall be prohibited between Member States’. In Procureur du Roi v Dassonville the Court of Justice held that this rule meant all \"trading rules\" that are \"enacted by Member States\" which could hinder trade \"directly or indirectly, actually or potentially\" would be caught by article 34. This meant that a Belgian law requiring Scotch whisky imports to have a certificate of origin was unlikely to be lawful. It discriminated against parallel importers like Mr Dassonville, who could not get certificates from authorities in France, where they bought the Scotch. This \"wide test\", to determine what could potentially be an unlawful restriction on trade, applies equally to actions by quasi-government bodies, such as the former \"Buy Irish\" company that had government appointees. It also means states can be responsible for private actors. For instance, in Commission v France French farmer vigilantes were continually sabotaging shipments of Spanish strawberries, and even Belgian tomato imports. France was liable for these hindrances to trade because the authorities ‘manifestly and persistently abstained' from preventing the sabotage. Generally speaking, if a member state has laws or practices that directly discriminate against imports (or exports under TFEU article 35) then it must be justified under article 36. The justifications include public morality, policy or security, \"protection of health and life of humans, animals or plants\", \"national treasures\" of \"artistic, historic or archaeological value\" and \"industrial and commercial property.\" In addition, although not clearly listed, environmental protection can justify restrictions on trade as an overriding requirement derived from TFEU article 11. More generally, it has been increasingly acknowledged that fundamental human rights should take priority over all trade rules. So, in Schmidberger v Austria the Court of Justice held that Austria did not infringe article 34 by failing to ban a protest that blocked heavy traffic passing over the A13, Brenner Autobahn, en route to Italy. Although many companies, including Mr Schmidberger's German undertaking, were prevented from trading, the Court of Justice reasoned that freedom of association is one of the ‘fundamental pillars of a democratic society’, against which the free movement of goods had to be balanced, and was probably subordinate. If a member state does appeal to the article 36 justification, the measures it takes have to be applied proportionately. This means the rule must be pursue a legitimate aim and (1) be suitable to achieve the aim, (2) be necessary, so that a less restrictive measure could not achieve the same result, and (3) be reasonable in balancing the interests of free trade with interests in article 36.",
+      "gold": [
+        [
+          2366,
+          2402
+        ],
+        [
+          2366,
+          2375
+        ],
+        [
+          2366,
+          2375
+        ]
+      ],
+      "windows": [
+        {
+          "start": 0,
+          "end": 1730,
+          "answer_start": 453,
+          "answer_end": 483,
+          "score": -7.130678653717041,
+          "exact_match": false
+        },
+        {
+          "start": 1095,
+          "end": 2840,
+          "answer_start": 2366,
+          "answer_end": 2375,
+          "score": 15.385217666625977,
+          "exact_match": true
+        },
+        {
+          "start": 2229,
+          "end": 3167,
+          "answer_start": 2366,
+          "answer_end": 2460,
+          "score": 16.381709098815918,
+          "exact_match": false
+        }
+      ],
+      "number": 4265
+    },
+    {
+      "id": "5726b929f1498d1400e8e8ea",
+      "question": "Which year was the case Commission v Italy that dealt with cocoa products?",
+      "context": "Often rules apply to all goods neutrally, but may have a greater practical effect on imports than domestic products. For such \"indirect\" discriminatory (or \"indistinctly applicable\") measures the Court of Justice has developed more justifications: either those in article 36, or additional \"mandatory\" or \"overriding\" requirements such as consumer protection, improving labour standards, protecting the environment, press diversity, fairness in commerce, and more: the categories are not closed. In the most famous case Rewe-Zentral AG v Bundesmonopol für Branntwein, the Court of Justice found that a German law requiring all spirits and liqueurs (not just imported ones) to have a minimum alcohol content of 25 per cent was contrary to TFEU article 34, because it had a greater negative effect on imports. German liqueurs were over 25 per cent alcohol, but Cassis de Dijon, which Rewe-Zentrale AG wished to import from France, only had 15 to 20 per cent alcohol. The Court of Justice rejected the German government's arguments that the measure proportionately protected public health under TFEU article 36, because stronger beverages were available and adequate labelling would be enough for consumers to understand what they bought. This rule primarily applies to requirements about a product's content or packaging. In Walter Rau Lebensmittelwerke v De Smedt PVBA the Court of Justice found that a Belgian law requiring all margarine to be in cube shaped packages infringed article 34, and was not justified by the pursuit of consumer protection. The argument that Belgians would believe it was butter if it was not cube shaped was disproportionate: it would \"considerably exceed the requirements of the object in view\" and labelling would protect consumers \"just as effectively\". In a 2003 case, Commission v Italy Italian law required that cocoa products that included other vegetable fats could not be labelled as \"chocolate\". It had to be \"chocolate substitute\". All Italian chocolate was made from cocoa butter alone, but British, Danish and Irish manufacturers used other vegetable fats. They claimed the law infringed article 34. The Court of Justice held that a low content of vegetable fat did not justify a \"chocolate substitute\" label. This was derogatory in the consumers' eyes. A ‘neutral and objective statement’ was enough to protect consumers. If member states place considerable obstacles on the use of a product, this can also infringe article 34. So, in a 2009 case, Commission v Italy, the Court of Justice held that an Italian law prohibiting motorcycles or mopeds pulling trailers infringed article 34. Again, the law applied neutrally to everyone, but disproportionately affected importers, because Italian companies did not make trailers. This was not a product requirement, but the Court reasoned that the prohibition would deter people from buying it: it would have \"a considerable influence on the behaviour of consumers\" that \"affects the access of that product to the market\". It would require justification under article 36, or as a mandatory requirement.",
+      "gold": [
+        [
+          1790,
+          1794
+        ],
+        [
+          1790,
+          1794
+        ],
+        [
+          1790,
+          1794
+        ]
+      ],
+      "windows": [
+        {
+          "start": 0,
+          "end": 1676,
+          "answer_start": 520,
+          "answer_end": 566,
+          "score": -12.402167320251465,
+          "exact_match": false
+        },
+        {
+          "start": 1086,
+          "end": 2810,
+          "answer_start": 1790,
+          "answer_end": 1794,
+          "score": 21.368011474609375,
+          "exact_match": true
+        },
+        {
+          "start": 2219,
+          "end": 3089,
+          "answer_start": 2479,
+          "answer_end": 2483,
+          "score": 22.139229774475098,
+          "exact_match": false
+        }
+      ],
+      "number": 4268
+    }
+  ]
+}
