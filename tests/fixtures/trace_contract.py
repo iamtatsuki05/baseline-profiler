@@ -37,6 +37,14 @@ def cached(i):
     return leaf(i)
 
 
+def active_caller():
+    leaf(0)
+    if bp._active._native is not None:
+        # Invalidate the current frame's cached identity between call sites.
+        bp._active._native.clear_codes()
+    leaf(1)
+
+
 def workload():
     with bp.span("request"):
         assert list(generate()) == [1, 2]
@@ -46,10 +54,8 @@ def workload():
         it.close()
         caller_lines()
         assert cached(7) == cached(7) == 8
-        for n in range(83):
-            if n == 40 and bp._active._native is not None:
-                # An active caller can outlive its cached source information.
-                bp._active._native.clear_codes()
+        active_caller()
+        for n in range(2, 83):
             leaf(n)
         try:
             fail()
@@ -82,6 +88,11 @@ def capture(arch, limit):
     assert data.pop("collector") == expected
     counts = {f["name"]: f["recorded_count"] for f in data["summary"]["functions"]}
     assert counts["generate"] == 7 and counts["cached"] == 2
+    if data["dropped"] == 0:
+        caller = next(e for e in data["events"] if e["name"] == "active_caller")
+        children = [e for e in data["events"] if e["parent"] == caller["id"]]
+        assert [e["name"] for e in children] == ["leaf", "leaf"]
+        assert children[0]["line"] < children[1]["line"]
     assert counts["leaf"] == 87 + 3 + sum(range(1, 13)) and counts["request"] == 1
     assert data["summary"]["incomplete_calls"] == 0
     return data
