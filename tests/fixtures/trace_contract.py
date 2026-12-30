@@ -100,3 +100,42 @@ for cap in (1, 3, 8, 100, 20_000):
     reference = capture(None, cap)
     actual = capture(target, cap)
     assert actual == reference, (cap, actual["summary"], reference["summary"])
+
+
+def record_new_definitions():
+    import types
+
+    functions = [
+        types.FunctionType(leaf.__code__.replace(co_name=f"fn_{i}"), globals()) for i in range(4096)
+    ]
+    barrier = threading.Barrier(8)
+
+    def work(group):
+        barrier.wait(timeout=5)
+        for function in group:
+            function(0)
+
+    workers = [threading.Thread(target=work, args=(functions[i::8],)) for i in range(8)]
+    previous = sys.getswitchinterval()
+    bp.configure(
+        mode="trace", output="threads.json", max_events=3, no_source=True, _trace_arch=target
+    )
+    try:
+        sys.setswitchinterval(1e-6)
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join()
+    finally:
+        sys.setswitchinterval(previous)
+        summary = bp.finish()["profile"]["summary"]
+    seen = {
+        row["name"]: row["recorded_count"]
+        for row in summary["functions"]
+        if row["name"].startswith("fn_")
+    }
+    assert seen == {f"fn_{i}": 1 for i in range(len(functions))}
+    assert summary["incomplete_calls"] == 0
+
+
+record_new_definitions()

@@ -50,18 +50,24 @@ class Trace:
         return self.recorder.clock() - self.recorder.origin
 
     def lane(self):
-        thread = self.recorder._current_thread()
-        if thread.stack is None:
-            thread.stack = []
-            self.recorder.thread_count += 1
-        return thread.lane
+        with self.recorder.lock:
+            thread = self.recorder._current_thread()
+            if thread.stack is None:
+                thread.stack = []
+                self.recorder.thread_count += 1
+            return thread.lane
 
     def intern(self, key):
-        index = self.indices.get(key)
-        if index is None:
-            index = self.indices[key] = len(self.keys)
-            self.keys.append(key)
-        return index
+        # A GIL handoff between taking the length and appending the key
+        # must not assign the same ID to two different functions.
+        with self.recorder.lock:
+            if self.recorder.closed:
+                return 0
+            index = self.indices.get(key)
+            if index is None:
+                index = self.indices[key] = len(self.keys)
+                self.keys.append(key)
+            return index
 
     def resolve(self, code):
         path = self.recorder.path(code.co_filename)
