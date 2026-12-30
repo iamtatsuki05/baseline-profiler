@@ -81,6 +81,10 @@ standard input has no source snapshot.
 - The application should wait for its children. After the command exits, the
   launcher allows up to one second for registered children to finish saving.
   Detached services, forced kills and `os._exit` can leave gaps.
+- With [`multiprocessing.Pool`](https://docs.python.org/3/library/multiprocessing.html#multiprocessing.pool.Pool),
+  `map()` can return before workers save their recordings. Call `pool.close()`
+  and then `pool.join()` after the last task, inside the `with` block.
+  Leaving the block without waiting can terminate workers during shutdown.
 - A nonzero command exit is preserved. If the command succeeds but no process
   records, or registered captures are incomplete, `prof` reports the problem
   and exits nonzero. Completed records remain available.

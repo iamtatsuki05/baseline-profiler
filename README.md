@@ -8,7 +8,7 @@
   <a href="https://iamtatsuki05.github.io/baseline-profiler/demo/"><strong>Try the demo</strong></a> ·
   <a href="https://iamtatsuki05.github.io/baseline-profiler/">Project</a> ·
   <a href="https://iamtatsuki05.github.io/baseline-profiler/docs/">Docs</a> ·
-  <a href="https://iamtatsuki05.github.io/baseline-profiler/demo.mp4">Video</a> ·
+  <a href="https://iamtatsuki05.github.io/baseline-profiler/#watch">Video</a> ·
   <a href="docs/release-notes.md">Release notes</a> ·
   <a href="README.ja.md">日本語</a>
 </p>
@@ -31,10 +31,10 @@ Record Python and Rust calls, find time-consuming work, and inspect its source. 
 | --- | --- |
 | [Batch job](https://iamtatsuki05.github.io/baseline-profiler/demo/) | Select `make_csv` and follow the highlighted call to its definition. |
 | [Web API](https://iamtatsuki05.github.io/baseline-profiler/demo/?sample=api) | Choose **Scatter** and plot `args.compact` against `response_bytes`. The two runs return the same decoded records. |
-| [Question answering](https://iamtatsuki05.github.io/baseline-profiler/demo/?sample=qa) | Restore the third window. The saved prediction changes to “Mira Chen” without rerunning the model. |
+| [Question answering](https://iamtatsuki05.github.io/baseline-profiler/demo/?sample=qa) | Choose `all_fixed` in **Run** and `synthetic-late` in **Question**, then press **3** under **KEEP THE FIRST**. The saved prediction changes to "Mira Chen" without rerunning the model. |
 | [Rust tasks](https://iamtatsuki05.github.io/baseline-profiler/demo/?sample=rust) | Inspect nested futures, time inside and outside polls, and jump to the recorded source. |
 
-The examples run in your browser. [Download the standalone viewer](https://iamtatsuki05.github.io/baseline-profiler/baseline-profiler.html) to inspect your own files offline. Save the HTML file, open it locally, then choose **Import**.
+The examples run in your browser. [Download the standalone viewer](https://iamtatsuki05.github.io/baseline-profiler/baseline-profiler.html) to inspect your own files offline. Save the HTML file, open it locally, then select **Import** to replace the bundled example with your recordings.
 
 ## Start locally
 
@@ -67,8 +67,10 @@ prof --trace run --output api.json -- uvicorn app:app --workers 2
 prof run --output batch.json -- uv run batch.py
 ```
 
-Open a recording with `prof view --input api.json`. Each observed Python
-process has its own timeline. See [Python commands and workers](docs/capture.md#capture-a-python-command)
+Stop a server gracefully so its workers can save. Open the recording with
+`prof view --input api.json` and select each process in **Run** under **Profile**.
+Each recording has its own clock. Isolated interpreters and detached or forcibly
+stopped workers can escape capture. See [Python commands and workers](docs/capture.md#capture-a-python-command)
 for subprocess coverage, source privacy and output options.
 See [performance measurements](docs/performance.md) for tracing costs and
 tests with concurrent workers and multiple GPUs.
@@ -77,10 +79,12 @@ tests with concurrent workers and multiple GPUs.
 
 ```sh
 prof python --no-source --output sample.json app.py
+prof hotspots --input sample.json --json
 prof --trace python --include-dependencies --output trace.json app.py
+prof view --input trace.json
 ```
 
-- **Sample** for a stack overview. Long native calls holding the Python interpreter lock can go unobserved.
+- **Sample** to find frequently observed frames, then **trace** a repeat run to inspect call intervals and source. Sample counts are not call counts or measured function durations. Long native calls holding the Python interpreter lock can go unobserved.
 - **Trace** for Python call intervals. Use unprofiled runs to compare speed.
 - **Mark one operation** with the Python SDK. Run the example below under `prof python` or with an installed wheel.
 
@@ -123,4 +127,4 @@ Sign in to [localhost](http://127.0.0.1:8787/) with the workspace admin key. Org
 
 Expiring links expose selected fields. They exclude profiles and source code. Anyone with the link can read the snapshot until it expires or you revoke it.
 
-[Integrations](docs/integrations.md) · [QA pilot results](research/qa/RESULTS.md) · [Architecture](docs/architecture.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE)
+[Integrations](docs/integrations.md) · [QA results](research/qa/RESULTS.md) · [Architecture](docs/architecture.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE)

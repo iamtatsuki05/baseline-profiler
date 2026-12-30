@@ -44,6 +44,33 @@ prof calls --input run.json --json
 
 [Inspect calls](inspect.md) · [Compare with an agent](agent.md) · [Python coverage](capture.md) · [Integrations](integrations.md)
 
+## Sample your own workload, then trace it
+
+Start with stack samples to find frequently observed frames. Replace `app.py` with your script.
+
+```sh
+prof python --output sample.json app.py
+prof hotspots --input sample.json --json
+prof --trace python --output trace.json app.py
+prof view --input trace.json
+```
+
+In **Profile**, select a function in **Hotspots** to see its definition. Open **Calls** and search for its name to inspect individual calls. Samples count observations, not calls or measured durations. Long native calls holding the Python interpreter lock can go unobserved. See [capture limits](capture.md).
+
+## Record a command and its workers
+
+Use the application's environment and put its command after `--`. For example, with Uvicorn installed and an `app:app` application:
+
+```sh
+prof --trace run --output api.json -- uvicorn app:app --workers 2
+```
+
+Stop the server gracefully, then open `api.json` with `prof view --input api.json`. Select **Profile** and choose a process in **Run**. Each recording has its own clock. Isolated interpreters and detached or forcibly stopped workers can escape capture. See [Python commands and workers](capture.md#capture-a-python-command) for coverage and per-process output files.
+
+## Open files offline
+
+Save the [standalone viewer](https://iamtatsuki05.github.io/baseline-profiler/baseline-profiler.html) as an HTML file and open it locally. The viewer opens with the QA example. Select **Import** and choose one or more recordings to replace the example. The files stay in your browser.
+
 ## Start a local server
 
 The remaining steps are optional. Use a workspace to compare multiple runs.
@@ -58,11 +85,11 @@ Leave the server running and open the [recorded demo](http://127.0.0.1:8787/?dem
 
 The demo opens four runs from `research/qa/demo.json`. Select `all_fixed` and `first_fixed`, then **Compare selected** to see how input window counts and metrics differ.
 
-Open `synthetic-late` under **QA**. The annotated answer is outside the first window. Changing the window count replays saved scores without running the model. Unmeasured prefixes have no measured latency. See [dashboard controls](web.md).
+For this question-answering example, select **QA**, choose `all_fixed` in **Run**, and choose `synthetic-late` in **Question**. Press **3** under **KEEP THE FIRST** to restore the window containing the annotated answer. The prediction changes to "Mira Chen" using saved scores without running the model. Run metrics stay fixed, and unmeasured prefixes have no measured latency. See [dashboard controls](web.md#compare-recorded-answers).
 
 ## Load your own metrics
 
-Save this example as `my-run.json` and choose **Import**. Replace the illustrative values with your measurements.
+Save this example as `my-run.json`. Choose **Local files**, then **Choose files**. If a recording is already open, use **Import**. Replace the illustrative values with your measurements.
 
 ```json
 {

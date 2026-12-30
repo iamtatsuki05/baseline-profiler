@@ -8,7 +8,7 @@
   <a href="https://iamtatsuki05.github.io/baseline-profiler/demo/"><strong>デモを試す</strong></a> ·
   <a href="https://iamtatsuki05.github.io/baseline-profiler/">プロジェクト</a> ·
   <a href="https://iamtatsuki05.github.io/baseline-profiler/docs/quickstart.ja.html">クイックスタート</a> ·
-  <a href="https://iamtatsuki05.github.io/baseline-profiler/demo.mp4">動画</a> ·
+  <a href="https://iamtatsuki05.github.io/baseline-profiler/#watch">動画</a> ·
   <a href="docs/release-notes.md">リリースノート（英語）</a> ·
   <a href="README.md">English</a>
 </p>
@@ -31,10 +31,10 @@ Python と Rust の呼び出しを記録し、時間のかかった処理とソ�
 | --- | --- |
 | [バッチ処理](https://iamtatsuki05.github.io/baseline-profiler/demo/) | `make_csv` を選び、強調された呼び出し元から関数の定義へ移動します。 |
 | [Web API](https://iamtatsuki05.github.io/baseline-profiler/demo/?sample=api) | **Scatter** で `args.compact` と `response_bytes` を選びます。返すデータの中身が同じでも、応答のサイズが変わることを確認できます。 |
-| [質問応答](https://iamtatsuki05.github.io/baseline-profiler/demo/?sample=qa) | 読み込む範囲を3区間に広げると、答えが「Mira Chen」に変わります。記録済みのスコアを使うので、再推論は不要です。 |
+| [質問応答](https://iamtatsuki05.github.io/baseline-profiler/demo/?sample=qa) | **Run** で `all_fixed`、**Question** で `synthetic-late` を選び、**KEEP THE FIRST** の **3** を押します。保存済みの予測が「Mira Chen」に変わります。再推論は行いません。 |
 | [Rust の非同期タスク](https://iamtatsuki05.github.io/baseline-profiler/demo/?sample=rust) | タスクの親子関係と poll 内外の時間を確認し、記録されたコードへ移動します。 |
 
-デモはブラウザだけで動きます。手元の記録をオフラインで見るには、[単体版ビューアー](https://iamtatsuki05.github.io/baseline-profiler/baseline-profiler.html)を HTML ファイルとして保存し、ブラウザで開いて **Import** を選んでください。
+デモはブラウザだけで動きます。手元の記録をオフラインで見るには、[単体版ビューアー](https://iamtatsuki05.github.io/baseline-profiler/baseline-profiler.html)を HTML ファイルとして保存し、ブラウザで開きます。**Import** でサンプルを自分の記録に差し替えられます。
 
 ## 手元で使う
 
@@ -66,7 +66,9 @@ prof --trace run --output api.json -- uvicorn app:app --workers 2
 prof run --output batch.json -- uv run batch.py
 ```
 
-`prof view --input api.json` で記録を開き、Pythonプロセスごとのタイムラインを確認できます。
+サーバーは通常の終了手順で停止し、ワーカーが記録を保存できるようにします。
+`prof view --input api.json` で記録を開き、**Profile** の **Run** でプロセスを選びます。
+記録ごとに独立した時計を使います。隔離モードのインタープリタや、切り離された子プロセス、強制終了したワーカーは計測できないことがあります。
 子プロセスの計測範囲、ソースの扱い、保存形式は[コマンドとワーカーの計測（英語）](docs/capture.md#capture-a-python-command)を参照してください。
 トレースの負荷や、複数ワーカー・複数GPUでの検証結果は[性能測定（英語）](docs/performance.md)にまとめています。
 
@@ -74,10 +76,12 @@ prof run --output batch.json -- uv run batch.py
 
 ```sh
 prof python --no-source --output sample.json app.py
+prof hotspots --input sample.json --json
 prof --trace python --include-dependencies --output trace.json app.py
+prof view --input trace.json
 ```
 
-- **全体の傾向**を調べるにはサンプリングを使います。Python のインタープリタロックを長く保持するネイティブ処理は観測できないことがあります。
+- **全体の傾向**を調べるにはサンプリングで観測頻度の高いフレームを探し、再実行時のトレースで呼び出し区間とソースを確認します。観測回数は呼び出し回数や関数の実測時間とは異なります。Python のインタープリタロックを長く保持するネイティブ処理は観測できないことがあります。
 - **関数ごとの時間**を調べるには `--trace` を付けます。速度の比較は別途、計測を外して行います。
 - **特定の処理**を測るには、次の例のように Python SDK を使います。`prof python` で起動するか、wheel を導入した環境で実行します。
 
@@ -120,4 +124,4 @@ prof serve --data-dir .prof
 
 期限付きリンクで共有するのは選んだ項目だけです。プロファイルやソースコードは含まれません。期限が切れるかリンクを無効にするまで、リンクを知っている人は誰でも閲覧できます。
 
-[外部連携（英語）](docs/integrations.md) · [質問応答の予備実験（英語）](research/qa/RESULTS.md) · [設計（英語）](docs/architecture.md) · [開発手順（英語）](CONTRIBUTING.md) · [MIT](LICENSE)
+[外部連携（英語）](docs/integrations.md) · [質問応答の実験結果（英語）](research/qa/RESULTS.md) · [設計（英語）](docs/architecture.md) · [開発手順（英語）](CONTRIBUTING.md) · [MIT](LICENSE)

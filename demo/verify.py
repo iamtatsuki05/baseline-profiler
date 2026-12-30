@@ -3,13 +3,24 @@
 import argparse
 import json
 import subprocess
+from array import array
 from pathlib import Path
 
 
 def verify(path, silent_take):
     meta = json.loads(
         subprocess.check_output(
-            ["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", path]
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_streams",
+                "-show_format",
+                "-show_chapters",
+                "-of",
+                "json",
+                path,
+            ]
         )
     )
     videos = [s for s in meta["streams"] if s["codec_type"] == "video"]
@@ -49,16 +60,35 @@ def verify(path, silent_take):
                 "-",
             ]
         )
-        if not any(pcm):
-            raise ValueError("The narration is silent")
-        captions = subprocess.check_output(
-            ["ffmpeg", "-v", "error", "-i", path, "-map", "0:s:0", "-f", "webvtt", "-"], text=True
-        )
-        if (
-            "-->" not in captions
-            or captions.strip() != path.with_suffix(".vtt").read_text().strip()
-        ):
-            raise ValueError("Web captions must match the embedded English subtitles")
+        if not meta["chapters"]:
+            raise ValueError("The public demo needs chapter markers")
+        samples = array("h", pcm)
+        for chapter in meta["chapters"]:
+            start = round(float(chapter["start_time"]) * 16000)
+            end = round(float(chapter["end_time"]) * 16000)
+            if max(map(abs, samples[start:end]), default=0) < 328:  # -40 dBFS
+                raise ValueError(f"Silent or quiet chapter at {chapter['start_time']} s")
+        for lang, suffix in (("eng", ".vtt"), ("jpn", ".ja.vtt")):
+            captions = subprocess.check_output(
+                [
+                    "ffmpeg",
+                    "-v",
+                    "error",
+                    "-i",
+                    path,
+                    "-map",
+                    f"0:s:m:language:{lang}",
+                    "-f",
+                    "webvtt",
+                    "-",
+                ],
+                text=True,
+            )
+            if (
+                "-->" not in captions
+                or captions.strip() != path.with_suffix(suffix).read_text().strip()
+            ):
+                raise ValueError(f"Web captions must match the embedded {lang} subtitles")
     return {
         "file": path.name,
         "duration_seconds": duration,

@@ -51,6 +51,20 @@ try {
     if (res.status() >= 400) errors.push(res.status() + ' ' + res.url())
   })
   await page.goto(base)
+  const tracks = page.locator('video track[kind="captions"]')
+  const languages = await tracks.evaluateAll((elements) =>
+    elements.map((el) => {
+      const { track } = el as HTMLTrackElement
+      track.mode = 'hidden'
+      return track.language
+    }),
+  )
+  assert.deepEqual(languages, ['en', 'ja'])
+  await page.waitForFunction(() =>
+    Array.from(document.querySelectorAll<HTMLTrackElement>('video track')).every(
+      (el) => (el.track.cues?.length ?? 0) > 0,
+    ),
+  )
   const call = page.getByRole('button', { name: /^compress ·/ })
   await call.waitFor()
   if (process.argv.includes('--preview')) {

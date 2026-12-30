@@ -5,8 +5,10 @@ Build the web assets and Rust executable with the [quickstart](quickstart.md), t
 ## Open a local file
 
 1. Choose **Local files**.
-2. Select one or more Run JSON files.
+2. Select **Choose files** and open one or more Run JSON files.
 3. Choose **Profile** or **System**, then select a run from the **Run** menu.
+
+After loading files, use **Import** to replace the current file set. The [standalone viewer](https://iamtatsuki05.github.io/baseline-profiler/baseline-profiler.html) opens the QA example offline. Select **Import** there to open your own recordings.
 
 The browser reads the files locally. To serve one file on an ephemeral port, run `prof view --input trace.json` and open the private URL printed by the CLI. Anyone who can reach that process and has that URL can read the file. Close the process with Ctrl+C.
 
@@ -51,10 +53,10 @@ Switch between **Profile** and **System** to keep the current call and zoom. Sel
 ## Compare recorded answers
 
 1. Choose **Demo**, then select **QA**.
-2. Choose the question about the observatory.
-3. Increase the retained window count from one to three.
+2. Choose `all_fixed` in **Run** and `synthetic-late` in **Question**.
+3. Press **3** under **KEEP THE FIRST**, or move the **Retained window count** slider to three.
 
-The answer changes when the viewer ranks the saved candidates. The run metrics stay fixed. Replay the same example from the CLI.
+The prediction changes to "Mira Chen" when the viewer ranks the saved candidates. The model does not run again, and the run metrics stay fixed. Unmeasured prefixes have no measured latency. Replay the same example from the CLI.
 
 ```sh
 prof qa replay --input research/qa/demo.json --run all_fixed \
