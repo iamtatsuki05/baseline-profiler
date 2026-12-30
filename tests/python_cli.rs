@@ -541,6 +541,26 @@ fn terminal_input_and_interrupts_reach_the_command_once() {
     success(&output(command));
 }
 
+#[cfg(unix)]
+#[test]
+fn forked_child_starts_while_another_thread_owns_recorder_locks() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("work.py"),
+        include_str!("fixtures/python_cli/locked_fork.py"),
+    )
+    .unwrap();
+    let result = output(prof(
+        dir.path(),
+        &["--trace", "run", "--no-system", "--", python(), "work.py"],
+    ));
+    success(&result);
+    let runs = records(&dir.path().join("prof-run.json"));
+    assert_eq!(runs.len(), 2);
+    assert!(!has_event(&runs[0], "child_work"));
+    assert!(has_event(&runs[1], "child_work"));
+}
+
 #[cfg(python_trace)]
 #[test]
 fn embedded_trace_matches_python_counts_times_locations_and_compaction() {

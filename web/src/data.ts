@@ -202,7 +202,9 @@ const profile = z
         (!spans &&
           !(
             (p.mode === 'trace' &&
-              ['rust-llvm', 'python-sys.setprofile'].includes(p.collector ?? '')) ||
+              ['rust-llvm', 'python-sys.setprofile', 'python-sys.monitoring'].includes(
+                p.collector ?? '',
+              )) ||
             (p.mode === 'spans' &&
               ['python-explicit-spans', 'rust-instrumented', 'rust-explicit-spans'].includes(
                 p.collector ?? '',

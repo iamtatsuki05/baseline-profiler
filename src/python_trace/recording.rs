@@ -82,6 +82,7 @@ impl Recording {
         false
     }
 
+    #[inline(always)]
     pub fn enter(&mut self, call: Call, now: u64, suppress: usize) -> u64 {
         let id = self.calls;
         self.calls += 1;
@@ -124,6 +125,7 @@ impl Recording {
         id
     }
 
+    #[inline(always)]
     pub fn returning(&self, frame: usize) -> Option<u64> {
         self.thread
             .stack
@@ -133,6 +135,7 @@ impl Recording {
             .map(|f| f.id)
     }
 
+    #[inline(always)]
     pub fn end(&mut self, id: u64, now: u64) {
         let owner = if self.thread.stack.last().is_some_and(|e| e.id == id) {
             &mut self.thread

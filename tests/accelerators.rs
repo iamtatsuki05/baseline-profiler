@@ -7,18 +7,26 @@ fn embedded_collectors_emit_device_series_inside_the_capture_window() {
     fs::write(
         dir.path().join("sensors.py"),
         r#"import sys
+import threading
 from types import SimpleNamespace
 
+polled = threading.Event()
+def tensor_bytes():
+    polled.set()
+    return 512
+
 if sys.argv[1] == "mps":
-    mps = SimpleNamespace(is_available=lambda: True, current_allocated_memory=lambda: 512)
+    mps = SimpleNamespace(is_available=lambda: True, current_allocated_memory=tensor_bytes)
     sys.modules["torch"] = SimpleNamespace(mps=mps)
 else:
     from baseline_profiler import _tpu
     _tpu._has_device = lambda: True
     def get_metric(key):
+        polled.set()
         return SimpleNamespace(data=lambda: ["0", "8.25"] if key == "duty_cycle_pct" else [])
     sys.modules["libtpu.sdk"] = SimpleNamespace(tpumonitoring=SimpleNamespace(get_metric=get_metric))
     sys.modules["libtpu"] = SimpleNamespace()
+assert polled.wait(5)
 "#,
     )
     .unwrap();
@@ -53,6 +61,13 @@ else:
         assert_eq!(record["status"], "completed");
         assert!(record["metrics"].get(label).is_none());
         let profile = &record["profile"];
+        assert!(
+            profile["summary"]["functions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|f| f["name"] != "tensor_bytes" && f["name"] != "get_metric")
+        );
         let series = profile["series"]
             .as_array()
             .unwrap()

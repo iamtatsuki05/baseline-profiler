@@ -60,6 +60,21 @@ def _source_location(row, file_key="file", line_key="line"):
     return row
 
 
+def _relative_label(path, base):
+    # Imports check several roots per file. Compare resolved components once
+    # without building intermediate paths or exceptions for unrelated roots.
+    if os.name == "posix":
+        parts = path.parts
+        root = base.parts
+        if parts[: len(root)] != root:
+            return None
+        return "/".join(parts[len(root) :]) or "."
+    try:
+        return path.relative_to(base).as_posix()
+    except ValueError:
+        return None
+
+
 def _supports_native_trace(arch):
     if (
         not arch
@@ -233,36 +248,33 @@ class Recorder:
             return filename if filename == self._inline else None
         result = None
         path = Path(filename).resolve()
-        if not str(path).startswith(_INTERNAL + os.sep):
-            installed = False
+        if str(path).startswith(_INTERNAL + os.sep):
+            # Native tracing already caches these exclusions by code object.
+            # Its fork callbacks must not need a lock held by a different thread.
+            if self._native is not None:
+                return None
+        else:
             for base, prefix, standard in self._dependency_roots:
-                try:
-                    relative = path.relative_to(base)
-                except ValueError:
+                relative = _relative_label(path, base)
+                if relative is None:
                     continue
-                installed = True
                 if not standard or self.include_dependencies:
-                    result = "@deps/" + prefix + relative.as_posix()
+                    result = "@deps/" + prefix + relative
                 break
-            if not installed:
-                try:
-                    result = path.relative_to(self.root).as_posix()
-                except ValueError:
-                    if self.include_dependencies or self._capture_dependencies:
-                        # Dependency labels contain no machine-specific prefixes.
-                        for entry in sys.path:
-                            if not entry:
-                                continue
-                            base = self._import_roots.get(entry)
-                            if base is None:
-                                base = Path(entry).resolve()
-                                self._import_roots[entry] = base
-                            try:
-                                relative = path.relative_to(base)
-                                result = "@deps/" + relative.as_posix()
-                                break
-                            except ValueError:
-                                continue
+            else:
+                result = _relative_label(path, self.root)
+                if result is None and (self.include_dependencies or self._capture_dependencies):
+                    for entry in sys.path:
+                        if not entry:
+                            continue
+                        base = self._import_roots.get(entry)
+                        if base is None:
+                            base = Path(entry).resolve()
+                            self._import_roots[entry] = base
+                        relative = _relative_label(path, base)
+                        if relative is not None:
+                            result = "@deps/" + relative
+                            break
         # A wrapped call can look up a path outside the trace callback's lock.
         with self.lock:
             if self.closed:
@@ -439,6 +451,10 @@ class Recorder:
         if duration > children:
             stat[2] += duration - children
 
+    @property
+    def _monitoring(self):
+        return self._native is not None and self._native.monitoring
+
     def start(self):
         if self.mode == "trace":
             self.previous = sys.getprofile()
@@ -459,11 +475,17 @@ class Recorder:
         if self.accelerator is not None:
             self.accelerator.start()
         if self.mode == "trace":
-            if self._native is None:
-                sys.setprofile(self.trace)
-            else:
-                self._native.install()
-            threading.setprofile(self.trace)
+            try:
+                if self._native is None:
+                    sys.setprofile(self.trace)
+                else:
+                    self._native.install()
+                if not self._monitoring:
+                    threading.setprofile(self.trace)
+            except BaseException:
+                if self.accelerator is not None:
+                    self.accelerator.close()
+                raise
         elif self.mode == "sample":
             self.worker = threading.Thread(target=self.sample, name="baseline-sampler", daemon=True)
             self.worker.start()
@@ -579,7 +601,7 @@ class Recorder:
             if self._native is not None:
                 self._native.stop()
             ended = self.clock() - self.origin
-        if self.mode == "trace":
+        if self.mode == "trace" and not self._monitoring:
             if sys.getprofile() == self.trace:
                 sys.setprofile(self.previous)
             thread_profile = (
@@ -637,7 +659,9 @@ class Recorder:
             "series": list(self.series.values()) + accelerator_series,
             "dropped": 0,
             "source_omissions": omitted,
-            "collector": "python-sys.setprofile"
+            "collector": "python-sys.monitoring"
+            if self._monitoring
+            else "python-sys.setprofile"
             if self.mode == "trace"
             else "python-current-frames"
             if self.mode == "sample"
@@ -778,7 +802,7 @@ def profile(function):
             return function(*args, **kwargs)
         tracing = (
             recorder.mode == "trace"
-            and sys.getprofile() == recorder.trace
+            and (recorder._monitoring or sys.getprofile() == recorder.trace)
             and recorder.path(code.co_filename) is not None
         )
         if tracing and not native_wrapper:

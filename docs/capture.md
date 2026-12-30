@@ -200,25 +200,33 @@ Use `--trace` to count calls. See the [HTTP test](performance.md#short-api-reque
 
 ### Tracing
 
-`--trace` uses Python profile events for calls and returns, including threads
-started after capture begins. It rejects a pre-existing profile hook.
-It does not instrument C/native function interiors. Generator and coroutine
-resume/yield segments appear as separate intervals. Trace time includes profiling
-overhead and is not an unbiased performance comparison. An application replacing
-the profile hook interrupts collection. Integration with existing third-party profilers is unsupported.
+`--trace` times each selected Python call. Each generator or coroutine
+resume starts a new interval. A yield, return or exception that leaves
+the frame ends it. Native code runs inside its Python caller's interval.
+Compare [unprofiled runs](performance.md) to measure a speedup.
 
 The CLI uses a Rust recorder on 64-bit CPython 3.11–3.15 with the standard
 GIL build on Linux (glibc) and macOS. The interpreter and CLI must have
-matching x86-64 or Arm64 architectures. The recorder installs the
-[CPython profile hook](https://docs.python.org/3.12/c-api/init.html#c.PyEval_SetProfile)
-in the launching thread. New threads use the same recorder through
-`threading.setprofile`.
+matching x86-64 or Arm64 architectures. Check `profile.collector` in the
+recording to identify the event source.
 
-The standalone SDK, other platforms, free-threaded and trace-reference
-builds use the Python recorder. On Linux a `noexec` temporary filesystem
-also selects the Python recorder before startup. Both record the same
-calls, locations and timing fields. Neither switches to sampling.
-If the selected recorder fails to load, capture fails.
+| Recorder | Event source | Thread coverage |
+| --- | --- | --- |
+| CLI with Rust, CPython 3.12–3.15 | `python-sys.monitoring` | Existing and new threads in the interpreter, excluding the profiler's device sampler |
+| CLI with Rust, CPython 3.11 | `python-sys.setprofile` | Launching thread and new `threading` workers |
+| Python recorder | `python-sys.setprofile` | Launching thread and new `threading` workers |
+
+[Monitoring](https://docs.python.org/3.12/library/sys.monitoring.html)
+reserves `sys.monitoring.PROFILER_ID` and leaves `sys.getprofile()` unchanged.
+Capture fails if that ID is busy. Both event sources reject a pre-existing
+profile hook. Leave the registration in place until recording ends.
+If the recorder detects replaced callbacks or a changed event mask at
+shutdown, it reports the conflict and refuses to save an incomplete trace.
+
+The standalone SDK, other platforms, free-threaded builds, trace-reference
+builds and Linux systems with a `noexec` temporary directory use the
+Python recorder. Its [profile hook](https://docs.python.org/3.12/c-api/init.html#c.PyEval_SetProfile)
+also records individual calls. A load failure stops capture.
 
 ### Recording size
 

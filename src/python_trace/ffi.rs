@@ -38,6 +38,7 @@ unsafe extern "C" {
     pub fn PyFrame_GetLineNumber(frame: Object) -> c_int;
     pub fn PyObject_RichCompareBool(left: Object, right: Object, op: c_int) -> c_int;
     pub fn PyEval_GetFrame() -> Object;
+    pub fn PyThread_get_thread_ident() -> std::ffi::c_ulong;
     pub fn Py_IncRef(value: Object);
     fn Py_DecRef(value: Object);
     fn PyThreadState_Get() -> Object;
