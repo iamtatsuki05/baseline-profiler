@@ -1,164 +1,175 @@
 WEBVTT
 
-00:00.375 --> 00:02.920
-Two runs answer the same two questions.
+00:00.375 --> 00:01.955
+One window, wrong.
 
-00:03.175 --> 00:04.520
-One finishes sooner.
+00:01.975 --> 00:04.040
+Two windows, right.
 
-00:04.935 --> 00:07.160
-But did the model read the same text?
+00:04.375 --> 00:06.640
+Three windows, wrong again.
 
-00:07.495 --> 00:10.040
-Here's how to check
-with Baseline Profiler.
+00:06.775 --> 00:10.200
+With Baseline Profiler,
+you can replay each step.
 
-00:10.125 --> 00:14.230
+00:10.250 --> 00:14.355
 Let's compare two recorded runs
 on short and long passages.
 
-00:14.365 --> 00:16.990
+00:14.490 --> 00:17.115
 Both use the same model and fixed padding.
 
-00:17.405 --> 00:18.905
+00:17.530 --> 00:19.030
 Look at the window count.
 
-00:18.925 --> 00:21.625
+00:19.050 --> 00:21.750
 The first run processes four windows.
 
-00:21.645 --> 00:24.190
+00:21.770 --> 00:24.315
 The faster one processes just two.
 
-00:24.250 --> 00:28.470
+00:24.375 --> 00:28.595
 A window is the part of a passage
 the model sees at one time.
 
-00:28.490 --> 00:31.030
+00:28.615 --> 00:31.155
 The short passage fits in one window.
 
-00:31.050 --> 00:32.950
+00:31.175 --> 00:33.075
 The long one needs three.
 
-00:32.970 --> 00:36.715
+00:33.095 --> 00:36.840
 Keeping only the first window
 cuts off the end of the story.
 
-00:36.792 --> 00:38.097
+00:36.917 --> 00:38.222
 Here's the question.
 
-00:38.232 --> 00:39.977
+00:38.357 --> 00:40.102
 Who founded the observatory?
 
-00:40.472 --> 00:44.217
+00:40.597 --> 00:44.342
 With one window, the model picks
 a sentence about notebooks.
 
-00:44.312 --> 00:47.097
+00:44.437 --> 00:47.222
 Add a second window,
 and the answer changes.
 
-00:47.192 --> 00:48.377
+00:47.317 --> 00:48.502
 It's still wrong.
 
-00:48.712 --> 00:50.137
+00:48.837 --> 00:50.262
 Now bring back the third.
 
-00:50.472 --> 00:52.857
+00:50.597 --> 00:52.982
 There's the founder, Mira Chen.
 
-00:52.917 --> 00:55.262
-Drag the slider back and forth.
+00:53.042 --> 00:57.107
+The slider ranks saved candidates
+without running the model again.
 
-00:55.397 --> 00:59.062
-Each step ranks the candidates
-that were saved during inference.
-
-00:59.157 --> 01:03.462
-You can see exactly when the answer
-changes, without running the model again.
-
-01:03.625 --> 01:05.210
+00:57.167 --> 00:58.752
 Where did those windows go?
 
-01:05.545 --> 01:07.290
+00:59.087 --> 01:00.832
 Open the recorded source.
 
-01:07.465 --> 01:10.570
+01:01.007 --> 01:04.112
 The timeline links each
 stage to the code that ran.
 
-01:10.905 --> 01:13.930
+01:04.447 --> 01:07.472
 Here, the tokenizer
 builds all the windows.
 
-01:14.025 --> 01:16.890
+01:07.567 --> 01:10.432
 This line selects which
 ones reach the model.
 
-01:16.958 --> 01:20.743
+01:10.500 --> 01:14.285
 A coding agent can check the same
 example from the command line.
 
-01:20.878 --> 01:24.543
+01:14.420 --> 01:18.085
 With three windows, the winning
 answer comes from window three.
 
-01:24.878 --> 01:28.543
+01:18.420 --> 01:22.085
 The command also returns the
 exact character positions.
 
-01:28.625 --> 01:31.330
-We checked over ten thousand questions.
+01:22.167 --> 01:24.147
+With only the first window,
 
-01:31.585 --> 01:34.530
-The model got seventeen
-fewer answers right.
+01:24.167 --> 01:26.072
+twenty-six answers became wrong
 
-01:34.865 --> 01:35.890
-But look closer.
+01:26.167 --> 01:28.267
+and nine became correct.
 
-01:36.225 --> 01:39.165
-Twenty-six answers went
-from right to wrong,
+01:28.287 --> 01:30.712
+The totals hide two more cases.
 
-01:39.185 --> 01:40.850
-and nine went the other way.
+01:30.792 --> 01:32.857
+This question asks for a year.
 
-01:41.265 --> 01:46.450
-In fourteen of those cases, the first
-window still contained an annotated answer.
+01:33.272 --> 01:35.017
+One window gives a case name.
 
-01:46.500 --> 01:50.205
+01:35.352 --> 01:38.057
+Two give the right answer,
+two thousand three.
+
+01:38.392 --> 01:41.377
+Add a third and two thousand nine wins.
+
+01:41.512 --> 01:43.737
+Both years were already in view.
+
+01:43.792 --> 01:47.937
+Here, the answer grows from
+nine to ninety-four characters.
+
+01:48.352 --> 01:51.617
+In both examples, only the
+middle step is correct.
+
+01:51.872 --> 01:53.697
+We checked it with a fresh run.
+
+01:53.750 --> 01:57.455
 You can also trace a Python
 command without changing your code.
 
-01:50.340 --> 01:52.720
+01:57.590 --> 01:59.970
 Here, we record a batch job.
 
-01:52.740 --> 01:56.165
+01:59.990 --> 02:03.415
 Click the compression call to jump
 straight to the line that made it.
 
-01:56.250 --> 01:58.075
+02:03.500 --> 02:05.325
 Tracing affects timing.
 
-01:58.570 --> 02:01.430
+02:05.820 --> 02:08.680
 On two GPUs, tracing a language model
 
-02:01.450 --> 02:04.430
+02:08.700 --> 02:11.680
 added about twenty-eight
 percent to inference time,
 
-02:04.450 --> 02:06.555
+02:11.700 --> 02:13.805
 and two percent to training time.
 
-02:06.730 --> 02:10.955
+02:13.980 --> 02:18.205
 To compare speed, run both
 versions again with tracing off.
 
-02:11.042 --> 02:13.427
+02:18.292 --> 02:20.677
 Try the recorded example in your browser.
 
-02:13.762 --> 02:19.027
+02:21.012 --> 02:26.277
 Then open your own profile, and check
 what changed before you call it a speedup.
