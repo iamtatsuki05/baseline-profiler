@@ -6,8 +6,15 @@ pub type Event = [u64; 9];
 pub type Total = [u64; 4];
 pub const ROOT: u64 = u64::MAX;
 
+#[derive(Default, Clone, Copy)]
+pub struct Frame {
+    pub address: usize,
+    pub code: usize,
+    pub generation: u64,
+}
+
 pub struct Call {
-    pub frame: usize,
+    pub frame: Frame,
     pub function: u64,
     pub site: u64,
     pub line: i64,
@@ -15,7 +22,7 @@ pub struct Call {
 }
 
 struct Open {
-    frame: usize,
+    frame: Frame,
     id: u64,
     function: u64,
     start: u64,
@@ -125,13 +132,22 @@ impl Recording {
         id
     }
 
+    pub fn caller(&self, tid: u64, address: usize) -> Option<Frame> {
+        self.thread
+            .stack
+            .last()
+            .filter(|f| self.current == tid && f.frame.address == address)
+            .map(|f| f.frame)
+    }
+
     #[inline(always)]
-    pub fn returning(&self, frame: usize) -> Option<u64> {
+    pub fn returning(&self, frame: usize, code: Option<usize>) -> Option<u64> {
         self.thread
             .stack
             .iter()
             .rev()
-            .find(|f| f.frame == frame)
+            .find(|f| f.frame.address == frame)
+            .filter(|f| code.is_none_or(|c| c == f.frame.code))
             .map(|f| f.id)
     }
 

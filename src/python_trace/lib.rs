@@ -3,7 +3,7 @@
 mod ffi;
 mod recording;
 use ffi::{Object, Owned, Result};
-use recording::{Call, Recording};
+use recording::{Call, Frame, Recording};
 use std::cell::{Cell, RefCell};
 use std::ptr::null_mut;
 
@@ -102,14 +102,29 @@ impl Trace {
     }
 
     #[inline(always)]
-    fn location(&self, frame: Object) -> Result<(u64, i64)> {
+    fn location(&self, frame: Object, tid: u64) -> Result<(u64, i64)> {
         let mut caller = Owned(unsafe { ffi::PyFrame_GetBack(frame) });
         while !caller.0.is_null() {
-            let code = Owned(unsafe { ffi::PyFrame_GetCode(caller.0) }).checked()?;
-            let (id, generation) = self.identify(code.0)?;
+            // CPython keeps a frame's code alive for the entire activation.
+            // A replaced cache entry or skipped frame requires a fresh lookup.
+            let parent = self.recording.borrow().caller(tid, caller.0 as usize);
+            let cached = parent.and_then(|p| {
+                let k = slot(p.code >> 4);
+                self.codes.borrow()[k]
+                    .as_ref()
+                    .filter(|entry| entry.generation == p.generation)
+                    .map(|entry| (entry.id, p.generation, k))
+            });
+            let (id, generation, k) = if let Some(hit) = cached {
+                hit
+            } else {
+                let code = Owned(unsafe { ffi::PyFrame_GetCode(caller.0) }).checked()?;
+                let (id, generation) = self.identify(code.0)?;
+                (id, generation, slot(code.0 as usize >> 4))
+            };
             if id != 0 {
                 let offset = unsafe { ffi::PyFrame_GetLasti(caller.0) };
-                let cell = &self.lines[slot(code.0 as usize >> 4) ^ slot(offset as usize)];
+                let cell = &self.lines[k ^ slot(offset as usize)];
                 let (key, last, line) = cell.get();
                 if key == generation && last == offset {
                     return Ok((id, i64::from(line)));
@@ -127,21 +142,20 @@ impl Trace {
         }
     }
 
-    fn enter(&self, frame: Object) -> Result<()> {
-        let code = Owned(unsafe { ffi::PyFrame_GetCode(frame) }).checked()?;
-        self.enter_code(frame, code.0)
-    }
-
     #[inline(always)]
-    fn enter_code(&self, frame: Object, code: Object) -> Result<()> {
-        let (function, _) = self.identify(code)?;
+    fn enter(&self, frame: Object, expected: Option<usize>) -> Result<()> {
+        let code = Owned(unsafe { ffi::PyFrame_GetCode(frame) }).checked()?;
+        if expected.is_some_and(|addr| addr != code.0 as usize) {
+            return Ok(());
+        }
+        let (function, generation) = self.identify(code.0)?;
         if function == 0 {
             return Ok(());
         }
-        let (site, line) = self.location(frame)?;
         let tid = ffi::thread();
+        let (site, line) = self.location(frame, tid)?;
         self.select(tid)?;
-        if self.recording.borrow_mut().suppressed(code as usize) {
+        if self.recording.borrow_mut().suppressed(code.0 as usize) {
             return Ok(());
         }
         let start = self.timestamp()?;
@@ -152,7 +166,11 @@ impl Trace {
             }
             self.recording.borrow_mut().enter(
                 Call {
-                    frame: frame as usize,
+                    frame: Frame {
+                        address: frame as usize,
+                        code: code.0 as usize,
+                        generation,
+                    },
                     function,
                     site,
                     line,
@@ -166,13 +184,13 @@ impl Trace {
     }
 
     #[inline(always)]
-    fn exit(&self, frame: Object) -> Result<()> {
+    fn exit(&self, frame: Object, expected: Option<usize>) -> Result<()> {
         let tid = ffi::thread();
         if !self.recording.borrow().active(tid) {
             return Ok(());
         }
         self.select(tid)?;
-        let id = self.recording.borrow().returning(frame as usize);
+        let id = self.recording.borrow().returning(frame as usize, expected);
         if let Some(id) = id {
             let now = self.timestamp()?;
             if !self.stopped.get() {
@@ -227,9 +245,9 @@ unsafe extern "C" fn callback(cap: Object, args: *const Object, n: isize) -> Obj
                         return Err(());
                     }
                     if call {
-                        trace.enter(frame)?
+                        trace.enter(frame, None)?
                     } else {
-                        trace.exit(frame)?
+                        trace.exit(frame, None)?
                     }
                 }
             }
@@ -271,14 +289,11 @@ unsafe extern "C" fn boundary<const START: bool>(
             }
             // Extensions can emit monitoring events without pushing a Python
             // frame. A synthetic return must never close its Python caller.
-            let code = Owned(unsafe { ffi::PyFrame_GetCode(frame) }).checked()?;
-            if code.0 != unsafe { *args } {
-                return Ok(trace.none.new_ref());
-            }
+            let code = Some(unsafe { *args } as usize);
             if START {
-                trace.enter_code(frame, code.0)?;
+                trace.enter(frame, code)?;
             } else {
-                trace.exit(frame)?;
+                trace.exit(frame, code)?;
             }
             Ok(trace.none.new_ref())
         })
@@ -329,8 +344,8 @@ unsafe extern "C" fn profile(hook: Object, frame: Object, event: i32, _: Object)
                 trace.detach()?
             } else {
                 match event {
-                    PROFILE_CALL => trace.enter(frame)?,
-                    PROFILE_RETURN => trace.exit(frame)?,
+                    PROFILE_CALL => trace.enter(frame, None)?,
+                    PROFILE_RETURN => trace.exit(frame, None)?,
                     _ => {}
                 }
             }
@@ -427,7 +442,7 @@ unsafe extern "C" fn begin(_: Object, args: *const Object, n: isize) -> Object {
                 r.switch(ffi::thread(), thread);
                 r.enter(
                     Call {
-                        frame: 0,
+                        frame: Frame::default(),
                         function,
                         site,
                         line: 0,

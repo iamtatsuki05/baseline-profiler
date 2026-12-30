@@ -47,6 +47,9 @@ def workload():
         caller_lines()
         assert cached(7) == cached(7) == 8
         for n in range(83):
+            if n == 40 and bp._active._native is not None:
+                # An active caller can outlive its cached source information.
+                bp._active._native.clear_codes()
             leaf(n)
         try:
             fail()
