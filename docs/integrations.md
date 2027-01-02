@@ -58,6 +58,60 @@ Unconfirmed delivery exits nonzero. There is no automatic retry, including for H
 
 Before authorizing a new request ID, inspect Slack and follow its retry guidance. Duplicate prevention applies only within one state directory and request ID. Separate directories or IDs can send duplicates. Delivery has no end-to-end exactly-once guarantee.
 
+## Profile training steps
+
+To compare training loss with function timings in the same Weights & Biases (W&B)
+run, merge the fields before calling `run.log()`. Your code owns the run and
+its step counter.
+
+```python
+from baseline_profiler.wandb import StepProfile
+
+timings = StepProfile("profiles", [load_batch, train_step, save_checkpoint])
+for step in range(num_steps):
+    loss, timing = timings.measure(update, step)
+    fields = {"loss": loss, **timing}
+    if step == num_steps - 1:
+        fields.update(timings.panels())
+    run.log(fields)
+```
+
+`measure()` forwards arguments to your synchronous update and returns its
+result plus a dictionary. `step_ms` measures wall time inside the traced update,
+excluding trace setup, trace serialization and logging. For each selected function,
+`profiler/<name>_ms` reports self time excluding traced child calls and
+`calls/<name>` counts calls. Both are zero for a skipped function. These
+timings include tracing overhead and do not measure GPU kernel duration.
+
+Use uniquely named synchronous Python functions or methods defined under
+the working directory. Each measurement starts its own trace and saves a
+local file such as `step-001.json` without source text. Use a fresh directory
+and avoid nesting captures. The trace can contain other calls and file paths.
+
+Only `panels()` requires `wandb`. It builds a total self-time bar chart and
+a per-step line chart. Each target must have run at least once. The chart
+uses zero-based measurement indices. For custom indices, pass
+`timings.panels(steps=step_ids)` with one strictly increasing nonnegative
+integer per measurement. For CSV output, pass `timings.rows` to
+`csv.DictWriter.writerows()` using the first row's keys as field names.
+
+Run the 24-step example from the checkout root with NumPy and W&B installed:
+
+```sh
+PYTHONPATH=python python3 integrations/wandb_example.py --project demo --output demo-run
+```
+
+Check for duplicate keys before merging fields with existing metrics. Each
+measurement writes one file and retains one timing row in memory. For long
+runs, choose the steps to inspect and budget for file I/O. If the loop
+stops early, charts scheduled for the final step will be absent.
+See the [offline CPU benchmark](https://github.com/iamtatsuki05/baseline-profiler/tree/main/research/wandb)
+for the cost of profiling every update and profiling only checkpoint steps.
+
+The example runs offline by default and saves a checkpoint every sixth step.
+**Adding `--online` sends loss, timing fields, charts and run metadata to W&B.**
+The example keeps traces and model checkpoints local.
+
 ## Export selected metrics
 
 To use Weights & Biases (W&B), select a Run JSON file, a project and a new run name. The CLI creates a local

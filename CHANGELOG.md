@@ -8,6 +8,7 @@ The [0.1.0 release preview](docs/release-notes.md) describes the first planned d
 
 ### Added
 
+- [`StepProfile`](docs/integrations.md#profile-training-steps) records selected Python function timings and call counts alongside training metrics in an existing W&B run.
 - [`prof run`](docs/capture.md#capture-a-python-command) follows Python commands and their child interpreters. Use `--output-dir` to keep one file per observed process.
 - Open a [large local recording](docs/inspect.md#large-local-recordings) with `--single-run-mib`. The default limit remains 64 MiB.
 - [Performance measurements](docs/performance.md) for Python commands, concurrent workers and distributed GPU workloads.
