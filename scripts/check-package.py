@@ -43,6 +43,7 @@ def check_archives(directory):
             "baseline_profiler/_accelerators.py",
             "baseline_profiler/_tpu.py",
             "baseline_profiler/_torchrun.py",
+            "baseline_profiler/wandb.py",
             "baseline_profiler/export.py",
             "baseline_profiler/_process.py",
             "baseline_profiler/_sitecustomize.py",
@@ -259,6 +260,7 @@ def smoke(wheel=None, version=None, interpreter=None):
             or (root / "exports").exists()
         ):
             raise ValueError("installed W&B preview did not preserve the selected readings")
+        run([str(python), "-I", "-c", "from baseline_profiler.wandb import StepProfile"], root, env)
         run([str(python), "-I", "-c", "from baseline_profiler.export import log_wandb"], root, env)
         run([str(python), "app.py"], root, env)
         if not (root / "prof-run.json").is_file():

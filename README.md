@@ -116,6 +116,8 @@ prof explain --input run.json --event 3 --json
 
 [Inspect](docs/inspect.md) call sites, imported definitions and system metrics. To [compare runs](docs/agent.md), save a handoff, check the required run count and verify paired measurements.
 
+[Log training loss and function timings together](docs/integrations.md#profile-training-steps) with `baseline_profiler.wandb.StepProfile` and one `run.log()` call per step in your existing W&B run.
+
 [Export selected metrics to W&B](docs/integrations.md#export-selected-metrics) with `prof export wandb --dry-run`. Preview summaries and time series before creating an offline run.
 
 ## Run a private workspace
